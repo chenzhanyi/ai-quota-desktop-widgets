@@ -227,7 +227,12 @@ struct SettingsView: View {
 
         if !hasAppliedInitialWindowSize {
             hasAppliedInitialWindowSize = true
-            win.setFrame(targetFrame, display: true)
+            // 延遲至下一個 RunLoop，確保視窗已完成首次顯示與置中後再微調高度
+            DispatchQueue.main.async {
+                let fresh = win.frame
+                let y = max(screenVisible.minY + 12, fresh.maxY - targetWindowHeight)
+                win.setFrame(NSRect(x: fresh.origin.x, y: y, width: 680, height: targetWindowHeight), display: true)
+            }
             return
         }
 

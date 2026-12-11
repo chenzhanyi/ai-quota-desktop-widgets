@@ -384,6 +384,10 @@ final class WindowCoordinator: NSObject {
 
     func openSettings(tab: SettingsTab = .general) {
         if let win = settingsWindow {
+            if win.frame.width < 300 || win.frame.height < 200 {
+                win.setContentSize(NSSize(width: 680, height: 540))
+                win.center()
+            }
             state.requestedSettingsTab = tab
             NSApp.activate(ignoringOtherApps: true)
             win.makeKeyAndOrderFront(nil)
@@ -399,8 +403,9 @@ final class WindowCoordinator: NSObject {
             },
             selectedTab: tab
         )
+        let initialSize = NSSize(width: 680, height: 540)
         let win = NSWindow(
-            contentRect: NSRect(origin: .zero, size: NSSize(width: 680, height: 520)),
+            contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -409,10 +414,14 @@ final class WindowCoordinator: NSObject {
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(red: 0.063, green: 0.063, blue: 0.078, alpha: 1.0)
         win.isReleasedWhenClosed = false
-        let hc = NSHostingController(rootView: view)
-        hc.sizingOptions = []
-        win.contentViewController = hc
+
+        // 使用 NSHostingView 並明確指定初始 contentSize，避免 NSHostingController(sizingOptions: []) 將視窗縮成 0x0
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(origin: .zero, size: initialSize)
+        win.contentView = host
+        win.setContentSize(initialSize)
         win.center()
+
         self.settingsWindow = win
         NSApp.activate(ignoringOtherApps: true)
         win.makeKeyAndOrderFront(nil)
