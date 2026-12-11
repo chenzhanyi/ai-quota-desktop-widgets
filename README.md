@@ -2,6 +2,8 @@
 
 把 **Antigravity（反重力）**、**Claude**、**Codex**、**DeepSeek（帳戶餘額）**、**流量使用（eSIM／漫遊自訂查詢連結）** 與 **Token 用量總覽** 做成原生 macOS 桌面小工具，直接貼在桌面圖示層之上，一眼看清剩餘額度、帳戶餘額、重置時間與近 7 天消耗。
 
+Apple Silicon（M 系列）與 macOS 14 以上可直接透過 DMG 安裝。[下載最新版](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest)
+
 - **免 Xcode 編譯**：純 SwiftUI + AppKit，使用系統內建 `swiftc` 即可一鍵編譯並安裝至「應用程式」。
 - **內建 GitHub 線上自動更新**：自動比對本機與線上倉庫 Commit 版本，發現更新時一鍵增量拉取、背景編譯並熱替換重啟。
 - **兩種背景材質**：預設為與 macOS 桌面小工具一致的**深色毛玻璃（即時透出桌布色彩光影＋單一像素微光邊框）**，亦可隨時切換為純黑深色。
@@ -68,9 +70,15 @@
 
 ---
 
-## 編譯與安裝（免 Xcode）
+## 安裝
 
-需求：macOS 14+（Apple Silicon）與 Command Line Tools（系統內建 `swiftc` 與 `git`）。
+### 使用 DMG 安裝
+
+從發行頁下載 `AIQuota-*-macOS-arm64.dmg`，打開後將「AI 額度.app」拖到「應用程式」，再從「應用程式」開啟。升級時先從選單列結束正在執行的「AI 額度」，再拖曳取代舊版。首次開啟的 macOS 提示與更新說明見發行頁。[查看最新發行版](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest)
+
+### 從原始碼編譯（免 Xcode）
+
+Apple Silicon（M 系列）、macOS 14 以上與 Command Line Tools（`swiftc` 和 `git`）。
 
 ```bash
 git clone https://github.com/chenzhanyi/ai-quota-desktop-widgets.git
@@ -90,7 +98,7 @@ chmod +x build.sh
 
 ## 線上自動更新說明（In-App Updater）
 
-首次安裝後，後續無須再手動打開終端機拉取編譯，可直接在 App 內完成更新：
+安裝了 Command Line Tools 的 Mac 可以在 App 內從 GitHub 拉取並編譯更新。也可以從發行頁下載新版 DMG 手動升級。[查看最新發行版](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest)
 
 1. **開啟方式**：點選頂部選單列圖示 → **「檢查線上更新…」**（或 **「偏好設定 → 版本與更新」**）。
 2. **先比對、有新版才更新**：
