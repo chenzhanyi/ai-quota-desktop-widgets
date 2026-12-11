@@ -140,14 +140,13 @@ enum ShotRunner {
             )
         } else if let setSpec = opts.settingsSpec {
             let tab = SettingsTab(rawValue: setSpec) ?? .general
-            image = renderSwiftUIView(
+            image = renderAutoSizedSwiftUIView(
                 FakeWallpaperFrame(padding: 24) {
                     SettingsView(state: state, onEnterEditMode: {}, onOpenGallery: {}, selectedTab: tab)
-                        .frame(width: 680, height: 560)
+                        .fixedSize(horizontal: false, vertical: true)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.14), lineWidth: 1))
-                },
-                size: CGSize(width: 730, height: 610)
+                }
             )
         } else if let sizesTarget = opts.sizesTarget {
             image = renderSizesCanvas(state: state, target: sizesTarget)

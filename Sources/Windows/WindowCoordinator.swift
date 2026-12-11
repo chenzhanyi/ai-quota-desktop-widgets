@@ -383,6 +383,12 @@ final class WindowCoordinator: NSObject {
     }
 
     func openSettings(tab: SettingsTab = .general) {
+        if let win = settingsWindow {
+            state.requestedSettingsTab = tab
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+            return
+        }
         let view = SettingsView(
             state: state,
             onEnterEditMode: { [weak self] in
@@ -393,17 +399,20 @@ final class WindowCoordinator: NSObject {
             },
             selectedTab: tab
         )
-        if let win = settingsWindow {
-            win.contentViewController = NSHostingController(rootView: view)
-            NSApp.activate(ignoringOtherApps: true)
-            win.makeKeyAndOrderFront(nil)
-            return
-        }
-        let win = makeUtilityWindow(
-            title: "AI 額度 · 偏好設定",
-            size: NSSize(width: 680, height: 540),
-            rootView: view
+        let win = NSWindow(
+            contentRect: NSRect(origin: .zero, size: NSSize(width: 680, height: 520)),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered,
+            defer: false
         )
+        win.title = "AI 額度 · 偏好設定"
+        win.appearance = NSAppearance(named: .darkAqua)
+        win.backgroundColor = NSColor(red: 0.063, green: 0.063, blue: 0.078, alpha: 1.0)
+        win.isReleasedWhenClosed = false
+        let hc = NSHostingController(rootView: view)
+        hc.sizingOptions = []
+        win.contentViewController = hc
+        win.center()
         self.settingsWindow = win
         NSApp.activate(ignoringOtherApps: true)
         win.makeKeyAndOrderFront(nil)

@@ -8,6 +8,7 @@ final class AppState: ObservableObject {
     @Published var isEditMode: Bool = false
     @Published var isRefreshing: Bool = false
     @Published var lastRefreshAt: Date?
+    @Published var requestedSettingsTab: SettingsTab? = nil
 
     // 各家資料快照
     @Published var events: [TokenEventRecord] = []

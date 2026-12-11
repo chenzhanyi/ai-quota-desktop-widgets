@@ -1,3 +1,5 @@
+import AppKit
+import QuartzCore
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
@@ -7,6 +9,14 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case sources
 
     var id: String { rawValue }
+    var index: Int {
+        switch self {
+        case .general: return 0
+        case .traffic: return 1
+        case .update: return 2
+        case .sources: return 3
+        }
+    }
     var label: String {
         switch self {
         case .general: return "一般與授權"
@@ -17,32 +27,82 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
+private struct TabHeightEntry: Equatable {
+    var tab: SettingsTab
+    var height: CGFloat
+}
+
+private struct SettingsContentHeightKey: PreferenceKey {
+    static let defaultValue: [TabHeightEntry] = []
+    static func reduce(value: inout [TabHeightEntry], nextValue: () -> [TabHeightEntry]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+private struct SettingsWindowAccessor: NSViewRepresentable {
+    var onResolve: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let v = WindowProbeView()
+        v.onWindow = onResolve
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let win = nsView.window {
+            onResolve(win)
+        }
+    }
+
+    private final class WindowProbeView: NSView {
+        var onWindow: ((NSWindow) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window {
+                onWindow?(window)
+            }
+        }
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var state: AppState
     var onEnterEditMode: () -> Void
     var onOpenGallery: () -> Void
 
     @State var selectedTab: SettingsTab = .general
+    @State private var movingForward: Bool = true
+    @State private var hostWindow: NSWindow? = nil
+    @State private var hasAppliedInitialWindowSize: Bool = false
+    @Namespace private var tabIndicatorNamespace
     @State private var draftName: String = ""
     @State private var draftURL: String = ""
     @State private var draftLimitGB: String = ""
     @State private var testStatus: String? = nil
     @State private var isTestingTraffic: Bool = false
 
+    private let headerBarHeight: CGFloat = 52
+
     var body: some View {
         VStack(spacing: 0) {
-            // 頂部 Tab 列
+            // 頂部 Tab 列（帶滑動膠囊動畫）
             HStack(spacing: 4) {
                 ForEach(SettingsTab.allCases) { tab in
                     let active = tab == selectedTab
-                    Button(action: { selectedTab = tab }) {
+                    Button(action: { switchTab(to: tab) }) {
                         Text(tab.label)
                             .font(.system(size: 12.5, weight: active ? .semibold : .medium))
                             .foregroundColor(active ? .white : HUDTheme.textSecondary)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
-                            .background(active ? HUDTheme.elevatedBackground : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background {
+                                if active {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(HUDTheme.elevatedBackground)
+                                        .matchedGeometryEffect(id: "settingsActiveTabPill", in: tabIndicatorNamespace)
+                                }
+                            }
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
@@ -56,33 +116,126 @@ struct SettingsView: View {
                     .controlSize(.small)
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+            .frame(height: headerBarHeight)
             .background(Color(hex: 0x131318))
 
             Divider().background(HUDTheme.subtleDivider)
 
-            ScrollView {
-                switch selectedTab {
-                case .general:
-                    generalTab
-                case .traffic:
-                    trafficTab
-                case .update:
-                    updateTab
-                case .sources:
-                    sourcesTab
+            if state.isEphemeralShotMode {
+                activeTabView(for: selectedTab)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    ZStack(alignment: .topLeading) {
+                        activeTabView(for: selectedTab)
+                            .id(selectedTab)
+                            .transition(
+                                .asymmetric(
+                                    insertion: .opacity.combined(with: .offset(x: movingForward ? 16 : -16, y: 0)),
+                                    removal: .opacity.combined(with: .offset(x: movingForward ? -12 : 12, y: 0))
+                                )
+                            )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
         }
-        .frame(minWidth: 640, minHeight: 500)
+        .frame(width: 680)
         .background(HUDTheme.windowBackground)
+        .background(
+            SettingsWindowAccessor { win in
+                if hostWindow !== win {
+                    hostWindow = win
+                }
+            }
+        )
         .preferredColorScheme(.dark)
+        .onPreferenceChange(SettingsContentHeightKey.self) { entries in
+            guard let match = entries.last(where: { $0.tab == selectedTab }), match.height > 40 else { return }
+            resizeWindowToFit(tabContentHeight: match.height)
+        }
+        .onReceive(state.$requestedSettingsTab) { req in
+            guard let target = req else { return }
+            state.requestedSettingsTab = nil
+            switchTab(to: target)
+        }
         .onAppear {
             if let active = state.settings.activeTrafficLink {
                 draftName = active.name
                 draftURL = active.url
                 draftLimitGB = active.totalLimitGB.map { String(format: "%.0f", $0) } ?? ""
             }
+        }
+    }
+
+    @ViewBuilder
+    private func activeTabView(for tab: SettingsTab) -> some View {
+        Group {
+            switch tab {
+            case .general:
+                generalTab
+            case .traffic:
+                trafficTab
+            case .update:
+                updateTab
+            case .sources:
+                sourcesTab
+            }
+        }
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: SettingsContentHeightKey.self,
+                    value: [TabHeightEntry(tab: tab, height: geo.size.height)]
+                )
+            }
+        )
+    }
+
+    private func switchTab(to newTab: SettingsTab) {
+        guard newTab != selectedTab else { return }
+        movingForward = newTab.index >= selectedTab.index
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            selectedTab = newTab
+        }
+    }
+
+    private func resizeWindowToFit(tabContentHeight: CGFloat) {
+        guard !state.isEphemeralShotMode, let win = hostWindow else { return }
+        let screenVisible = (win.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let titleBarHeight = max(0, win.frame.height - win.contentLayoutRect.height)
+        let maxContentHeight = max(420, screenVisible.height - titleBarHeight - 64)
+        let desiredContentHeight = min(maxContentHeight, max(280, ceil(headerBarHeight + 1 + tabContentHeight)))
+        let targetWindowHeight = desiredContentHeight + titleBarHeight
+
+        let currentFrame = win.frame
+        guard abs(currentFrame.height - targetWindowHeight) > 1.5 else {
+            hasAppliedInitialWindowSize = true
+            return
+        }
+
+        // 錨定視窗頂部邊緣（maxY 不動），讓上方 Tab 按鈕位置固定不跳動，底部自然平滑伸縮
+        var newOriginY = currentFrame.maxY - targetWindowHeight
+        if newOriginY < screenVisible.minY + 12 {
+            newOriginY = screenVisible.minY + 12
+        }
+        let targetFrame = NSRect(
+            x: currentFrame.origin.x,
+            y: newOriginY,
+            width: 680,
+            height: targetWindowHeight
+        )
+
+        if !hasAppliedInitialWindowSize {
+            hasAppliedInitialWindowSize = true
+            win.setFrame(targetFrame, display: true)
+            return
+        }
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.25
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+            ctx.allowsImplicitAnimation = true
+            win.animator().setFrame(targetFrame, display: true)
         }
     }
 
