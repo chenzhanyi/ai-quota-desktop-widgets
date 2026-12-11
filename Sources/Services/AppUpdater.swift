@@ -89,12 +89,30 @@ final class AppUpdater: ObservableObject {
         }
     }
 
-    // MARK: - 2. 拉取線上倉庫 → 本地編譯 → 原子替換主程式 → 自動重啟
+    // MARK: - 2. 先比對線上與本機版本，有新版才拉取編譯並自動重啟（force=true 時才強制重編）
 
-    func performUpdate(repoURL: String) async {
+    func performUpdate(repoURL: String, force: Bool = false) async {
         guard !isBusy else { return }
         let cleanRepo = Self.normalizeRepoURL(repoURL)
         progressLog = []
+
+        // 先比對遠端與本機 Commit SHA，若已一致直接顯示「已是最新版本」，不拉取也不編譯！
+        if !force {
+            phase = .checking
+            var remoteInfo = await Self.fetchGitHubCommitAPI(repoURL: cleanRepo)
+            if remoteInfo == nil {
+                remoteInfo = await Self.fetchViaGitLsRemote(repoURL: cleanRepo)
+            }
+            lastCheckedAt = Date()
+
+            if let remote = remoteInfo, !remote.sha.isEmpty {
+                let local = currentCommitSHA
+                if !local.isEmpty && local.lowercased() == remote.sha.lowercased() {
+                    phase = .upToDate(currentSHA: local)
+                    return
+                }
+            }
+        }
 
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/git") else {
             phase = .failed("找不到系統 git 工具，請先執行 xcode-select --install")
@@ -138,20 +156,27 @@ final class AppUpdater: ObservableObject {
                     }
                 }
 
-                let head = Self.runShell("/usr/bin/git", args: ["-C", repoDir.path, "rev-parse", "--short=7", "HEAD"], timeout: 10)
+                let head = Self.runShell("/usr/bin/git", args: ["-C", repoDir.path, "rev-parse", "HEAD"], timeout: 10)
                 return .success(head.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
             } catch {
                 return .failure(error)
             }
         }.value
 
+        let localFullSHA = currentCommitSHA
         switch pullResult {
         case .failure(let error):
             phase = .failed(error.localizedDescription)
             appendLog("❌ \(error.localizedDescription)")
             return
-        case .success(let newShortSHA):
-            appendLog("✓ 已拉取最新版本 Commit \(newShortSHA)")
+        case .success(let newFullSHA):
+            // 二次保險：拉取後若發現遠端 HEAD 與本機完全相同且非強制重編，直接中止編譯並顯示已是最新
+            if !force, !localFullSHA.isEmpty, localFullSHA.lowercased() == newFullSHA.lowercased() {
+                progressLog = []
+                phase = .upToDate(currentSHA: localFullSHA)
+                return
+            }
+            appendLog("✓ 已拉取最新版本 Commit \(String(newFullSHA.prefix(7)))")
         }
 
         // Step 2: 執行 build.sh 編譯最新 App Bundle

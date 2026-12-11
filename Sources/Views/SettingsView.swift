@@ -570,27 +570,46 @@ struct SettingsView: View {
                 // 狀態區塊
                 updatePhaseStatusView(updater: updater)
 
-                // 操作按鈕列
+                // 操作按鈕列：預設主按鈕為「檢查線上更新」，僅在比對發現新版時才顯示「立即更新」主按鈕
                 HStack(spacing: 10) {
-                    Button("檢查線上更新") {
-                        state.saveSettings()
-                        Task { await updater.checkForUpdates(repoURL: state.settings.updateRepoURL) }
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(updater.isBusy)
+                    if case .updateAvailable(_, let remote) = updater.phase {
+                        Button("立即更新至 Commit \(remote.shortSHA) 並重啟") {
+                            state.saveSettings()
+                            Task { await updater.performUpdate(repoURL: state.settings.updateRepoURL, force: false) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(ProviderKind.codex.brandColor)
+                        .disabled(updater.isBusy)
 
-                    Button(updater.hasUpdateAvailable ? "立即拉取並更新重啟" : "從線上倉庫重新拉取編譯並重啟") {
-                        state.saveSettings()
-                        Task { await updater.performUpdate(repoURL: state.settings.updateRepoURL) }
+                        Button("重新檢查") {
+                            state.saveSettings()
+                            Task { await updater.checkForUpdates(repoURL: state.settings.updateRepoURL) }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(updater.isBusy)
+                    } else {
+                        Button("檢查線上更新") {
+                            state.saveSettings()
+                            Task { await updater.checkForUpdates(repoURL: state.settings.updateRepoURL) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(ProviderKind.antigravity.brandColor)
+                        .disabled(updater.isBusy)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(updater.hasUpdateAvailable ? ProviderKind.codex.brandColor : ProviderKind.antigravity.brandColor)
-                    .disabled(updater.isBusy)
 
                     Spacer()
 
                     if updater.isBusy {
                         ProgressView().controlSize(.small)
+                    } else if !updater.hasUpdateAvailable {
+                        Button("強制重新拉取編譯") {
+                            state.saveSettings()
+                            Task { await updater.performUpdate(repoURL: state.settings.updateRepoURL, force: true) }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11))
+                        .foregroundColor(HUDTheme.textMuted)
+                        .help("即使版本相同仍強制從 GitHub 重新拉取並編譯覆蓋")
                     }
                 }
 
@@ -665,33 +684,45 @@ struct SettingsView: View {
             }
         }
         .padding(20)
+        .onAppear {
+            if case .idle = updater.phase, !state.isEphemeralShotMode {
+                Task { await updater.checkForUpdates(repoURL: state.settings.updateRepoURL) }
+            }
+        }
     }
 
     @ViewBuilder
     private func updatePhaseStatusView(updater: AppUpdater) -> some View {
         switch updater.phase {
         case .idle:
-            Text("點擊下方「檢查線上更新」可立即比對 GitHub 倉庫最新版本。")
+            Text("點擊下方「檢查線上更新」可立即比對本機與 GitHub 倉庫版本。")
                 .font(.system(size: 12))
                 .foregroundColor(HUDTheme.textSecondary)
         case .checking:
-            Text("正在連線 GitHub 檢查最新 Commit…")
-                .font(.system(size: 12))
-                .foregroundColor(HUDTheme.textSecondary)
+            HStack(spacing: 8) {
+                Text("正在比對本機（\(updater.currentShortSHA)）與 GitHub 最新版本…")
+                    .font(.system(size: 12))
+                    .foregroundColor(HUDTheme.textSecondary)
+            }
         case .upToDate(let sha):
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundColor(ProviderKind.codex.brandColor)
-                Text("目前已是最新版本（Commit \(String(sha.prefix(7)))）")
+                Text("目前已是最新版本（本機與線上皆為 Commit \(String(sha.prefix(7)))，無須重新拉取）")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(HUDTheme.textPrimary)
             }
-        case .updateAvailable(_, let remote):
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ProviderKind.codex.brandColor.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        case .updateAvailable(let localSHA, let remote):
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.down.circle.fill")
                         .foregroundColor(ProviderKind.codex.brandColor)
-                    Text("發現新版本：Commit \(remote.shortSHA)")
+                    let localTag = localSHA.isEmpty ? "舊版" : String(localSHA.prefix(7))
+                    Text("發現新版本：\(localTag) → \(remote.shortSHA)")
                         .font(.system(size: 12.5, weight: .bold))
                         .foregroundColor(HUDTheme.textPrimary)
                     if let dt = remote.committedAt {
@@ -708,7 +739,7 @@ struct SettingsView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(ProviderKind.codex.brandColor.opacity(0.12))
+            .background(ProviderKind.codex.brandColor.opacity(0.14))
             .clipShape(RoundedRectangle(cornerRadius: 8))
         case .pulling:
             Text("步驟 1/3：正在從 GitHub 拉取最新程式碼…")
