@@ -1,0 +1,339 @@
+import SwiftUI
+
+struct ProviderDetailPopover: View {
+    @ObservedObject var state: AppState
+    let provider: ProviderKind
+    var onOpenSummary: () -> Void
+    var onOpenSettings: () -> Void
+
+    @State private var editName: String = ""
+    @State private var editURL: String = ""
+    @State private var editLimitText: String = ""
+    @State private var showTrafficEditor: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Header
+            HStack(spacing: 8) {
+                ProviderIconView(provider: provider, size: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(provider.displayName)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(HUDTheme.textPrimary)
+                    Text(provider.subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(HUDTheme.textSecondary)
+                }
+                Spacer()
+                Button(action: {
+                    Task { await state.refreshAll() }
+                }) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(HUDTheme.textPrimary)
+                        .frame(width: 26, height: 26)
+                        .background(HUDTheme.elevatedBackground)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("立即重新整理")
+            }
+
+            Divider().background(HUDTheme.subtleDivider)
+
+            switch provider {
+            case .antigravity:
+                aiDetailContent(for: .antigravity, quota: nil)
+            case .claude:
+                aiDetailContent(for: .claude, quota: state.claudeQuota)
+            case .codex:
+                aiDetailContent(for: .codex, quota: state.codexQuota)
+            case .traffic:
+                trafficDetailContent
+            case .overview:
+                EmptyView()
+            }
+
+            Divider().background(HUDTheme.subtleDivider)
+
+            HStack {
+                if provider.isAIProvider {
+                    Button("開啟用量匯總") { onOpenSummary() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(provider.brandColor)
+                        .controlSize(.small)
+                }
+                Spacer()
+                Button("偏好設定…") { onOpenSettings() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+        .background(HUDTheme.cardBackground)
+        .preferredColorScheme(.dark)
+        .onAppear {
+            if let active = state.settings.activeTrafficLink {
+                editName = active.name
+                editURL = active.url
+                editLimitText = active.totalLimitGB.map { String(format: "%.0f", $0) } ?? ""
+            } else {
+                showTrafficEditor = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func aiDetailContent(for kind: ProviderKind, quota: ProviderQuotaSnapshot?) -> some View {
+        let inc = state.settings.includeCacheReads
+        let tok7d = state.totalTokens(for: kind, days: 7, includeCacheRead: inc)
+        let tokToday = state.todayTokens(for: kind, includeCacheRead: inc)
+        let models = state.modelBreakdown(for: kind, since: SummaryTimeRange.days7.cutoffDate, includeCacheRead: inc)
+
+        if kind == .antigravity {
+            let agq = state.antigravityQuota
+            if !agq.items.isEmpty {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("模型剩餘額度")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(HUDTheme.textSecondary)
+                        Spacer()
+                        Text(agq.sourceNote)
+                            .font(.system(size: 9.5))
+                            .foregroundColor(HUDTheme.textMuted)
+                    }
+                    ForEach(agq.items) { item in
+                        HStack(spacing: 8) {
+                            Text(item.group)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(item.group == "Gemini" ? ProviderKind.antigravity.brandColor : ProviderKind.claude.brandColor)
+                                .frame(width: 78, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.label)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(HUDTheme.textPrimary)
+                                if let reset = item.resetsAt {
+                                    Text(Formatters.resetCountdown(reset))
+                                        .font(.system(size: 9.5))
+                                        .foregroundColor(HUDTheme.textMuted)
+                                }
+                            }
+                            Spacer()
+                            Text(Formatters.percent(item.remainingPercent))
+                                .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                .foregroundColor(item.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                            HUDMiniRingGauge(remainingPercent: item.remainingPercent, color: Color(hex: 0x4ADE80), diameter: 17, lineWidth: 2.4)
+                        }
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("取得 Gemini 與 Claude／GPT 四項剩餘額度")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(HUDTheme.textPrimary)
+                    Text("Antigravity 透過官方 CLI 指令 agy usage --json 提供模型限額查詢。在終端機安裝並登入後，小工具即自動顯示四項剩餘比例與重置倒數：")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(HUDTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Text("curl -fsSL https://antigravity.google/cli/install.sh | bash")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundColor(HUDTheme.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button("複製") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString("curl -fsSL https://antigravity.google/cli/install.sh | bash", forType: .string)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+                .padding(10)
+                .background(HUDTheme.elevatedBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        }
+
+        if kind == .claude && !state.isClaudeDesktopRunning {
+            Text("Claude 桌面版目前未執行，依安全規矩已停止所有檔案與官方額度讀取；重新啟動 Claude 後會自動恢復。")
+                .font(.system(size: 11))
+                .foregroundColor(HUDTheme.textSecondary)
+                .padding(10)
+                .background(HUDTheme.elevatedBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+
+        if let quota, !quota.windows.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("額度狀態")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(HUDTheme.textSecondary)
+                    Spacer()
+                    Text(quota.sourceNote)
+                        .font(.system(size: 9.5))
+                        .foregroundColor(HUDTheme.textMuted)
+                }
+                ForEach(quota.windows) { w in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(w.label)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(HUDTheme.textPrimary)
+                            Spacer()
+                            Text(Formatters.percent(w.usedPercent))
+                                .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                                .foregroundColor(w.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                        }
+                        HUDQuotaBar(percent: w.usedPercent, brandColor: kind.brandColor, style: state.settings.quotaBarStyle, segments: 24, height: 6.5)
+                        HStack {
+                            Text(Formatters.resetCountdown(w.resetsAt))
+                                .font(.system(size: 9.5))
+                                .foregroundColor(HUDTheme.textMuted)
+                            Spacer()
+                            if let est = w.depletionEstimate {
+                                Text(est)
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(HUDTheme.textSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HStack(spacing: 10) {
+            detailStatBox("今日 Token", Formatters.tokens(tokToday))
+            detailStatBox("近 7 天 Token", Formatters.tokens(tok7d))
+            detailStatBox("近 7 天會話", "\(state.recentSessionCount(for: kind, days: 7))")
+        }
+
+        if !models.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("近 7 天主力模型")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(HUDTheme.textSecondary)
+                ForEach(models.prefix(4)) { m in
+                    HStack {
+                        Text(m.model)
+                            .font(.system(size: 11))
+                            .foregroundColor(HUDTheme.textPrimary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(Formatters.tokens(m.tokens(includeCacheRead: inc)))
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundColor(HUDTheme.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var trafficDetailContent: some View {
+        let t = state.trafficSnapshot
+
+        if t.isConfigured {
+            HStack(spacing: 10) {
+                detailStatBox("已用流量", Formatters.dataGB(t.totalUsedGB))
+                detailStatBox("eSIM 狀態", t.eSimStatusLabel)
+                detailStatBox("剩餘效期", t.remainingDays.map { "\($0) 天" } ?? "—")
+            }
+
+            if let err = t.errorMessage {
+                Text(err)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(HUDTheme.dangerRed)
+            }
+
+            if !t.details.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("各地區／每日明細")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(HUDTheme.textSecondary)
+                    ForEach(t.details.prefix(6)) { row in
+                        HStack {
+                            Text(row.dateLabel)
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundColor(HUDTheme.textMuted)
+                                .frame(width: 72, alignment: .leading)
+                            Text(row.region)
+                                .font(.system(size: 11))
+                                .foregroundColor(HUDTheme.textPrimary)
+                            Spacer()
+                            Text(row.usageRaw)
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundColor(HUDTheme.textPrimary)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 快速編輯查詢連結
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("流量查詢連結")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(HUDTheme.textSecondary)
+                Spacer()
+                Button(showTrafficEditor ? "收合" : "編輯連結") {
+                    showTrafficEditor.toggle()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(ProviderKind.traffic.brandColor)
+            }
+
+            if showTrafficEditor {
+                TextField("名稱（例如：中國漫遊 eSIM）", text: $editName)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11.5))
+                TextField("貼上查詢連結 (https://flow-consumer-center.billionconnect.com/...)", text: $editURL)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+                HStack {
+                    TextField("套餐總流量上限 GB（選填）", text: $editLimitText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+                    Button("儲存並查詢") {
+                        let existingId = state.settings.activeTrafficLink?.id ?? UUID()
+                        let limit = Double(editLimitText.trimmingCharacters(in: .whitespaces))
+                        let cfg = TrafficLinkConfig(
+                            id: existingId,
+                            name: editName.trimmingCharacters(in: .whitespaces),
+                            url: editURL.trimmingCharacters(in: .whitespacesAndNewlines),
+                            totalLimitGB: (limit ?? 0) > 0 ? limit : nil
+                        )
+                        state.upsertTrafficLink(cfg, select: true)
+                        showTrafficEditor = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(ProviderKind.traffic.brandColor)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private func detailStatBox(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 9.5))
+                .foregroundColor(HUDTheme.textMuted)
+            Text(value)
+                .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundColor(HUDTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HUDTheme.elevatedBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}

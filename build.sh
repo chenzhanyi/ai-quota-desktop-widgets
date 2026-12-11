@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+APP_NAME="AI 額度"
+EXEC_NAME="AIQuota"
+BUNDLE_ID="com.local.aiquota"
+BUILD_DIR="$ROOT_DIR/build"
+APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
+CONTENTS_DIR="$APP_BUNDLE/Contents"
+MACOS_DIR="$CONTENTS_DIR/MacOS"
+RES_DIR="$CONTENTS_DIR/Resources"
+
+INSTALL=0
+for arg in "$@"; do
+  if [[ "$arg" == "--install" ]]; then
+    INSTALL=1
+  fi
+done
+
+echo "==> 清理並建立 App Bundle 結構..."
+rm -rf "$APP_BUNDLE"
+mkdir -p "$MACOS_DIR" "$RES_DIR"
+
+echo "==> 收集 Swift 原始檔..."
+SWIFT_FILES=()
+while IFS= read -r file; do
+  SWIFT_FILES+=("$file")
+done < <(find "$ROOT_DIR/Sources" -name '*.swift' | sort)
+
+echo "==> 使用系統 Swift 編譯 (${#SWIFT_FILES[@]} 個檔案)..."
+MOD_CACHE="/tmp/aiquota-swift-module-cache"
+mkdir -p "$MOD_CACHE"
+CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
+  -O \
+  -parse-as-library \
+  -module-cache-path "$MOD_CACHE" \
+  -target arm64-apple-macosx14.0 \
+  -framework AppKit \
+  -framework SwiftUI \
+  -framework Combine \
+  -framework CoreGraphics \
+  -framework Security \
+  -lsqlite3 \
+  "${SWIFT_FILES[@]}" \
+  -o "$MACOS_DIR/$EXEC_NAME"
+
+echo "==> 生成 Info.plist..."
+cat > "$CONTENTS_DIR/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_TW</string>
+    <key>CFBundleDisplayName</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundleExecutable</key>
+    <string>${EXEC_NAME}</string>
+    <key>CFBundleIdentifier</key>
+    <string>${BUNDLE_ID}</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+EOF
+
+echo "==> 產生應用程式圖示 (AppIcon.icns)..."
+CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swift -module-cache-path "$MOD_CACHE" - "$RES_DIR/AppIcon.icns" <<'SWIFT_ICON'
+import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+
+let outFile = CommandLine.arguments[1]
+let entries: [(String, Int)] = [
+    ("ic11", 32),
+    ("ic12", 64),
+    ("ic07", 128),
+    ("ic08", 256),
+    ("ic13", 256),
+    ("ic09", 512),
+    ("ic14", 512),
+    ("ic10", 1024),
+]
+
+let cs = CGColorSpaceCreateDeviceRGB()
+
+func renderPNG(px: Int) -> Data {
+    let ctx = CGContext(
+        data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+        space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    )!
+    let w = CGFloat(px)
+    let inset = w * 0.08
+    let card = CGRect(x: inset, y: inset, width: w - inset * 2, height: w - inset * 2)
+    let radius = w * 0.22
+
+    let bgPath = CGPath(roundedRect: card, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    ctx.setFillColor(red: 0.086, green: 0.086, blue: 0.102, alpha: 1.0)
+    ctx.addPath(bgPath)
+    ctx.fillPath()
+
+    ctx.setStrokeColor(red: 1, green: 1, blue: 1, alpha: 0.14)
+    ctx.setLineWidth(max(1, w * 0.015))
+    ctx.addPath(bgPath)
+    ctx.strokePath()
+
+    let colors: [(CGFloat, CGFloat, CGFloat)] = [
+        (0.259, 0.522, 0.957),
+        (0.851, 0.467, 0.341),
+        (0.063, 0.639, 0.498),
+        (0.024, 0.714, 0.831),
+    ]
+    let ratios: [CGFloat] = [0.76, 0.58, 0.88, 0.44]
+    let padX = card.minX + card.width * 0.15
+    let fullW = card.width * 0.70
+    let barH = card.height * 0.095
+    let gap = card.height * 0.085
+    let startY = card.maxY - card.height * 0.27
+
+    for i in 0..<4 {
+        let y = startY - CGFloat(i) * (barH + gap)
+        let r = barH / 2
+        let trackPath = CGPath(roundedRect: CGRect(x: padX, y: y, width: fullW, height: barH), cornerWidth: r, cornerHeight: r, transform: nil)
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 0.10)
+        ctx.addPath(trackPath)
+        ctx.fillPath()
+
+        let fillPath = CGPath(roundedRect: CGRect(x: padX, y: y, width: fullW * ratios[i], height: barH), cornerWidth: r, cornerHeight: r, transform: nil)
+        let c = colors[i]
+        ctx.setFillColor(red: c.0, green: c.1, blue: c.2, alpha: 1.0)
+        ctx.addPath(fillPath)
+        ctx.fillPath()
+    }
+
+    let cgImg = ctx.makeImage()!
+    let data = NSMutableData()
+    let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, cgImg, nil)
+    CGImageDestinationFinalize(dest)
+    return data as Data
+}
+
+var body = Data()
+var pngCache: [Int: Data] = [:]
+for (tag, px) in entries {
+    let png = pngCache[px] ?? renderPNG(px: px)
+    pngCache[px] = png
+    body.append(tag.data(using: .ascii)!)
+    var len = UInt32(8 + png.count).bigEndian
+    body.append(Data(bytes: &len, count: 4))
+    body.append(png)
+}
+
+var icns = Data("icns".utf8)
+var totalLen = UInt32(8 + body.count).bigEndian
+icns.append(Data(bytes: &totalLen, count: 4))
+icns.append(body)
+try! icns.write(to: URL(fileURLWithPath: outFile))
+SWIFT_ICON
+
+echo "==> Ad-hoc 簽章..."
+codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+
+echo "✅ 編譯完成：$APP_BUNDLE"
+
+if [[ "$INSTALL" -eq 1 ]]; then
+  TARGET="/Applications/${APP_NAME}.app"
+  echo "==> 安裝至 $TARGET ..."
+  pkill -x "$EXEC_NAME" 2>/dev/null || true
+  sleep 0.4
+  rm -rf "$TARGET"
+  cp -R "$APP_BUNDLE" "$TARGET"
+  echo "==> 重新啟動「${APP_NAME}」..."
+  open "$TARGET"
+  echo "✅ 已安裝並啟動：$TARGET"
+fi

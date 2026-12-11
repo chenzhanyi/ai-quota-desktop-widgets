@@ -1,0 +1,261 @@
+import Foundation
+import SwiftUI
+
+enum ProviderKind: String, CaseIterable, Codable, Identifiable {
+    case antigravity
+    case claude
+    case codex
+    case traffic
+    case overview
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .antigravity: return "Antigravity"
+        case .claude: return "Claude"
+        case .codex: return "Codex"
+        case .traffic: return "流量使用"
+        case .overview: return "Token 總覽"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .antigravity: return "反重力"
+        case .claude: return "Claude"
+        case .codex: return "Codex"
+        case .traffic: return "流量"
+        case .overview: return "總覽"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .antigravity: return "本機對話 Token 與模型分布"
+        case .claude: return "5 小時／每週額度與近 7 天 Token"
+        case .codex: return "額度視窗、消耗速度與近 7 天 Token"
+        case .traffic: return "自訂查詢連結（支援 BillionConnect / eSIM）"
+        case .overview: return "彙總三家 AI 近 7 天 Token 與模型占比"
+        }
+    }
+
+    /// 品牌色：僅用於進度條、柱狀圖、方案標籤與圖示
+    var brandColor: Color {
+        switch self {
+        case .antigravity: return Color(hex: 0x4285F4)
+        case .claude: return Color(hex: 0xD97757)
+        case .codex: return Color(hex: 0x10A37F)
+        case .traffic: return Color(hex: 0x06B6D4)
+        case .overview: return Color(hex: 0x8B5CF6)
+        }
+    }
+
+    var isAIProvider: Bool {
+        switch self {
+        case .antigravity, .claude, .codex: return true
+        case .traffic, .overview: return false
+        }
+    }
+
+    static var aiProviders: [ProviderKind] {
+        [.antigravity, .claude, .codex]
+    }
+}
+
+enum WidgetSize: String, CaseIterable, Codable, Identifiable {
+    case small
+    case medium
+    case large
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .small: return "小"
+        case .medium: return "中"
+        case .large: return "大"
+        }
+    }
+
+    var fixedWidth: CGFloat {
+        switch self {
+        case .small: return 164
+        case .medium: return 344
+        case .large: return 344
+        }
+    }
+
+    var fixedHeight: CGFloat? {
+        switch self {
+        case .small: return 164
+        case .medium: return 164
+        case .large: return nil // 隨內容高度自適應
+        }
+    }
+
+    var defaultSize: CGSize {
+        switch self {
+        case .small: return CGSize(width: 164, height: 164)
+        case .medium: return CGSize(width: 344, height: 164)
+        case .large: return CGSize(width: 344, height: 320)
+        }
+    }
+}
+
+struct WidgetInstance: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var provider: ProviderKind
+    var size: WidgetSize
+    /// 統一全域 AppKit 座標（x = origin.x, y = frame.maxY），雙螢幕下位置精確固定不飄移
+    var x: Double?
+    var y: Double?
+    var hasCustomPosition: Bool = false
+    /// 標記使用統一全域座標格式（相容舊版遷移）
+    var usesGlobalCoords: Bool = true
+    /// 流量小工具可指定使用哪一筆流量連結 ID（nil 時使用目前預設連結）
+    var trafficSourceId: UUID?
+
+    enum CodingKeys: String, CodingKey {
+        case id, provider, size, x, y, hasCustomPosition, usesGlobalCoords, trafficSourceId
+    }
+
+    init(
+        id: UUID = UUID(),
+        provider: ProviderKind,
+        size: WidgetSize,
+        x: Double? = nil,
+        y: Double? = nil,
+        hasCustomPosition: Bool = false,
+        usesGlobalCoords: Bool = true,
+        trafficSourceId: UUID? = nil
+    ) {
+        self.id = id
+        self.provider = provider
+        self.size = size
+        self.x = x
+        self.y = y
+        self.hasCustomPosition = hasCustomPosition
+        self.usesGlobalCoords = usesGlobalCoords
+        self.trafficSourceId = trafficSourceId
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        provider = try c.decode(ProviderKind.self, forKey: .provider)
+        size = try c.decode(WidgetSize.self, forKey: .size)
+        x = try c.decodeIfPresent(Double.self, forKey: .x)
+        y = try c.decodeIfPresent(Double.self, forKey: .y)
+        hasCustomPosition = try c.decodeIfPresent(Bool.self, forKey: .hasCustomPosition) ?? false
+        usesGlobalCoords = try c.decodeIfPresent(Bool.self, forKey: .usesGlobalCoords) ?? false
+        trafficSourceId = try c.decodeIfPresent(UUID.self, forKey: .trafficSourceId)
+    }
+
+    var savedPoint: CGPoint? {
+        guard hasCustomPosition, let x, let y else { return nil }
+        return CGPoint(x: x, y: y)
+    }
+}
+
+struct TrafficLinkConfig: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var url: String
+    /// 選填套餐總流量上限（GB），nil 或 <= 0 表示僅顯示已用量不顯示上限進度條
+    var totalLimitGB: Double?
+}
+
+enum QuotaBarStyle: String, CaseIterable, Codable, Identifiable {
+    case segmented
+    case continuous
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .segmented: return "分段方格"
+        case .continuous: return "連續條"
+        }
+    }
+}
+
+enum WidgetMaterialStyle: String, CaseIterable, Codable, Identifiable {
+    case liquidGlass
+    case solidDark
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .liquidGlass: return "液態玻璃"
+        case .solidDark: return "純黑深色"
+        }
+    }
+}
+
+struct AppSettings: Codable, Equatable {
+    /// 是否允許連線官方伺服器查詢 Claude / Codex 額度（預設關閉，需使用者明確同意）
+    var allowOfficialQuotaFetch: Bool = false
+    /// 是否允許查詢使用者自訂的流量連結
+    var allowTrafficFetch: Bool = true
+    /// 自動刷新間隔（秒）
+    var refreshIntervalSeconds: Int = 300
+    /// Token 統計是否包含快取讀取
+    var includeCacheReads: Bool = false
+    /// 額度進度條顯示風格（預設：分段方格，支援切換連續條）
+    var quotaBarStyle: QuotaBarStyle = .segmented
+    /// 桌面小工具背景材質（預設：液態玻璃，對齊 macOS 系統原生小工具）
+    var widgetMaterial: WidgetMaterialStyle = .liquidGlass
+    /// 流量查詢連結清單
+    var trafficLinks: [TrafficLinkConfig] = []
+    /// 目前預設選用的流量連結 ID
+    var selectedTrafficLinkId: UUID?
+    /// 桌面上的小工具實例清單
+    var widgets: [WidgetInstance] = []
+
+    enum CodingKeys: String, CodingKey {
+        case allowOfficialQuotaFetch, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, trafficLinks, selectedTrafficLinkId, widgets
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        allowOfficialQuotaFetch = try c.decodeIfPresent(Bool.self, forKey: .allowOfficialQuotaFetch) ?? false
+        allowTrafficFetch = try c.decodeIfPresent(Bool.self, forKey: .allowTrafficFetch) ?? true
+        refreshIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalSeconds) ?? 300
+        includeCacheReads = try c.decodeIfPresent(Bool.self, forKey: .includeCacheReads) ?? false
+        quotaBarStyle = try c.decodeIfPresent(QuotaBarStyle.self, forKey: .quotaBarStyle) ?? .segmented
+        widgetMaterial = try c.decodeIfPresent(WidgetMaterialStyle.self, forKey: .widgetMaterial) ?? .liquidGlass
+        trafficLinks = try c.decodeIfPresent([TrafficLinkConfig].self, forKey: .trafficLinks) ?? []
+        selectedTrafficLinkId = try c.decodeIfPresent(UUID.self, forKey: .selectedTrafficLinkId)
+        widgets = try c.decodeIfPresent([WidgetInstance].self, forKey: .widgets) ?? []
+    }
+
+    var activeTrafficLink: TrafficLinkConfig? {
+        if let id = selectedTrafficLinkId, let found = trafficLinks.first(where: { $0.id == id }) {
+            return found
+        }
+        return trafficLinks.first
+    }
+
+    static func defaultInitial() -> AppSettings {
+        var settings = AppSettings()
+        settings.widgets = [
+            WidgetInstance(provider: .claude, size: .medium),
+            WidgetInstance(provider: .codex, size: .small),
+            WidgetInstance(provider: .antigravity, size: .small),
+            WidgetInstance(provider: .traffic, size: .small),
+            WidgetInstance(provider: .overview, size: .medium),
+        ]
+        return settings
+    }
+}
+
+extension Color {
+    init(hex: UInt32, opacity: Double = 1.0) {
+        let r = Double((hex >> 16) & 0xFF) / 255.0
+        let g = Double((hex >> 8) & 0xFF) / 255.0
+        let b = Double(hex & 0xFF) / 255.0
+        self.init(.sRGB, red: r, green: g, blue: b, opacity: opacity)
+    }
+}

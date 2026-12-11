@@ -1,0 +1,247 @@
+import Foundation
+
+enum DemoDataFactory {
+    struct Bundle {
+        var events: [TokenEventRecord]
+        var sessions: [SessionRecord]
+        var antigravityQuota: AntigravityQuotaSnapshot
+        var claudeQuota: ProviderQuotaSnapshot
+        var codexQuota: ProviderQuotaSnapshot
+        var traffic: TrafficSnapshot
+        var claudeDesktopRunning: Bool
+    }
+
+    static func make(now: Date = Date()) -> Bundle {
+        let cal = Calendar.current
+        var events: [TokenEventRecord] = []
+        var sessions: [SessionRecord] = []
+
+        // 決定性偽隨機產生 365 天逼真的多工具開發紀錄（用於熱力圖與柱狀圖）
+        var seed: UInt64 = 0x5A17_2026
+        func nextRand() -> Double {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Double((seed >> 33) & 0xFFFF) / 65535.0
+        }
+
+        let agyModels = ["gemini-4-neon-high", "gemini-4-hydrogen-high", "gemini-4-carbon-high"]
+        let claudeModels = ["claude-opus-5-5", "claude-sonnet-5-5"]
+        let codexModels = ["gpt-6.2-astra", "gpt-6-luna"]
+
+        for dayOffset in stride(from: -364, through: 0, by: 1) {
+            guard let dayStart = cal.date(byAdding: .day, value: dayOffset, to: cal.startOfDay(for: now)) else { continue }
+            let activityChance = dayOffset > -30 ? 0.88 : (dayOffset > -120 ? 0.72 : 0.55)
+            if nextRand() > activityChance && dayOffset != 0 { continue }
+
+            // 最近 7 天稍微豐富一點，呈現清晰的日常開發節奏
+            let scale: Double = dayOffset >= -6 ? 1.5 : 1.0
+
+            // Antigravity
+            if nextRand() < 0.78 || dayOffset >= -6 {
+                let m = agyModels[Int(nextRand() * Double(agyModels.count)) % agyModels.count]
+                let inp = Int64((180_000 + nextRand() * 420_000) * scale)
+                let out = Int64((22_000 + nextRand() * 65_000) * scale)
+                let cr = Int64(Double(inp) * (4.0 + nextRand() * 4.0))
+                let ts = dayStart.addingTimeInterval(3600 * (9 + nextRand() * 12))
+                events.append(TokenEventRecord(
+                    provider: .antigravity, sessionId: "demo-agy-\(dayOffset)", model: m,
+                    timestamp: ts, inputTokens: inp, cacheCreationTokens: 0, cacheReadTokens: cr, outputTokens: out
+                ))
+            }
+
+            // Claude
+            if nextRand() < 0.82 || dayOffset >= -6 {
+                let m = claudeModels[Int(nextRand() * Double(claudeModels.count)) % claudeModels.count]
+                let inp = Int64((250_000 + nextRand() * 620_000) * scale)
+                let cc = Int64((80_000 + nextRand() * 220_000) * scale)
+                let out = Int64((35_000 + nextRand() * 95_000) * scale)
+                let cr = Int64(Double(inp + cc) * (6.0 + nextRand() * 5.0))
+                let ts = dayStart.addingTimeInterval(3600 * (10 + nextRand() * 11))
+                events.append(TokenEventRecord(
+                    provider: .claude, sessionId: "demo-cl-\(dayOffset)", model: m,
+                    timestamp: ts, inputTokens: inp, cacheCreationTokens: cc, cacheReadTokens: cr, outputTokens: out
+                ))
+            }
+
+            // Codex
+            if nextRand() < 0.68 || dayOffset >= -6 {
+                let m = codexModels[Int(nextRand() * Double(codexModels.count)) % codexModels.count]
+                let inp = Int64((140_000 + nextRand() * 480_000) * scale)
+                let out = Int64((18_000 + nextRand() * 70_000) * scale)
+                let cr = Int64(Double(inp) * (5.0 + nextRand() * 6.0))
+                let ts = dayStart.addingTimeInterval(3600 * (11 + nextRand() * 11))
+                events.append(TokenEventRecord(
+                    provider: .codex, sessionId: "demo-cx-\(dayOffset)", model: m,
+                    timestamp: ts, inputTokens: inp, cacheCreationTokens: 0, cacheReadTokens: cr, outputTokens: out
+                ))
+            }
+        }
+
+        let sampleSessions: [(ProviderKind, String, String, String, TimeInterval, Int, Int64, Int64, Int64, Int64)] = [
+            (.antigravity, "設計 Mac 桌面小工具與磁吸對齊引擎", "AIQuota", "gemini-4-neon-high", -900, 34, 845_000, 0, 12_400_000, 118_000),
+            (.claude, "重構 SwiftUI 用量匯總熱力圖與會話清單", "AIQuota", "claude-opus-5-5", -2400, 28, 1_420_000, 480_000, 38_200_000, 195_000),
+            (.codex, "實作 BillionConnect 流量 API 解析模組", "AIQuota", "gpt-6.2-astra", -5400, 19, 920_000, 0, 24_600_000, 96_000),
+            (.claude, "排查 macOS 無邊框桌面視窗層級與點擊穿透", "DesktopKit", "claude-sonnet-5-5", -14400, 22, 640_000, 210_000, 15_800_000, 88_000),
+            (.antigravity, "撰寫 SQLite 唯讀查詢與 JSONL 串流解析", "LogIndexer", "gemini-4-hydrogen-high", -28800, 16, 510_000, 0, 7_300_000, 74_000),
+            (.codex, "優化編譯腳本與自動安裝至應用程式流程", "BuildTools", "gpt-6-luna", -86400, 12, 380_000, 0, 9_100_000, 52_000),
+            (.claude, "規劃多工作區同步與離線快取策略", "SyncEngine", "claude-opus-5-5", -172800, 41, 2_180_000, 620_000, 52_400_000, 284_000),
+            (.antigravity, "調整深色主題對比度與數字等寬排版", "DesignSystem", "gemini-4-neon-high", -259200, 14, 430_000, 0, 5_900_000, 61_000),
+        ]
+
+        for (idx, s) in sampleSessions.enumerated() {
+            let end = now.addingTimeInterval(s.4)
+            sessions.append(SessionRecord(
+                id: "demo-sess-\(idx)",
+                provider: s.0,
+                title: s.1,
+                workspace: s.2,
+                primaryModel: s.3,
+                startedAt: end.addingTimeInterval(-3600),
+                lastActivityAt: end,
+                messageCount: s.5,
+                inputTokens: s.6,
+                cacheCreationTokens: s.7,
+                cacheReadTokens: s.8,
+                outputTokens: s.9
+            ))
+        }
+
+        let claude5hReset = now.addingTimeInterval(34 * 60)
+        let claude7dReset = now.addingTimeInterval(3.8 * 86400)
+        let claudeQuota = ProviderQuotaSnapshot(
+            provider: .claude,
+            planLabel: "Team",
+            windows: [
+                QuotaWindow(
+                    label: "5 小時限額",
+                    usedPercent: 15.0,
+                    windowMinutes: 300,
+                    resetsAt: claude5hReset,
+                    depletionEstimate: Formatters.estimateDepletion(usedPercent: 15.0, windowMinutes: 300, resetsAt: claude5hReset, now: now)
+                ),
+                QuotaWindow(
+                    label: "每週限額",
+                    usedPercent: 4.0,
+                    windowMinutes: 10080,
+                    resetsAt: claude7dReset,
+                    depletionEstimate: Formatters.estimateDepletion(usedPercent: 4.0, windowMinutes: 10080, resetsAt: claude7dReset, now: now)
+                ),
+                QuotaWindow(
+                    label: "每週限額 · Fable",
+                    usedPercent: 5.0,
+                    windowMinutes: 10080,
+                    resetsAt: claude7dReset,
+                    depletionEstimate: nil
+                ),
+            ],
+            updatedAt: now,
+            isStale: false,
+            staleReason: nil,
+            sourceNote: "示範資料"
+        )
+
+        let codex7dReset = now.addingTimeInterval(2.1 * 86400)
+        let codex5hReset = now.addingTimeInterval(3.2 * 3600)
+        let codexQuota = ProviderQuotaSnapshot(
+            provider: .codex,
+            planLabel: "PROLITE",
+            windows: [
+                QuotaWindow(
+                    label: "5 小時限額",
+                    usedPercent: 31.0,
+                    windowMinutes: 300,
+                    resetsAt: codex5hReset,
+                    depletionEstimate: Formatters.estimateDepletion(usedPercent: 31.0, windowMinutes: 300, resetsAt: codex5hReset, now: now)
+                ),
+                QuotaWindow(
+                    label: "每週限額",
+                    usedPercent: 88.0, // > 85% 展示警示紅
+                    windowMinutes: 10080,
+                    resetsAt: codex7dReset,
+                    depletionEstimate: Formatters.estimateDepletion(usedPercent: 88.0, windowMinutes: 10080, resetsAt: codex7dReset, now: now)
+                ),
+            ],
+            updatedAt: now,
+            isStale: false,
+            staleReason: nil,
+            sourceNote: "示範資料"
+        )
+
+        let traffic = TrafficSnapshot(
+            linkName: "中國漫遊 eSIM",
+            url: "https://flow-consumer-center.billionconnect.com/usageq/trip/zh-tw?token=demo",
+            isConfigured: true,
+            eSimStatusCode: 2,
+            eSimStatusLabel: "已安裝",
+            packageStatusCode: 1,
+            packageStatusLabel: "使用中",
+            totalUsedGB: 14.86,
+            totalLimitGB: 50.0,
+            activationTime: now.addingTimeInterval(-12 * 86400),
+            expirationTime: now.addingTimeInterval(353 * 86400),
+            installTime: now.addingTimeInterval(-12 * 86400 - 3600),
+            delayClaim: "漫遊服務商的用量數據更新存在 1 小時延遲",
+            details: [
+                TrafficUsageDetail(region: "中國", dateLabel: "12/11", usageRaw: "2.42GB", usageGB: 2.42),
+                TrafficUsageDetail(region: "中國", dateLabel: "12/10", usageRaw: "3.18GB", usageGB: 3.18),
+                TrafficUsageDetail(region: "中國", dateLabel: "12/09", usageRaw: "1.95GB", usageGB: 1.95),
+                TrafficUsageDetail(region: "香港", dateLabel: "12/08", usageRaw: "4.11GB", usageGB: 4.11),
+                TrafficUsageDetail(region: "中國", dateLabel: "12/07", usageRaw: "3.20GB", usageGB: 3.20),
+            ],
+            updatedAt: now,
+            isStale: false,
+            errorMessage: nil
+        )
+
+        let agyQuota = AntigravityQuotaSnapshot(
+            items: [
+                AntigravityQuotaItem(
+                    group: "Gemini",
+                    windowKind: "weekly",
+                    label: "每週剩餘",
+                    remainingPercent: 87.0,
+                    resetsAt: now.addingTimeInterval((6 * 24 + 5) * 3600),
+                    resetHint: nil
+                ),
+                AntigravityQuotaItem(
+                    group: "Gemini",
+                    windowKind: "five_hour",
+                    label: "5 小時剩餘",
+                    remainingPercent: 78.0,
+                    resetsAt: now.addingTimeInterval(86 * 60),
+                    resetHint: nil
+                ),
+                AntigravityQuotaItem(
+                    group: "Claude & GPT",
+                    windowKind: "weekly",
+                    label: "每週剩餘",
+                    remainingPercent: 100.0,
+                    resetsAt: nil,
+                    resetHint: nil
+                ),
+                AntigravityQuotaItem(
+                    group: "Claude & GPT",
+                    windowKind: "five_hour",
+                    label: "5 小時剩餘",
+                    remainingPercent: 100.0,
+                    resetsAt: nil,
+                    resetHint: nil
+                ),
+            ],
+            isCliInstalled: true,
+            updatedAt: now,
+            isStale: false,
+            statusMessage: nil,
+            sourceNote: "示範資料"
+        )
+
+        return Bundle(
+            events: events,
+            sessions: sessions,
+            antigravityQuota: agyQuota,
+            claudeQuota: claudeQuota,
+            codexQuota: codexQuota,
+            traffic: traffic,
+            claudeDesktopRunning: true
+        )
+    }
+}

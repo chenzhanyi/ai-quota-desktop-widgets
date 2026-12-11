@@ -1,0 +1,542 @@
+import AppKit
+import Combine
+import Foundation
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var settings: AppSettings
+    @Published var isEditMode: Bool = false
+    @Published var isRefreshing: Bool = false
+    @Published var lastRefreshAt: Date?
+
+    // 各家資料快照
+    @Published var events: [TokenEventRecord] = []
+    @Published var sessions: [SessionRecord] = []
+    @Published var antigravityQuota: AntigravityQuotaSnapshot = AntigravityQuotaSnapshot()
+    @Published var claudeQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .claude)
+    @Published var codexQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .codex)
+    @Published var trafficSnapshot: TrafficSnapshot = TrafficSnapshot()
+
+    /// Claude 桌面版特別規矩：關閉即刻凍結並變暗，重新開啟自動恢復
+    @Published var isClaudeDesktopRunning: Bool = false
+
+    /// 截圖自檢模式：不讀寫真實磁碟設定
+    let isEphemeralShotMode: Bool
+    var isDemoDataMode: Bool = false
+
+    private let scanner = LocalLogScanner()
+    private let quotaFetcher = QuotaFetcher()
+    private let trafficFetcher = TrafficFetcher()
+    private var refreshTimer: Timer?
+    private var workspaceObservers: [NSObjectProtocol] = []
+
+    /// 供 WindowCoordinator 同步桌面視窗的回呼（可指定新放置小工具的目標螢幕索引）
+    var onWidgetsChanged: ((Int?) -> Void)?
+    var onEditModeChanged: ((Bool) -> Void)?
+
+    private static var settingsFileURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("AIQuota", isDirectory: true)
+        return dir.appendingPathComponent("settings.json")
+    }
+
+    init(ephemeralShotMode: Bool = false) {
+        self.isEphemeralShotMode = ephemeralShotMode
+        if ephemeralShotMode {
+            self.settings = AppSettings.defaultInitial()
+        } else {
+            self.settings = Self.loadSettings()
+        }
+        self.isClaudeDesktopRunning = Self.detectClaudeDesktopRunning()
+        if !ephemeralShotMode {
+            setupClaudeWorkspaceMonitor()
+            restartTimer()
+        }
+    }
+
+    deinit {
+        refreshTimer?.invalidate()
+        for obs in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
+    }
+
+    // MARK: - Persistence
+
+    private static func loadSettings() -> AppSettings {
+        let url = settingsFileURL
+        guard FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) else {
+            return AppSettings.defaultInitial()
+        }
+        return decoded
+    }
+
+    func saveSettings() {
+        guard !isEphemeralShotMode else { return }
+        let url = Self.settingsFileURL
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(settings)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            // 靜默失敗，不影響桌面小工具使用
+        }
+    }
+
+    // MARK: - Claude Desktop 監聽規矩
+
+    static func detectClaudeDesktopRunning() -> Bool {
+        NSWorkspace.shared.runningApplications.contains { app in
+            if let bid = app.bundleIdentifier?.lowercased(),
+               bid == "com.anthropic.claudefordesktop" || bid.contains("anthropic.claude") {
+                return true
+            }
+            if app.localizedName == "Claude" {
+                return true
+            }
+            return false
+        }
+    }
+
+    private func setupClaudeWorkspaceMonitor() {
+        let nc = NSWorkspace.shared.notificationCenter
+        let launchObs = nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleClaudeRunningStateChange()
+            }
+        }
+        let termObs = nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleClaudeRunningStateChange()
+            }
+        }
+        workspaceObservers = [launchObs, termObs]
+    }
+
+    private func handleClaudeRunningStateChange() {
+        guard !isDemoDataMode else { return }
+        let running = Self.detectClaudeDesktopRunning()
+        let wasRunning = isClaudeDesktopRunning
+        isClaudeDesktopRunning = running
+        if running && !wasRunning {
+            // Claude 桌面版重新打開 -> 自動恢復讀取
+            Task { await refreshClaudeOnly() }
+        }
+        // 若剛關閉：不做任何 Claude 檔案或網路讀取，保留現有凍結數值並透過 isClaudeDesktopRunning == false 變暗
+    }
+
+    // MARK: - Timer & Refresh
+
+    func restartTimer() {
+        refreshTimer?.invalidate()
+        guard !isEphemeralShotMode else { return }
+        let interval = max(60, TimeInterval(settings.refreshIntervalSeconds))
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.refreshAll()
+            }
+        }
+    }
+
+    func loadDemoData() {
+        isDemoDataMode = true
+        let demo = DemoDataFactory.make()
+        events = demo.events
+        sessions = demo.sessions
+        antigravityQuota = demo.antigravityQuota
+        claudeQuota = demo.claudeQuota
+        codexQuota = demo.codexQuota
+        trafficSnapshot = demo.traffic
+        isClaudeDesktopRunning = demo.claudeDesktopRunning
+        lastRefreshAt = Date()
+    }
+
+    func refreshAll() async {
+        guard !isDemoDataMode else { return }
+        isRefreshing = true
+        defer {
+            isRefreshing = false
+            lastRefreshAt = Date()
+        }
+
+        let claudeRunningNow = Self.detectClaudeDesktopRunning()
+        isClaudeDesktopRunning = claudeRunningNow
+
+        // 1. 本機掃描（若 Claude 未執行，不碰任何 Claude 檔案，保留既有 Claude 快照）
+        let scannerRef = self.scanner
+        let localResult = await Task.detached(priority: .utility) {
+            scannerRef.scanAll(includeClaude: claudeRunningNow)
+        }.value
+
+        if claudeRunningNow {
+            self.events = localResult.events
+            self.sessions = localResult.sessions
+        } else {
+            // 保留凍結中的 Claude 舊資料，更新 Antigravity 與 Codex
+            let frozenClaudeEvents = self.events.filter { $0.provider == .claude }
+            let frozenClaudeSessions = self.sessions.filter { $0.provider == .claude }
+            self.events = localResult.events + frozenClaudeEvents
+            self.sessions = (localResult.sessions + frozenClaudeSessions).sorted { $0.lastActivityAt > $1.lastActivityAt }
+        }
+
+        // 先套用 Claude / Codex 本機額度快照（完全免聯網即可顯示 5h 與每週額度）
+        if claudeRunningNow, let localClaudeQuota = localResult.claudeLocalQuota {
+            if !settings.allowOfficialQuotaFetch || claudeQuota.windows.isEmpty || claudeQuota.isStale {
+                self.claudeQuota = localClaudeQuota
+            }
+        }
+        if let localCodexQuota = localResult.codexLocalQuota {
+            if !settings.allowOfficialQuotaFetch || codexQuota.windows.isEmpty {
+                self.codexQuota = localCodexQuota
+            }
+        }
+
+        // 2. 官方額度（僅在使用者明確開啟授權時查詢）
+        if settings.allowOfficialQuotaFetch {
+            async let agyTask = quotaFetcher.fetchAntigravityQuota()
+            async let codexTask = quotaFetcher.fetchCodexQuota()
+            async let claudeTask: QuotaFetchResult? = claudeRunningNow ? quotaFetcher.fetchClaudeQuota() : nil
+
+            let (agRes, cxRes, clRes) = await (agyTask, codexTask, claudeTask)
+
+            if !agRes.items.isEmpty {
+                self.antigravityQuota = agRes
+            } else if !self.antigravityQuota.items.isEmpty {
+                var prev = self.antigravityQuota
+                prev.isStale = true
+                prev.statusMessage = agRes.statusMessage
+                self.antigravityQuota = prev
+            } else {
+                self.antigravityQuota = agRes
+            }
+
+            switch cxRes {
+            case .success(let snap):
+                self.codexQuota = snap
+            case .authExpired(let msg):
+                if var fallback = localResult.codexLocalQuota ?? (codexQuota.windows.isEmpty ? nil : codexQuota) {
+                    fallback.isStale = true
+                    fallback.staleReason = msg
+                    self.codexQuota = fallback
+                } else {
+                    self.codexQuota = ProviderQuotaSnapshot(provider: .codex, isStale: true, staleReason: msg)
+                }
+            case .unavailable(let msg):
+                if let fallback = localResult.codexLocalQuota {
+                    self.codexQuota = fallback
+                } else if !codexQuota.windows.isEmpty {
+                    var prev = codexQuota
+                    prev.isStale = true
+                    prev.staleReason = msg
+                    self.codexQuota = prev
+                }
+            }
+
+            if let clRes, Self.detectClaudeDesktopRunning() {
+                applyClaudeQuotaResult(clRes)
+            }
+        }
+
+        // 3. 流量查詢（使用者填寫連結時）
+        await refreshTrafficOnly()
+    }
+
+    func refreshClaudeOnly() async {
+        guard !isDemoDataMode else { return }
+        guard Self.detectClaudeDesktopRunning() else {
+            isClaudeDesktopRunning = false
+            return
+        }
+        isClaudeDesktopRunning = true
+
+        let scannerRef = self.scanner
+        let clLocal = await Task.detached(priority: .utility) {
+            scannerRef.scanClaudeOnly()
+        }.value
+
+        // 再次確認 Claude 沒在掃描途中關閉
+        guard Self.detectClaudeDesktopRunning() else {
+            isClaudeDesktopRunning = false
+            return
+        }
+
+        let otherEvents = self.events.filter { $0.provider != .claude }
+        let otherSessions = self.sessions.filter { $0.provider != .claude }
+        self.events = otherEvents + clLocal.events
+        self.sessions = (otherSessions + clLocal.sessions).sorted { $0.lastActivityAt > $1.lastActivityAt }
+        if let localQ = clLocal.localQuota, (!settings.allowOfficialQuotaFetch || claudeQuota.windows.isEmpty || claudeQuota.isStale) {
+            self.claudeQuota = localQ
+        }
+
+        if settings.allowOfficialQuotaFetch {
+            let res = await quotaFetcher.fetchClaudeQuota()
+            if Self.detectClaudeDesktopRunning() {
+                applyClaudeQuotaResult(res)
+            }
+        }
+    }
+
+    private func applyClaudeQuotaResult(_ res: QuotaFetchResult) {
+        switch res {
+        case .success(let snap):
+            self.claudeQuota = snap
+        case .authExpired(let msg):
+            if !claudeQuota.windows.isEmpty {
+                var prev = claudeQuota
+                prev.isStale = true
+                prev.staleReason = "本機桌面版紀錄（Claude Code 登入已過期，重登可看重置倒數）"
+                self.claudeQuota = prev
+            } else {
+                self.claudeQuota = ProviderQuotaSnapshot(provider: .claude, isStale: true, staleReason: msg)
+            }
+        case .unavailable(let msg):
+            if !claudeQuota.windows.isEmpty {
+                var prev = claudeQuota
+                prev.isStale = true
+                if prev.staleReason == nil { prev.staleReason = msg }
+                self.claudeQuota = prev
+            } else {
+                self.claudeQuota = ProviderQuotaSnapshot(provider: .claude, isStale: true, staleReason: msg)
+            }
+        }
+    }
+
+    func refreshTrafficOnly() async {
+        guard !isDemoDataMode else { return }
+        guard settings.allowTrafficFetch, let active = settings.activeTrafficLink, !active.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            var snap = TrafficSnapshot()
+            snap.isConfigured = false
+            snap.linkName = "流量使用"
+            snap.eSimStatusLabel = "未設定連結"
+            self.trafficSnapshot = snap
+            return
+        }
+
+        let fetched = await trafficFetcher.fetch(config: active)
+        if fetched.errorMessage != nil && self.trafficSnapshot.updatedAt != nil && self.trafficSnapshot.url == active.url {
+            // 保留上次成功數值並標註非最新
+            var prev = self.trafficSnapshot
+            prev.totalLimitGB = active.totalLimitGB
+            prev.linkName = active.name.isEmpty ? prev.linkName : active.name
+            prev.isStale = true
+            prev.errorMessage = fetched.errorMessage
+            self.trafficSnapshot = prev
+        } else {
+            self.trafficSnapshot = fetched
+        }
+    }
+
+    // MARK: - Widget Management
+
+    func addWidget(provider: ProviderKind, size: WidgetSize, targetScreenIndex: Int? = nil) {
+        let inst = WidgetInstance(provider: provider, size: size)
+        settings.widgets.append(inst)
+        saveSettings()
+        // 非同步排程更新桌面視窗，避免在 SwiftUI 按鈕點擊 transaction 內重入建立 NSHostingView 導致點擊鎖死
+        DispatchQueue.main.async { [weak self] in
+            self?.onWidgetsChanged?(targetScreenIndex)
+        }
+    }
+
+    func removeWidget(id: UUID) {
+        settings.widgets.removeAll { $0.id == id }
+        saveSettings()
+        DispatchQueue.main.async { [weak self] in
+            self?.onWidgetsChanged?(nil)
+        }
+    }
+
+    func resizeWidget(id: UUID, to size: WidgetSize) {
+        guard let idx = settings.widgets.firstIndex(where: { $0.id == id }) else { return }
+        settings.widgets[idx].size = size
+        saveSettings()
+        DispatchQueue.main.async { [weak self] in
+            self?.onWidgetsChanged?(nil)
+        }
+    }
+
+    /// 儲存統一全域 AppKit 座標（x = frame.minX, y = frame.maxY）
+    func updateWidgetGlobalTopLeft(id: UUID, globalTopLeft: CGPoint) {
+        guard let idx = settings.widgets.firstIndex(where: { $0.id == id }) else { return }
+        settings.widgets[idx].x = Double(globalTopLeft.x)
+        settings.widgets[idx].y = Double(globalTopLeft.y)
+        settings.widgets[idx].hasCustomPosition = true
+        settings.widgets[idx].usesGlobalCoords = true
+        saveSettings()
+    }
+
+    func setEditMode(_ enabled: Bool) {
+        guard isEditMode != enabled else { return }
+        isEditMode = enabled
+        onEditModeChanged?(enabled)
+    }
+
+    func upsertTrafficLink(_ config: TrafficLinkConfig, select: Bool = true) {
+        if let idx = settings.trafficLinks.firstIndex(where: { $0.id == config.id }) {
+            settings.trafficLinks[idx] = config
+        } else {
+            settings.trafficLinks.append(config)
+        }
+        if select {
+            settings.selectedTrafficLinkId = config.id
+        }
+        saveSettings()
+        Task { await refreshTrafficOnly() }
+    }
+
+    func deleteTrafficLink(id: UUID) {
+        settings.trafficLinks.removeAll { $0.id == id }
+        if settings.selectedTrafficLinkId == id {
+            settings.selectedTrafficLinkId = settings.trafficLinks.first?.id
+        }
+        saveSettings()
+        Task { await refreshTrafficOnly() }
+    }
+
+    // MARK: - Analytics & Queries
+
+    func dailyPoints(for provider: ProviderKind?, days: Int = 7) -> [DailyTokenPoint] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        var buckets: [String: DailyTokenPoint] = [:]
+        var orderedKeys: [String] = []
+
+        for offset in stride(from: -(days - 1), through: 0, by: 1) {
+            guard let d = cal.date(byAdding: .day, value: offset, to: today) else { continue }
+            let key = Formatters.dayKeyFormatter.string(from: d)
+            orderedKeys.append(key)
+            buckets[key] = DailyTokenPoint(
+                dateKey: key, date: d,
+                inputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, outputTokens: 0
+            )
+        }
+
+        for ev in events {
+            if let provider, ev.provider != provider { continue }
+            let key = Formatters.dayKeyFormatter.string(from: ev.timestamp)
+            if var pt = buckets[key] {
+                pt.inputTokens += ev.inputTokens
+                pt.cacheCreationTokens += ev.cacheCreationTokens
+                pt.cacheReadTokens += ev.cacheReadTokens
+                pt.outputTokens += ev.outputTokens
+                buckets[key] = pt
+            }
+        }
+
+        return orderedKeys.compactMap { buckets[$0] }
+    }
+
+    func totalTokens(for provider: ProviderKind?, days: Int = 7, includeCacheRead: Bool? = nil) -> Int64 {
+        let inc = includeCacheRead ?? settings.includeCacheReads
+        let cal = Calendar.current
+        let cutoff = cal.date(byAdding: .day, value: -(days - 1), to: cal.startOfDay(for: Date())) ?? Date()
+        return events.reduce(Int64(0)) { acc, ev in
+            if let provider, ev.provider != provider { return acc }
+            guard ev.timestamp >= cutoff else { return acc }
+            return acc + ev.tokens(includeCacheRead: inc)
+        }
+    }
+
+    func todayTokens(for provider: ProviderKind?, includeCacheRead: Bool? = nil) -> Int64 {
+        let inc = includeCacheRead ?? settings.includeCacheReads
+        let start = Calendar.current.startOfDay(for: Date())
+        return events.reduce(Int64(0)) { acc, ev in
+            if let provider, ev.provider != provider { return acc }
+            guard ev.timestamp >= start else { return acc }
+            return acc + ev.tokens(includeCacheRead: inc)
+        }
+    }
+
+    func modelBreakdown(
+        for provider: ProviderKind? = nil,
+        since cutoff: Date,
+        until endDate: Date? = nil,
+        includeCacheRead: Bool
+    ) -> [ModelUsageBreakdown] {
+        var map: [String: ModelUsageBreakdown] = [:]
+        for ev in events {
+            if let provider, ev.provider != provider { continue }
+            guard ev.timestamp >= cutoff else { continue }
+            if let endDate, ev.timestamp >= endDate { continue }
+            let key = "\(ev.provider.rawValue)::\(ev.model)"
+            if var existing = map[key] {
+                existing.inputTokens += ev.inputTokens
+                existing.cacheCreationTokens += ev.cacheCreationTokens
+                existing.cacheReadTokens += ev.cacheReadTokens
+                existing.outputTokens += ev.outputTokens
+                existing.requestCount += 1
+                map[key] = existing
+            } else {
+                map[key] = ModelUsageBreakdown(
+                    provider: ev.provider,
+                    model: ev.model,
+                    inputTokens: ev.inputTokens,
+                    cacheCreationTokens: ev.cacheCreationTokens,
+                    cacheReadTokens: ev.cacheReadTokens,
+                    outputTokens: ev.outputTokens,
+                    requestCount: 1
+                )
+            }
+        }
+        return map.values.sorted { $0.tokens(includeCacheRead: includeCacheRead) > $1.tokens(includeCacheRead: includeCacheRead) }
+    }
+
+    func providerTotals(since cutoff: Date, until endDate: Date? = nil, includeCacheRead: Bool) -> [(ProviderKind, Int64)] {
+        var sums: [ProviderKind: Int64] = [.antigravity: 0, .claude: 0, .codex: 0]
+        for ev in events {
+            guard ev.timestamp >= cutoff else { continue }
+            if let endDate, ev.timestamp >= endDate { continue }
+            sums[ev.provider, default: 0] += ev.tokens(includeCacheRead: includeCacheRead)
+        }
+        return ProviderKind.aiProviders.map { ($0, sums[$0] ?? 0) }
+    }
+
+    func yearHeatmap(includeCacheRead: Bool) -> [String: Int64] {
+        let cal = Calendar.current
+        let cutoff = cal.date(byAdding: .day, value: -365, to: cal.startOfDay(for: Date())) ?? Date()
+        var map: [String: Int64] = [:]
+        for ev in events where ev.timestamp >= cutoff {
+            let key = Formatters.dayKeyFormatter.string(from: ev.timestamp)
+            map[key, default: 0] += ev.tokens(includeCacheRead: includeCacheRead)
+        }
+        return map
+    }
+
+    func stackedDailySeries(days: Int, includeCacheRead: Bool) -> [(dateKey: String, date: Date, byProvider: [ProviderKind: Int64])] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        var keys: [String] = []
+        var dateByKey: [String: Date] = [:]
+        var map: [String: [ProviderKind: Int64]] = [:]
+
+        for offset in stride(from: -(days - 1), through: 0, by: 1) {
+            guard let d = cal.date(byAdding: .day, value: offset, to: today) else { continue }
+            let k = Formatters.dayKeyFormatter.string(from: d)
+            keys.append(k)
+            dateByKey[k] = d
+            map[k] = [.antigravity: 0, .claude: 0, .codex: 0]
+        }
+
+        for ev in events {
+            let k = Formatters.dayKeyFormatter.string(from: ev.timestamp)
+            guard map[k] != nil else { continue }
+            map[k]?[ev.provider, default: 0] += ev.tokens(includeCacheRead: includeCacheRead)
+        }
+
+        return keys.map { k in
+            (dateKey: k, date: dateByKey[k] ?? Date(), byProvider: map[k] ?? [:])
+        }
+    }
+
+    func recentSessionCount(for provider: ProviderKind?, days: Int = 7) -> Int {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -(days - 1), to: Calendar.current.startOfDay(for: Date())) ?? Date()
+        return sessions.filter { s in
+            if let provider, s.provider != provider { return false }
+            return s.lastActivityAt >= cutoff
+        }.count
+    }
+}

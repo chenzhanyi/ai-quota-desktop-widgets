@@ -1,0 +1,327 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+enum ShotRunner {
+    struct Options {
+        var outputPath: String = "shot.png"
+        var useDemo: Bool = false
+        var sizesTarget: String? = nil
+        var showGallery: Bool = false
+        var editMode: Bool = false
+        var summarySpec: String? = nil
+        var settingsSpec: String? = nil
+        var waitSeconds: Double = 0
+        var actions: [String] = []
+    }
+
+    static func parse(_ raw: String) -> Options {
+        var opts = Options()
+        let tokens = raw.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        for (idx, tok) in tokens.enumerated() {
+            if idx == 0 && !tok.contains("=") && tok != "demo" && tok != "gallery" && tok != "edit" && tok != "summary" && tok != "settings" {
+                opts.outputPath = tok
+                continue
+            }
+            if tok == "demo" {
+                opts.useDemo = true
+            } else if tok == "gallery" {
+                opts.showGallery = true
+            } else if tok == "edit" {
+                opts.editMode = true
+            } else if tok == "summary" {
+                opts.summarySpec = "usage:30d"
+            } else if tok.hasPrefix("summary=") {
+                opts.summarySpec = String(tok.dropFirst("summary=".count))
+            } else if tok == "settings" {
+                opts.settingsSpec = "general"
+            } else if tok.hasPrefix("settings=") {
+                opts.settingsSpec = String(tok.dropFirst("settings=".count))
+            } else if tok.hasPrefix("sizes=") {
+                opts.sizesTarget = String(tok.dropFirst("sizes=".count))
+            } else if tok.hasPrefix("wait=") {
+                opts.waitSeconds = Double(tok.dropFirst("wait=".count)) ?? 0
+            } else if tok.hasPrefix("do=") {
+                let rawOps = String(tok.dropFirst("do=".count))
+                opts.actions.append(contentsOf: rawOps.split(separator: ";").map(String.init))
+            } else if tok.hasSuffix(".png") {
+                opts.outputPath = tok
+            }
+        }
+        return opts
+    }
+
+    static func run(spec: String) async {
+        let opts = parse(spec)
+        let state = AppState(ephemeralShotMode: true)
+
+        if opts.useDemo {
+            state.loadDemoData()
+        } else {
+            // 載入真實本機資料（不寫入磁碟設定）
+            await state.refreshAll()
+        }
+
+        if opts.waitSeconds > 0 {
+            try? await Task.sleep(nanoseconds: UInt64(opts.waitSeconds * 1_000_000_000))
+        }
+
+        // 套用模擬動作 do=...
+        var clickedPopoverProvider: ProviderKind? = nil
+        for act in opts.actions {
+            let parts = act.split(separator: ":").map(String.init)
+            guard let cmd = parts.first else { continue }
+            switch cmd {
+            case "add":
+                if parts.count >= 3,
+                   let prov = ProviderKind(rawValue: parts[1]),
+                   let sz = WidgetSize(rawValue: parts[2]) {
+                    state.addWidget(provider: prov, size: sz)
+                }
+            case "remove":
+                if parts.count >= 2, let idx = Int(parts[1]), state.settings.widgets.indices.contains(idx) {
+                    let id = state.settings.widgets[idx].id
+                    state.removeWidget(id: id)
+                }
+            case "resize":
+                if parts.count >= 3, let idx = Int(parts[1]),
+                   state.settings.widgets.indices.contains(idx),
+                   let sz = WidgetSize(rawValue: parts[2]) {
+                    let id = state.settings.widgets[idx].id
+                    state.resizeWidget(id: id, to: sz)
+                }
+            case "move":
+                if parts.count >= 3, let idx = Int(parts[1]),
+                   state.settings.widgets.indices.contains(idx) {
+                    let xy = parts[2].split(separator: ",").compactMap { Double($0) }
+                    if xy.count == 2 {
+                        let id = state.settings.widgets[idx].id
+                        state.updateWidgetGlobalTopLeft(id: id, globalTopLeft: CGPoint(x: xy[0], y: xy[1]))
+                    }
+                }
+            case "click":
+                if parts.count >= 2, let idx = Int(parts[1]), state.settings.widgets.indices.contains(idx) {
+                    clickedPopoverProvider = state.settings.widgets[idx].provider
+                }
+            default:
+                break
+            }
+        }
+
+        if opts.editMode {
+            state.isEditMode = true
+        }
+
+        // 決定要渲染的畫面
+        let image: NSImage?
+        if opts.showGallery {
+            image = renderSwiftUIView(
+                FakeWallpaperFrame(padding: 28) {
+                    WidgetGalleryView(state: state)
+                        .frame(width: 820, height: 600)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.14), lineWidth: 1))
+                },
+                size: CGSize(width: 880, height: 660)
+            )
+        } else if let sumSpec = opts.summarySpec {
+            let comps = sumSpec.split(separator: ":").map(String.init)
+            let tab: SummaryTab = (comps.first == "sessions") ? .sessions : .usage
+            let rangeStr = comps.count > 1 ? comps[1] : (comps.first.flatMap { SummaryTimeRange(rawValue: $0) != nil ? $0 : nil } ?? "30d")
+            let range = SummaryTimeRange(rawValue: rangeStr) ?? .days30
+            image = renderSwiftUIView(
+                FakeWallpaperFrame(padding: 24) {
+                    UsageSummaryView(state: state, initialTab: tab, initialRange: range)
+                        .frame(width: 980, height: 760)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.14), lineWidth: 1))
+                },
+                size: CGSize(width: 1030, height: 810)
+            )
+        } else if let setSpec = opts.settingsSpec {
+            let tab = SettingsTab(rawValue: setSpec) ?? .general
+            image = renderSwiftUIView(
+                FakeWallpaperFrame(padding: 24) {
+                    SettingsView(state: state, onEnterEditMode: {}, onOpenGallery: {}, selectedTab: tab)
+                        .frame(width: 680, height: 560)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.14), lineWidth: 1))
+                },
+                size: CGSize(width: 730, height: 610)
+            )
+        } else if let sizesTarget = opts.sizesTarget {
+            image = renderSizesCanvas(state: state, target: sizesTarget)
+        } else {
+            image = renderDesktopCanvas(state: state, editMode: opts.editMode, clickedPopover: clickedPopoverProvider)
+        }
+
+        if let image {
+            savePNG(image: image, to: opts.outputPath)
+            print("QUOTA_SHOT saved -> \(opts.outputPath)")
+        } else {
+            fputs("QUOTA_SHOT failed to render image\n", stderr)
+            exit(1)
+        }
+    }
+
+    private static func renderSizesCanvas(state: AppState, target: String) -> NSImage? {
+        if target == "all" {
+            let view = FakeWallpaperFrame(padding: 28) {
+                VStack(alignment: .leading, spacing: 20) {
+                    ForEach(ProviderKind.allCases) { prov in
+                        HStack(alignment: .top, spacing: 16) {
+                            WidgetCardView(state: state, instance: WidgetInstance(provider: prov, size: .small), isPreview: false)
+                            WidgetCardView(state: state, instance: WidgetInstance(provider: prov, size: .medium), isPreview: false)
+                            WidgetCardView(state: state, instance: WidgetInstance(provider: prov, size: .large), isPreview: false)
+                        }
+                    }
+                }
+            }
+            return renderAutoSizedSwiftUIView(view)
+        }
+
+        let prov = ProviderKind(rawValue: target) ?? .claude
+        let view = FakeWallpaperFrame(padding: 32) {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 16) {
+                    WidgetCardView(state: state, instance: WidgetInstance(provider: prov, size: .small), isPreview: false)
+                    WidgetCardView(state: state, instance: WidgetInstance(provider: prov, size: .medium), isPreview: false)
+                }
+                WidgetCardView(state: state, instance: WidgetInstance(provider: prov, size: .large), isPreview: false)
+            }
+        }
+        return renderAutoSizedSwiftUIView(view)
+    }
+
+    private static func renderDesktopCanvas(state: AppState, editMode: Bool, clickedPopover: ProviderKind?) -> NSImage? {
+        let view = FakeWallpaperFrame(padding: 28) {
+            VStack(alignment: .leading, spacing: 18) {
+                if editMode {
+                    HStack {
+                        Spacer()
+                        HStack(spacing: 10) {
+                            Image(systemName: "square.grid.2x2").foregroundColor(.white.opacity(0.8))
+                            Text("編輯模式：拖曳調整位置（按住 ⌥ 取消磁吸），點左上「−」移除，按 Esc 退出")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.white)
+                            Text("完成")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.white)
+                                .clipShape(Capsule())
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Color(hex: 0x1D1D24))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        .clipShape(Capsule())
+                        Spacer()
+                    }
+                }
+
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(alignment: .top, spacing: 16) {
+                            ForEach(state.settings.widgets.prefix(3)) { inst in
+                                WidgetCardView(state: state, instance: inst, isPreview: false)
+                            }
+                        }
+                        HStack(alignment: .top, spacing: 16) {
+                            ForEach(state.settings.widgets.dropFirst(3)) { inst in
+                                WidgetCardView(state: state, instance: inst, isPreview: false)
+                            }
+                        }
+                    }
+
+                    if let popProv = clickedPopover, popProv != .overview {
+                        ProviderDetailPopover(state: state, provider: popProv, onOpenSummary: {}, onOpenSettings: {})
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.16), lineWidth: 1))
+                    }
+                }
+            }
+        }
+        return renderAutoSizedSwiftUIView(view)
+    }
+
+    private static func renderAutoSizedSwiftUIView<V: View>(_ view: V) -> NSImage? {
+        let host = NSHostingView(rootView: view.preferredColorScheme(.dark))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.layoutSubtreeIfNeeded()
+        let size = host.fittingSize
+        let clamped = CGSize(width: max(200, ceil(size.width)), height: max(200, ceil(size.height)))
+        return renderSwiftUIView(view, size: clamped)
+    }
+
+    private static func renderSwiftUIView<V: View>(_ view: V, size: CGSize) -> NSImage? {
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).preferredColorScheme(.dark))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = CGRect(origin: .zero, size: size)
+
+        // 放入離屏 NSWindow 以確保 SwiftUI 完整版面與 Retina 渲染
+        let win = NSWindow(
+            contentRect: CGRect(origin: CGPoint(x: -10000, y: -10000), size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        win.appearance = NSAppearance(named: .darkAqua)
+        win.isOpaque = true
+        win.backgroundColor = NSColor(red: 0.05, green: 0.055, blue: 0.07, alpha: 1.0)
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        win.displayIfNeeded()
+
+        let scale: CGFloat = 2.0
+        let pixelW = Int(size.width * scale)
+        let pixelH = Int(size.height * scale)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelW,
+            pixelsHigh: pixelH,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return nil
+        }
+        rep.size = size
+        host.cacheDisplay(in: host.bounds, to: rep)
+
+        let img = NSImage(size: size)
+        img.addRepresentation(rep)
+        win.orderOut(nil)
+        return img
+    }
+
+    private static func savePNG(image: NSImage, to path: String) {
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else {
+            return
+        }
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? png.write(to: url, options: .atomic)
+    }
+}
+
+private struct FakeWallpaperFrame<Content: View>: View {
+    var padding: CGFloat = 28
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ZStack {
+            // 純淨深灰假桌布，模擬真實 macOS 深色桌面
+            Color(hex: 0x0B0C10)
+            content()
+                .padding(padding)
+        }
+    }
+}

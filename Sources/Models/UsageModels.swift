@@ -1,0 +1,239 @@
+import Foundation
+
+struct QuotaWindow: Codable, Equatable, Identifiable {
+    var id: String { label }
+    var label: String
+    /// 0.0 ... 100.0
+    var usedPercent: Double
+    var windowMinutes: Int
+    var resetsAt: Date?
+    /// 依目前消耗速度推算的耗盡提示（例如「約 2.4 小時後用完」或「預計可撐過重置」）
+    var depletionEstimate: String?
+
+    var isDanger: Bool { usedPercent >= 85.0 }
+}
+
+struct DailyTokenPoint: Identifiable, Codable, Equatable {
+    var id: String { dateKey }
+    var dateKey: String // yyyy-MM-dd (local)
+    var date: Date
+    var inputTokens: Int64
+    var cacheCreationTokens: Int64
+    var cacheReadTokens: Int64
+    var outputTokens: Int64
+
+    func tokens(includeCacheRead: Bool) -> Int64 {
+        if includeCacheRead {
+            return inputTokens + cacheCreationTokens + cacheReadTokens + outputTokens
+        }
+        return inputTokens + cacheCreationTokens + outputTokens
+    }
+}
+
+struct ModelUsageBreakdown: Identifiable, Codable, Equatable {
+    var id: String { "\(provider.rawValue)::\(model)" }
+    var provider: ProviderKind
+    var model: String
+    var inputTokens: Int64
+    var cacheCreationTokens: Int64
+    var cacheReadTokens: Int64
+    var outputTokens: Int64
+    var requestCount: Int
+
+    func tokens(includeCacheRead: Bool) -> Int64 {
+        if includeCacheRead {
+            return inputTokens + cacheCreationTokens + cacheReadTokens + outputTokens
+        }
+        return inputTokens + cacheCreationTokens + outputTokens
+    }
+}
+
+struct TokenEventRecord: Codable, Equatable {
+    var provider: ProviderKind
+    var sessionId: String
+    var model: String
+    var timestamp: Date
+    var inputTokens: Int64
+    var cacheCreationTokens: Int64
+    var cacheReadTokens: Int64
+    var outputTokens: Int64
+
+    func tokens(includeCacheRead: Bool) -> Int64 {
+        if includeCacheRead {
+            return inputTokens + cacheCreationTokens + cacheReadTokens + outputTokens
+        }
+        return inputTokens + cacheCreationTokens + outputTokens
+    }
+}
+
+struct SessionRecord: Identifiable, Codable, Equatable {
+    var id: String
+    var provider: ProviderKind
+    var title: String
+    var workspace: String
+    var primaryModel: String
+    var startedAt: Date
+    var lastActivityAt: Date
+    var messageCount: Int
+    var inputTokens: Int64
+    var cacheCreationTokens: Int64
+    var cacheReadTokens: Int64
+    var outputTokens: Int64
+
+    func tokens(includeCacheRead: Bool) -> Int64 {
+        if includeCacheRead {
+            return inputTokens + cacheCreationTokens + cacheReadTokens + outputTokens
+        }
+        return inputTokens + cacheCreationTokens + outputTokens
+    }
+}
+
+struct ProviderQuotaSnapshot: Codable, Equatable {
+    var provider: ProviderKind
+    var planLabel: String?
+    var windows: [QuotaWindow] = []
+    var updatedAt: Date?
+    var isStale: Bool = false
+    var staleReason: String?
+    var sourceNote: String = ""
+}
+
+struct AntigravityQuotaItem: Identifiable, Codable, Equatable {
+    var id: String { "\(group)::\(windowKind)" }
+    /// "Gemini" 或 "Claude & GPT"
+    var group: String
+    /// "weekly" 或 "five_hour"
+    var windowKind: String
+    /// 顯示名稱（例如「每週剩餘」、「5 小時剩餘」）
+    var label: String
+    /// 剩餘百分比 0.0 ... 100.0（與 Antigravity 原生介面一致）
+    var remainingPercent: Double
+    /// 重置時間（可選）
+    var resetsAt: Date?
+    /// 重置文案（例如「6 天 5 小時後重置」）
+    var resetHint: String?
+
+    /// 剩餘 <= 15%（即已用 >= 85%）變警示紅
+    var isDanger: Bool { remainingPercent <= 15.0 }
+}
+
+struct AntigravityQuotaSnapshot: Codable, Equatable {
+    var items: [AntigravityQuotaItem] = []
+    var isCliInstalled: Bool = false
+    var updatedAt: Date?
+    var isStale: Bool = false
+    var statusMessage: String?
+    var sourceNote: String = "官方 Antigravity CLI（agy usage --json）"
+
+    var geminiItems: [AntigravityQuotaItem] {
+        items.filter { $0.group == "Gemini" }
+    }
+
+    var claudeGptItems: [AntigravityQuotaItem] {
+        items.filter { $0.group != "Gemini" }
+    }
+}
+
+struct TrafficUsageDetail: Identifiable, Codable, Equatable {
+    var id: String { "\(dateLabel)-\(region)-\(usageRaw)" }
+    var region: String
+    var dateLabel: String
+    var usageRaw: String
+    var usageGB: Double
+}
+
+struct TrafficSnapshot: Codable, Equatable {
+    var linkName: String = "尚未設定流量連結"
+    var url: String = ""
+    var isConfigured: Bool = false
+    var eSimStatusCode: Int?
+    var eSimStatusLabel: String = "未設定"
+    var packageStatusCode: Int?
+    var packageStatusLabel: String = ""
+    var totalUsedGB: Double = 0
+    var totalLimitGB: Double?
+    var activationTime: Date?
+    var expirationTime: Date?
+    var installTime: Date?
+    var delayClaim: String?
+    var details: [TrafficUsageDetail] = []
+    var updatedAt: Date?
+    var isStale: Bool = false
+    var errorMessage: String?
+
+    var usedPercent: Double? {
+        guard let limit = totalLimitGB, limit > 0 else { return nil }
+        return min(100.0, (totalUsedGB / limit) * 100.0)
+    }
+
+    var remainingGB: Double? {
+        guard let limit = totalLimitGB, limit > 0 else { return nil }
+        return max(0, limit - totalUsedGB)
+    }
+
+    var remainingDays: Int? {
+        guard let exp = expirationTime else { return nil }
+        let sec = exp.timeIntervalSinceNow
+        return max(0, Int(ceil(sec / 86400.0)))
+    }
+}
+
+enum SummaryTimeRange: String, CaseIterable, Identifiable {
+    case hours24 = "24h"
+    case days7 = "7d"
+    case days30 = "30d"
+    case days90 = "90d"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .hours24: return "24 小時"
+        case .days7: return "7 天"
+        case .days30: return "30 天"
+        case .days90: return "90 天"
+        }
+    }
+
+    var dayCount: Int {
+        switch self {
+        case .hours24: return 1
+        case .days7: return 7
+        case .days30: return 30
+        case .days90: return 90
+        }
+    }
+
+    var cutoffDate: Date {
+        switch self {
+        case .hours24: return Date().addingTimeInterval(-86400)
+        case .days7: return Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: Date())) ?? Date()
+        case .days30: return Calendar.current.date(byAdding: .day, value: -29, to: Calendar.current.startOfDay(for: Date())) ?? Date()
+        case .days90: return Calendar.current.date(byAdding: .day, value: -89, to: Calendar.current.startOfDay(for: Date())) ?? Date()
+        }
+    }
+}
+
+enum SummaryTab: String, CaseIterable, Identifiable {
+    case usage
+    case sessions
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .usage: return "用量"
+        case .sessions: return "會話"
+        }
+    }
+}
+
+enum SessionSortOrder: String, CaseIterable, Identifiable {
+    case recent
+    case usage
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .recent: return "按最近"
+        case .usage: return "按用量"
+        }
+    }
+}

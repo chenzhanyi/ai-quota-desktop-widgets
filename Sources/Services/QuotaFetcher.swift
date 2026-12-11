@@ -1,0 +1,531 @@
+import Foundation
+import Security
+
+enum QuotaFetchResult {
+    case success(ProviderQuotaSnapshot)
+    case authExpired(String)
+    case unavailable(String)
+}
+
+final class QuotaFetcher {
+    private let session: URLSession
+
+    init() {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 12
+        cfg.timeoutIntervalForResource = 20
+        self.session = URLSession(configuration: cfg)
+    }
+
+    // MARK: - Claude Official OAuth Quota (唯讀，僅在使用者同意且 Claude 桌面版執行中才呼叫)
+
+    func fetchClaudeQuota() async -> QuotaFetchResult {
+        guard let cred = readClaudeKeychainCredential() else {
+            return .unavailable("未找到本機 Claude 登入憑證")
+        }
+
+        guard let url = URL(string: "https://api.anthropic.com/api/oauth/usage") else {
+            return .unavailable("無效的介面位址")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(cred.accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse else {
+                return .unavailable("無法取得回應")
+            }
+            if http.statusCode == 401 || http.statusCode == 403 {
+                return .authExpired("Claude 登入已過期，請在 Claude 中重新登入")
+            }
+            guard (200..<300).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return .unavailable("Claude 額度查詢失敗（HTTP \(http.statusCode)）")
+            }
+
+            var windows: [QuotaWindow] = []
+            var handledKeys: Set<String> = []
+            func addWin(_ key: String, label: String, mins: Int) {
+                guard let obj = json[key] as? [String: Any],
+                      let util = (obj["utilization"] as? NSNumber)?.doubleValue else { return }
+                handledKeys.insert(key)
+                let resets = Formatters.parseISO(obj["resets_at"] as? String)
+                let est = Formatters.estimateDepletion(usedPercent: util, windowMinutes: mins, resetsAt: resets)
+                windows.append(QuotaWindow(
+                    label: label,
+                    usedPercent: util,
+                    windowMinutes: mins,
+                    resetsAt: resets,
+                    depletionEstimate: est
+                ))
+            }
+
+            addWin("five_hour", label: "5 小時限額", mins: 300)
+            addWin("seven_day", label: "每週限額", mins: 10080)
+            addWin("seven_day_opus", label: "每週限額 · Opus", mins: 10080)
+            addWin("seven_day_sonnet", label: "每週限額 · Sonnet", mins: 10080)
+
+            // 動態支援其他模型每週限額（例如 seven_day_fable 等）
+            for key in json.keys.sorted() where key.hasPrefix("seven_day_") && !handledKeys.contains(key) {
+                let suffix = String(key.dropFirst("seven_day_".count))
+                if suffix == "oauth_apps" { continue }
+                let nice = suffix.split(separator: "_").map { $0.capitalized }.joined(separator: " ")
+                addWin(key, label: "每週限額 · \(nice)", mins: 10080)
+            }
+
+            let snap = ProviderQuotaSnapshot(
+                provider: .claude,
+                planLabel: cred.planLabel ?? "Claude",
+                windows: windows,
+                updatedAt: Date(),
+                isStale: false,
+                staleReason: nil,
+                sourceNote: "Anthropic 官方 OAuth 用量介面（唯讀）"
+            )
+            return .success(snap)
+        } catch {
+            return .unavailable("連線逾時或網路異常")
+        }
+    }
+
+    private struct ClaudeKeychainCred {
+        var accessToken: String
+        var planLabel: String?
+    }
+
+    private func readClaudeKeychainCredential() -> ClaudeKeychainCred? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "Claude Code-credentials",
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess,
+              let data = result as? Data,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        if let oauth = json["claudeAiOauth"] as? [String: Any],
+           let access = oauth["accessToken"] as? String, !access.isEmpty {
+            let sub = (oauth["subscriptionType"] as? String) ?? (oauth["rateLimitTier"] as? String)
+            let label = Self.prettyClaudePlan(sub)
+            return ClaudeKeychainCred(accessToken: access, planLabel: label)
+        }
+        if let access = json["accessToken"] as? String, !access.isEmpty {
+            return ClaudeKeychainCred(accessToken: access, planLabel: nil)
+        }
+        return nil
+    }
+
+    private static func prettyClaudePlan(_ raw: String?) -> String? {
+        guard let raw = raw?.lowercased(), !raw.isEmpty else { return nil }
+        if raw.contains("max") { return "Max" }
+        if raw.contains("team") { return "Team" }
+        if raw.contains("enterprise") { return "Enterprise" }
+        if raw.contains("pro") { return "Pro" }
+        return raw.capitalized
+    }
+
+    // MARK: - Codex Official Usage Quota (唯讀，僅在使用者同意時呼叫)
+
+    func fetchCodexQuota() async -> QuotaFetchResult {
+        let authPath = "\(NSHomeDirectory())/.codex/auth.json"
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: authPath)),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tokens = json["tokens"] as? [String: Any],
+              let accessToken = tokens["access_token"] as? String, !accessToken.isEmpty else {
+            return .unavailable("未找到本機 Codex 登入資訊")
+        }
+
+        let accountId = tokens["account_id"] as? String
+        guard let url = URL(string: "https://chatgpt.com/backend-api/wham/usage") else {
+            return .unavailable("無效的介面位址")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        if let accountId, !accountId.isEmpty {
+            req.setValue(accountId, forHTTPHeaderField: "ChatGPT-Account-Id")
+        }
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        do {
+            let (respData, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse else {
+                return .unavailable("無法取得回應")
+            }
+            if http.statusCode == 401 || http.statusCode == 403 {
+                return .authExpired("Codex 登入已過期，暫時顯示本機上次紀錄")
+            }
+            guard (200..<300).contains(http.statusCode),
+                  let obj = try? JSONSerialization.jsonObject(with: respData) as? [String: Any] else {
+                return .unavailable("Codex 官方額度查詢失敗（HTTP \(http.statusCode)）")
+            }
+
+            var windows: [QuotaWindow] = []
+            let plan = (obj["plan_type"] as? String)?.uppercased()
+
+            if let rl = obj["rate_limit"] as? [String: Any] {
+                func parseWin(_ key: String, fallback: String) {
+                    guard let w = rl[key] as? [String: Any],
+                          let pct = (w["used_percent"] as? NSNumber)?.doubleValue else { return }
+                    let secs = (w["limit_window_seconds"] as? NSNumber)?.intValue ?? 18000
+                    let mins = max(1, secs / 60)
+                    var resetDate: Date?
+                    if let ts = (w["reset_at"] as? NSNumber)?.doubleValue {
+                        resetDate = Date(timeIntervalSince1970: ts)
+                    } else if let after = (w["reset_after_seconds"] as? NSNumber)?.doubleValue {
+                        resetDate = Date().addingTimeInterval(after)
+                    }
+                    let label: String
+                    if mins >= 10080 { label = "每週限額" }
+                    else if mins >= 1440 { label = "\(mins / 1440) 天限額" }
+                    else if mins >= 60 { label = "\(mins / 60) 小時限額" }
+                    else { label = fallback }
+                    let est = Formatters.estimateDepletion(usedPercent: pct, windowMinutes: mins, resetsAt: resetDate)
+                    windows.append(QuotaWindow(label: label, usedPercent: pct, windowMinutes: mins, resetsAt: resetDate, depletionEstimate: est))
+                }
+                parseWin("primary_window", fallback: "5 小時限額")
+                parseWin("secondary_window", fallback: "每週限額")
+                windows.sort { $0.windowMinutes < $1.windowMinutes }
+            }
+
+            guard !windows.isEmpty else {
+                return .unavailable("官方回傳中沒有額度欄位")
+            }
+
+            let snap = ProviderQuotaSnapshot(
+                provider: .codex,
+                planLabel: plan,
+                windows: windows,
+                updatedAt: Date(),
+                isStale: false,
+                staleReason: nil,
+                sourceNote: "OpenAI 官方用量介面（唯讀）"
+            )
+            return .success(snap)
+        } catch {
+            return .unavailable("連線逾時或網路異常")
+        }
+    }
+
+    // MARK: - Antigravity Official CLI Quota (`agy usage --json`)
+
+    static func locateAgyCLI() -> String? {
+        let home = NSHomeDirectory()
+        let candidates = [
+            "\(home)/.local/bin/agy",
+            "/opt/homebrew/bin/agy",
+            "/usr/local/bin/agy",
+            "\(home)/.gemini/antigravity/bin/agy",
+        ]
+        let fm = FileManager.default
+        for p in candidates where fm.isExecutableFile(atPath: p) {
+            return p
+        }
+        return nil
+    }
+
+    func fetchAntigravityQuota() async -> AntigravityQuotaSnapshot {
+        guard let agyPath = Self.locateAgyCLI() else {
+            return AntigravityQuotaSnapshot(
+                items: [],
+                isCliInstalled: false,
+                updatedAt: nil,
+                isStale: false,
+                statusMessage: "尚未安裝官方 Antigravity CLI（agy）"
+            )
+        }
+
+        return await Task.detached(priority: .utility) {
+            // 先呼叫官方 `agy usage --json`
+            let jsonOut = Self.runProcess(executable: agyPath, args: ["usage", "--json"], timeoutSec: 12)
+            if let text = jsonOut.stdout, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let parsed = Self.parseAntigravityQuotaOutput(text)
+                if !parsed.isEmpty {
+                    return AntigravityQuotaSnapshot(
+                        items: parsed,
+                        isCliInstalled: true,
+                        updatedAt: Date(),
+                        isStale: false,
+                        statusMessage: nil,
+                        sourceNote: "官方 Antigravity CLI（agy usage --json）"
+                    )
+                }
+            }
+
+            // 回退呼叫文字格式 `agy usage`
+            let plainOut = Self.runProcess(executable: agyPath, args: ["usage"], timeoutSec: 12)
+            if let text = plainOut.stdout, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let parsed = Self.parseAntigravityQuotaOutput(text)
+                if !parsed.isEmpty {
+                    return AntigravityQuotaSnapshot(
+                        items: parsed,
+                        isCliInstalled: true,
+                        updatedAt: Date(),
+                        isStale: false,
+                        statusMessage: nil,
+                        sourceNote: "官方 Antigravity CLI（agy usage）"
+                    )
+                }
+            }
+
+            let errHint = (jsonOut.stderr ?? plainOut.stderr ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return AntigravityQuotaSnapshot(
+                items: [],
+                isCliInstalled: true,
+                updatedAt: nil,
+                isStale: true,
+                statusMessage: errHint.isEmpty ? "請先在終端機執行 agy 完成登入以查詢額度" : String(errHint.prefix(90))
+            )
+        }.value
+    }
+
+    private static func runProcess(executable: String, args: [String], timeoutSec: Double) -> (stdout: String?, stderr: String?, status: Int32) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = args
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        proc.standardInput = FileHandle.nullDevice
+
+        var env = ProcessInfo.processInfo.environment
+        let home = NSHomeDirectory()
+        let extraPath = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        env["PATH"] = extraPath + ":" + (env["PATH"] ?? "")
+        proc.environment = env
+
+        do {
+            try proc.run()
+        } catch {
+            return (nil, error.localizedDescription, -1)
+        }
+
+        let deadline = Date().addingTimeInterval(timeoutSec)
+        while proc.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if proc.isRunning {
+            proc.terminate()
+            return (nil, "查詢逾時", -1)
+        }
+
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        return (
+            String(data: outData, encoding: .utf8),
+            String(data: errData, encoding: .utf8),
+            proc.terminationStatus
+        )
+    }
+
+    /// 彈性解析 `agy usage --json` 或 `agy usage` 文字輸出，抽取 Gemini 與 Claude/GPT 的每週與 5 小時剩餘額度
+    static func parseAntigravityQuotaOutput(_ raw: String) -> [AntigravityQuotaItem] {
+        var found: [String: AntigravityQuotaItem] = [:]
+
+        func record(group: String, windowKind: String, remainingPct: Double, resetsAt: Date?, resetHint: String?) {
+            let clamped = min(100.0, max(0.0, remainingPct))
+            let label = (windowKind == "weekly") ? "每週剩餘" : "5 小時剩餘"
+            let key = "\(group)::\(windowKind)"
+            if found[key] == nil {
+                found[key] = AntigravityQuotaItem(
+                    group: group,
+                    windowKind: windowKind,
+                    label: label,
+                    remainingPercent: clamped,
+                    resetsAt: resetsAt,
+                    resetHint: resetHint
+                )
+            }
+        }
+
+        func detectGroup(_ text: String) -> String? {
+            let low = text.lowercased()
+            if low.contains("claude") || low.contains("gpt") || low.contains("third") || low.contains("partner") || low.contains("openai") {
+                return "Claude & GPT"
+            }
+            if low.contains("gemini") || low.contains("flash") || low.contains("pro") || low.contains("neon") || low.contains("carbon") || low.contains("hydrogen") {
+                return "Gemini"
+            }
+            return nil
+        }
+
+        func detectWindow(_ text: String) -> String? {
+            let low = text.lowercased()
+            if low.contains("week") || low.contains("7d") || low.contains("7 day") || low.contains("每週") || low.contains("每周") {
+                return "weekly"
+            }
+            if low.contains("5h") || low.contains("5-hour") || low.contains("5 hour") || low.contains("five hour") || low.contains("five_hour") || low.contains("5 小時") || low.contains("5小时") {
+                return "five_hour"
+            }
+            return nil
+        }
+
+        func parseFractionOrPercent(_ dict: [String: Any]) -> Double? {
+            for k in ["remaining_fraction", "remainingFraction"] {
+                if let n = dict[k] as? NSNumber {
+                    return n.doubleValue * 100.0
+                }
+                if let s = dict[k] as? String, let d = Double(s.trimmingCharacters(in: .whitespaces)) {
+                    return d * 100.0
+                }
+            }
+            for k in ["remaining_percent", "remainingPercent", "remaining_percentage", "remaining", "left_percent", "percent_remaining"] {
+                if let n = dict[k] as? NSNumber {
+                    return n.doubleValue
+                }
+                if let s = dict[k] as? String {
+                    let cleaned = s.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
+                    if let d = Double(cleaned) { return d }
+                }
+            }
+            for k in ["used_fraction", "usedFraction"] {
+                if let n = dict[k] as? NSNumber {
+                    return max(0, (1.0 - n.doubleValue) * 100.0)
+                }
+            }
+            for k in ["used_percent", "usedPercent", "utilization", "usage_percent"] {
+                if let n = dict[k] as? NSNumber {
+                    return max(0, 100.0 - n.doubleValue)
+                }
+            }
+            return nil
+        }
+
+        func walkJSON(_ node: Any, inheritedGroup: String? = nil) {
+            if let arr = node as? [Any] {
+                for el in arr { walkJSON(el, inheritedGroup: inheritedGroup) }
+                return
+            }
+            guard let dict = node as? [String: Any] else { return }
+
+            // 辨識群組名稱
+            var currentGroup = inheritedGroup
+            for k in ["group", "model_group", "modelGroup", "category", "pool", "name", "model", "label", "title"] {
+                if let s = dict[k] as? String, let g = detectGroup(s) {
+                    currentGroup = g
+                    break
+                }
+            }
+
+            // 嘗試作為單筆限額紀錄解析
+            var winKind: String?
+            for k in ["window", "limit", "window_type", "windowType", "period", "type", "id", "name", "label", "title"] {
+                if let s = dict[k] as? String, let w = detectWindow(s) {
+                    winKind = w
+                    break
+                }
+            }
+            if winKind == nil, let mins = (dict["window_minutes"] as? NSNumber)?.intValue ?? (dict["windowMinutes"] as? NSNumber)?.intValue {
+                winKind = mins >= 1440 ? "weekly" : "five_hour"
+            }
+
+            if let g = currentGroup, let w = winKind, let pct = parseFractionOrPercent(dict) {
+                let resetStr = (dict["reset_time"] as? String)
+                    ?? (dict["resets_at"] as? String)
+                    ?? (dict["resetsAt"] as? String)
+                    ?? (dict["reset_at"] as? String)
+                    ?? (dict["resetTime"] as? String)
+                let resetDate = Formatters.parseISO(resetStr)
+                let resetHint = (dict["reset_in"] as? String) ?? (dict["resets_in"] as? String) ?? (dict["refresh_in"] as? String) ?? (dict["reset"] as? String)
+                record(group: g, windowKind: w, remainingPct: pct, resetsAt: resetDate, resetHint: resetDate == nil ? resetHint : nil)
+            }
+
+            // 優先遍歷結構化節點（command / data / groups / buckets），最後才回退純文字 response
+            let orderedKeys = dict.keys.sorted { a, b in
+                let aIsText = (a == "response" || a == "output" || a == "text")
+                let bIsText = (b == "response" || b == "output" || b == "text")
+                if aIsText != bIsText { return !aIsText }
+                return a < b
+            }
+            for k in orderedKeys {
+                guard let v = dict[k] else { continue }
+                if let s = v as? String, (k == "response" || k == "output" || k == "text" || k == "result"), s.contains("%") {
+                    for item in parseAntigravityPlainText(s) {
+                        record(group: item.group, windowKind: item.windowKind, remainingPct: item.remainingPercent, resetsAt: item.resetsAt, resetHint: item.resetHint)
+                    }
+                } else {
+                    let nextGroup = detectGroup(k) ?? currentGroup
+                    walkJSON(v, inheritedGroup: nextGroup)
+                }
+            }
+        }
+
+        if let data = raw.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) {
+            walkJSON(json)
+        }
+
+        if found.isEmpty {
+            for item in parseAntigravityPlainText(raw) {
+                record(group: item.group, windowKind: item.windowKind, remainingPct: item.remainingPercent, resetsAt: item.resetsAt, resetHint: item.resetHint)
+            }
+        }
+
+        // 依固定順序回傳：Gemini (每週、5 小時) -> Claude & GPT (每週、5 小時)
+        let order = [
+            "Gemini::weekly",
+            "Gemini::five_hour",
+            "Claude & GPT::weekly",
+            "Claude & GPT::five_hour",
+        ]
+        var ordered: [AntigravityQuotaItem] = []
+        for k in order {
+            if let item = found[k] { ordered.append(item) }
+        }
+        return ordered
+    }
+
+    private static func parseAntigravityPlainText(_ text: String) -> [AntigravityQuotaItem] {
+        var results: [AntigravityQuotaItem] = []
+        var activeGroup: String?
+        let pctRegex = try? NSRegularExpression(pattern: #"(\d+(?:\.\d+)?)\s*%"#)
+
+        for rawLine in text.split(separator: "\n") {
+            let line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            let low = line.lowercased()
+
+            if low.contains("claude") || low.contains("gpt") {
+                activeGroup = "Claude & GPT"
+            } else if low.contains("gemini") {
+                activeGroup = "Gemini"
+            }
+
+            let winKind: String?
+            if low.contains("week") || low.contains("7d") || low.contains("每週") {
+                winKind = "weekly"
+            } else if low.contains("5h") || low.contains("5-hour") || low.contains("5 hour") || low.contains("five hour") || low.contains("5 小時") {
+                winKind = "five_hour"
+            } else {
+                winKind = nil
+            }
+
+            if let g = activeGroup, let w = winKind,
+               let regex = pctRegex,
+               let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+               let r = Range(match.range(at: 1), in: line),
+               let pct = Double(line[r]) {
+                let remaining = low.contains("used") && !low.contains("remaining") ? max(0, 100.0 - pct) : pct
+                let label = (w == "weekly") ? "每週剩餘" : "5 小時剩餘"
+                results.append(AntigravityQuotaItem(
+                    group: g,
+                    windowKind: w,
+                    label: label,
+                    remainingPercent: min(100, max(0, remaining)),
+                    resetsAt: nil,
+                    resetHint: nil
+                ))
+            }
+        }
+        return results
+    }
+}

@@ -1,0 +1,424 @@
+import AppKit
+import Combine
+import SwiftUI
+
+@MainActor
+final class WindowCoordinator: NSObject {
+    let state: AppState
+    private var widgetWindows: [UUID: DesktopWidgetWindow] = [:]
+    private var editBannerWindow: NSPanel?
+    private var galleryWindow: NSWindow?
+    private var summaryWindow: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var statusItem: NSStatusItem?
+    private var cancellables: Set<AnyCancellable> = []
+    private var globalEscMonitor: Any?
+    private var localEscMonitor: Any?
+
+    init(state: AppState) {
+        self.state = state
+        super.init()
+
+        state.onWidgetsChanged = { [weak self] preferredScreenIdx in
+            self?.syncDesktopWidgets(preferredScreenIndex: preferredScreenIdx)
+        }
+        state.onEditModeChanged = { [weak self] enabled in
+            self?.applyEditMode(enabled)
+        }
+
+        // 當資料更新時，讓大號自適應高度的小工具重新量測高度
+        state.$events.combineLatest(state.$trafficSnapshot, state.$claudeQuota, state.$codexQuota)
+            .combineLatest(state.$antigravityQuota)
+            .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.refreshLargeWidgetHeights()
+            }
+            .store(in: &cancellables)
+
+        state.$settings
+            .map(\.widgetMaterial)
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.refreshWidgetMaterials()
+            }
+            .store(in: &cancellables)
+    }
+
+    func startLiveDesktop() {
+        setupStatusBarItem()
+        syncDesktopWidgets()
+        Task { await state.refreshAll() }
+    }
+
+    // MARK: - Status Bar (Menu Bar Icon)
+
+    private func setupStatusBarItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            let img = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "AI 額度")
+            img?.isTemplate = true
+            button.image = img
+            button.toolTip = "AI 額度"
+        }
+
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        self.statusItem = item
+    }
+
+    private func rebuildStatusMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let header = NSMenuItem(title: "AI 額度 · 桌面小工具", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+
+        if let last = state.lastRefreshAt {
+            let sub = NSMenuItem(title: "上次更新：\(Formatters.relativeTime(last))", action: nil, keyEquivalent: "")
+            sub.isEnabled = false
+            menu.addItem(sub)
+        }
+
+        if !state.isClaudeDesktopRunning {
+            let cl = NSMenuItem(title: "Claude 桌面版未執行（已暫停讀取）", action: nil, keyEquivalent: "")
+            cl.isEnabled = false
+            menu.addItem(cl)
+        }
+
+        menu.addItem(.separator())
+
+        let addItem = NSMenuItem(title: "添加小工具…", action: #selector(menuOpenGallery), keyEquivalent: "n")
+        addItem.target = self
+        menu.addItem(addItem)
+
+        let editTitle = state.isEditMode ? "完成編輯桌面小工具" : "編輯桌面小工具"
+        let editItem = NSMenuItem(title: editTitle, action: #selector(menuToggleEditMode), keyEquivalent: "e")
+        editItem.target = self
+        menu.addItem(editItem)
+
+        let summaryItem = NSMenuItem(title: "開啟用量匯總視窗…", action: #selector(menuOpenSummary), keyEquivalent: "u")
+        summaryItem.target = self
+        menu.addItem(summaryItem)
+
+        let trafficItem = NSMenuItem(title: "設定流量查詢連結…", action: #selector(menuOpenTrafficSettings), keyEquivalent: "")
+        trafficItem.target = self
+        menu.addItem(trafficItem)
+
+        menu.addItem(.separator())
+
+        let refreshItem = NSMenuItem(title: "立即重新整理全部", action: #selector(menuRefreshAll), keyEquivalent: "r")
+        refreshItem.target = self
+        menu.addItem(refreshItem)
+
+        let settingsItem = NSMenuItem(title: "偏好設定與資料來源…", action: #selector(menuOpenSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "結束 AI 額度", action: #selector(menuQuit), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+    }
+
+    @objc private func menuOpenGallery() { openGallery() }
+    @objc private func menuToggleEditMode() { state.setEditMode(!state.isEditMode) }
+    @objc private func menuOpenSummary() { openUsageSummary() }
+    @objc private func menuOpenTrafficSettings() { openSettings(tab: .traffic) }
+    @objc private func menuRefreshAll() { Task { await state.refreshAll() } }
+    @objc private func menuOpenSettings() { openSettings(tab: .general) }
+    @objc private func menuQuit() { NSApp.terminate(nil) }
+
+    // MARK: - Desktop Widgets Lifecycle
+
+    func syncDesktopWidgets(preferredScreenIndex: Int? = nil) {
+        let desiredIds = Set(state.settings.widgets.map { $0.id })
+
+        // 記錄目前是否有輔助視窗為焦點，避免新增桌面小工具時搶走「添加小工具」視窗的點擊焦點
+        let activeKeyWin = NSApp.keyWindow
+
+        // 移除已刪除的視窗
+        for (id, win) in widgetWindows where !desiredIds.contains(id) {
+            win.orderOut(nil)
+            win.close()
+            widgetWindows.removeValue(forKey: id)
+        }
+
+        let screens = NSScreen.screens
+        let primaryScreen = screens.first ?? NSScreen.main
+        let targetScreen: NSScreen?
+        if let idx = preferredScreenIndex, screens.indices.contains(idx) {
+            targetScreen = screens[idx]
+        } else {
+            targetScreen = primaryScreen
+        }
+        let targetVisibleFrame = targetScreen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        // 先收集已存在視窗的佔位，僅在尺寸真的改變時才重建內容（避免多餘重繪干擾事件鏈）
+        var occupied: [CGRect] = []
+        for inst in state.settings.widgets {
+            if let existing = widgetWindows[inst.id] {
+                if existing.renderedSize != inst.size {
+                    existing.rebuildContent(instance: inst, state: state)
+                }
+                occupied.append(existing.frame)
+            }
+        }
+
+        var createdAny = false
+        for inst in state.settings.widgets {
+            if widgetWindows[inst.id] != nil { continue }
+            createdAny = true
+            let win = DesktopWidgetWindow(instance: inst, state: state, coordinator: self)
+            win.syncFrameSizePreservingTopLeft(for: inst, editMode: state.isEditMode)
+
+            let origin: CGPoint
+            if let saved = inst.savedPoint {
+                if inst.usesGlobalCoords {
+                    let scrFrame = SnapEngine.screenForSavedPoint(saved, height: win.frame.height, screens: screens)
+                    let raw = CGPoint(x: saved.x, y: saved.y - win.frame.height)
+                    origin = SnapEngine.clampToScreen(raw, size: win.frame.size, screen: scrFrame)
+                } else {
+                    // 相容舊版相對主螢幕左上角座標
+                    let baseFrame = primaryScreen?.visibleFrame ?? targetVisibleFrame
+                    let raw = SnapEngine.topLeftToAppKitOrigin(saved, height: win.frame.height, screen: baseFrame)
+                    origin = SnapEngine.clampToScreen(raw, size: win.frame.size, screen: baseFrame)
+                }
+            } else {
+                // 只看目標螢幕上已佔用的位置，從目標螢幕左上角自動排位並立即記住座標
+                let screenOccupied = occupied.filter { $0.intersects(targetVisibleFrame) }
+                origin = SnapEngine.findAutoOrigin(for: win.frame.size, occupiedFrames: screenOccupied, screenFrame: targetVisibleFrame)
+            }
+            win.setFrameOrigin(origin)
+            // 使用 orderFrontRegardless / orderFront 而不奪取輔助視窗焦點
+            if state.isEditMode {
+                win.orderFrontRegardless()
+            } else {
+                win.orderFront(nil)
+            }
+            widgetWindows[inst.id] = win
+            occupied.append(win.frame)
+
+            // 新放到特定螢幕的小工具若未自訂位置，將其鎖定至該螢幕座標，避免之後重啟換螢幕
+            if !inst.hasCustomPosition && preferredScreenIndex != nil {
+                state.updateWidgetGlobalTopLeft(id: inst.id, globalTopLeft: CGPoint(x: win.frame.minX, y: win.frame.maxY))
+            }
+        }
+
+        if createdAny, let keyWin = activeKeyWin, keyWin.isVisible, !(keyWin is DesktopWidgetWindow) {
+            NSApp.activate(ignoringOtherApps: true)
+            keyWin.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func moveWidget(id: UUID, toScreenIndex idx: Int) {
+        let screens = NSScreen.screens
+        guard screens.indices.contains(idx), let win = widgetWindows[id] else { return }
+        let targetFrame = screens[idx].visibleFrame
+        let othersOnTarget = otherWidgetFrames(excluding: id).filter { $0.intersects(targetFrame) }
+        let origin = SnapEngine.findAutoOrigin(for: win.frame.size, occupiedFrames: othersOnTarget, screenFrame: targetFrame)
+        win.setFrameOrigin(origin)
+        state.updateWidgetGlobalTopLeft(id: id, globalTopLeft: CGPoint(x: win.frame.minX, y: win.frame.maxY))
+    }
+
+    func refreshLargeWidgetHeights() {
+        for inst in state.settings.widgets where inst.size == .large {
+            widgetWindows[inst.id]?.syncFrameSizePreservingTopLeft(for: inst, editMode: state.isEditMode)
+        }
+    }
+
+    func refreshWidgetMaterials() {
+        for win in widgetWindows.values {
+            win.updateMaterialAppearance()
+        }
+    }
+
+    func otherWidgetFrames(excluding id: UUID) -> [CGRect] {
+        widgetWindows.compactMap { (key, win) in
+            key == id ? nil : win.frame
+        }
+    }
+
+    func commitDraggedPosition(id: UUID, globalTopLeft: CGPoint) {
+        state.updateWidgetGlobalTopLeft(id: id, globalTopLeft: globalTopLeft)
+    }
+
+    // MARK: - Edit Mode
+
+    private func applyEditMode(_ enabled: Bool) {
+        for win in widgetWindows.values {
+            win.updateLevel(editMode: enabled)
+        }
+        if enabled {
+            showEditBanner()
+            installEscMonitors()
+        } else {
+            hideEditBanner()
+            removeEscMonitors()
+        }
+    }
+
+    private func showEditBanner() {
+        if let existing = editBannerWindow {
+            existing.orderFrontRegardless()
+            return
+        }
+
+        let bannerView = HStack(spacing: 12) {
+            Image(systemName: "square.grid.2x2")
+                .foregroundColor(.white.opacity(0.8))
+            Text("編輯模式：拖曳調整位置（按住 ⌥ 取消磁吸），點左上「−」移除，按 Esc 退出")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.white)
+            Button("完成") { [weak self] in
+                self?.state.setEditMode(false)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.white)
+            .foregroundColor(.black)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color(hex: 0x1D1D24))
+        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .clipShape(Capsule())
+        .preferredColorScheme(.dark)
+
+        let host = NSHostingView(rootView: bannerView)
+        let size = host.fittingSize
+        let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let origin = CGPoint(x: screen.midX - size.width / 2, y: screen.maxY - size.height - 16)
+
+        let panel = NSPanel(
+            contentRect: CGRect(origin: origin, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.level = .floating
+        panel.hasShadow = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle]
+        panel.contentView = host
+        panel.orderFrontRegardless()
+        self.editBannerWindow = panel
+    }
+
+    private func hideEditBanner() {
+        editBannerWindow?.orderOut(nil)
+        editBannerWindow?.close()
+        editBannerWindow = nil
+    }
+
+    private func installEscMonitors() {
+        removeEscMonitors()
+        localEscMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 {
+                self?.state.setEditMode(false)
+                return nil
+            }
+            return event
+        }
+        globalEscMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53 {
+                Task { @MainActor [weak self] in
+                    self?.state.setEditMode(false)
+                }
+            }
+        }
+    }
+
+    private func removeEscMonitors() {
+        if let m = localEscMonitor { NSEvent.removeMonitor(m); localEscMonitor = nil }
+        if let m = globalEscMonitor { NSEvent.removeMonitor(m); globalEscMonitor = nil }
+    }
+
+    // MARK: - Auxiliary Windows
+
+    func openGallery() {
+        if let win = galleryWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+            return
+        }
+        let win = makeUtilityWindow(
+            title: "添加小工具",
+            size: NSSize(width: 820, height: 590),
+            rootView: WidgetGalleryView(state: state)
+        )
+        self.galleryWindow = win
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    func openUsageSummary(tab: SummaryTab = .usage, range: SummaryTimeRange = .days30) {
+        if let win = summaryWindow {
+            win.contentViewController = NSHostingController(
+                rootView: UsageSummaryView(state: state, initialTab: tab, initialRange: range)
+            )
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+            return
+        }
+        let win = makeUtilityWindow(
+            title: "AI 用量匯總",
+            size: NSSize(width: 960, height: 680),
+            rootView: UsageSummaryView(state: state, initialTab: tab, initialRange: range)
+        )
+        self.summaryWindow = win
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    func openSettings(tab: SettingsTab = .general) {
+        let view = SettingsView(
+            state: state,
+            onEnterEditMode: { [weak self] in
+                self?.state.setEditMode(true)
+            },
+            onOpenGallery: { [weak self] in
+                self?.openGallery()
+            },
+            selectedTab: tab
+        )
+        if let win = settingsWindow {
+            win.contentViewController = NSHostingController(rootView: view)
+            NSApp.activate(ignoringOtherApps: true)
+            win.makeKeyAndOrderFront(nil)
+            return
+        }
+        let win = makeUtilityWindow(
+            title: "AI 額度 · 偏好設定",
+            size: NSSize(width: 680, height: 540),
+            rootView: view
+        )
+        self.settingsWindow = win
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeUtilityWindow<V: View>(title: String, size: NSSize, rootView: V) -> NSWindow {
+        let win = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = title
+        win.appearance = NSAppearance(named: .darkAqua)
+        win.backgroundColor = NSColor(red: 0.063, green: 0.063, blue: 0.078, alpha: 1.0)
+        win.isReleasedWhenClosed = false
+        win.contentViewController = NSHostingController(rootView: rootView)
+        win.center()
+        return win
+    }
+}
+
+extension WindowCoordinator: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        rebuildStatusMenu(menu)
+    }
+}

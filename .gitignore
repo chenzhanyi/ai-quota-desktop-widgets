@@ -1,0 +1,14 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Build artifacts
+build/
+*.app/
+*.dSYM/
+*.icns
+
+# Local temp / test shots
+shot_*.png
+*.log

@@ -1,0 +1,830 @@
+import SwiftUI
+
+struct UsageSummaryView: View {
+    @ObservedObject var state: AppState
+    @State var activeTab: SummaryTab
+    @State var timeRange: SummaryTimeRange
+    @State private var selectedHeatmapDay: String? = nil
+    @State private var searchQuery: String = ""
+    @State private var sessionSort: SessionSortOrder = .recent
+    @State private var sessionProviderFilter: ProviderKind? = nil
+    @State private var selectedSessionId: String? = nil
+
+    init(state: AppState, initialTab: SummaryTab = .usage, initialRange: SummaryTimeRange = .days30) {
+        self.state = state
+        _activeTab = State(initialValue: initialTab)
+        _timeRange = State(initialValue: initialRange)
+    }
+
+    private var includeCache: Bool {
+        state.settings.includeCacheReads
+    }
+
+    private var effectiveRangeDates: (start: Date, end: Date?) {
+        if let dayKey = selectedHeatmapDay, let day = Formatters.dayKeyFormatter.date(from: dayKey) {
+            let nextDay = Calendar.current.date(byAdding: .day, value: 1, to: day)
+            return (day, nextDay)
+        }
+        return (timeRange.cutoffDate, nil)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topToolbar
+            Divider().background(HUDTheme.subtleDivider)
+
+            switch activeTab {
+            case .usage:
+                usageTabBody
+            case .sessions:
+                sessionsTabBody
+            }
+        }
+        .frame(minWidth: 900, minHeight: 620)
+        .background(HUDTheme.windowBackground)
+        .preferredColorScheme(.dark)
+    }
+
+    // MARK: - Top Toolbar
+
+    private var topToolbar: some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 8) {
+                ProviderIconView(provider: .overview, size: 22)
+                Text("AI 用量匯總")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(HUDTheme.textPrimary)
+            }
+
+            // 用量 / 會話 分頁切換
+            HStack(spacing: 2) {
+                ForEach(SummaryTab.allCases) { tab in
+                    let active = tab == activeTab
+                    Button(action: { activeTab = tab }) {
+                        Text(tab.label)
+                            .font(.system(size: 12, weight: active ? .semibold : .medium))
+                            .foregroundColor(active ? .white : HUDTheme.textSecondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(active ? HUDTheme.elevatedBackground : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(HUDTheme.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+            Spacer()
+
+            // 時間範圍 24h / 7d / 30d / 90d
+            HStack(spacing: 2) {
+                ForEach(SummaryTimeRange.allCases) { r in
+                    let active = r == timeRange && selectedHeatmapDay == nil
+                    Button(action: {
+                        selectedHeatmapDay = nil
+                        timeRange = r
+                    }) {
+                        Text(r.label)
+                            .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                            .foregroundColor(active ? .white : HUDTheme.textSecondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(active ? HUDTheme.elevatedBackground : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(3)
+            .background(HUDTheme.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            // 含 / 不含快取讀取
+            Button(action: {
+                state.settings.includeCacheReads.toggle()
+                state.saveSettings()
+            }) {
+                HStack(spacing: 5) {
+                    Image(systemName: includeCache ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 11))
+                        .foregroundColor(includeCache ? ProviderKind.overview.brandColor : HUDTheme.textMuted)
+                    Text(includeCache ? "含快取讀取" : "不含快取讀取")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(HUDTheme.textPrimary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(HUDTheme.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            Button(action: { Task { await state.refreshAll() } }) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(HUDTheme.textPrimary)
+                    .frame(width: 28, height: 28)
+                    .background(HUDTheme.cardBackground)
+                    .overlay(Circle().stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("重新掃描本機紀錄")
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(Color(hex: 0x131318))
+    }
+
+    // MARK: - Usage Tab
+
+    private var usageTabBody: some View {
+        let range = effectiveRangeDates
+        let provTotals = state.providerTotals(since: range.start, until: range.end, includeCacheRead: includeCache)
+        let grandTotal = provTotals.reduce(Int64(0)) { $0 + $1.1 }
+        let models = state.modelBreakdown(since: range.start, until: range.end, includeCacheRead: includeCache)
+        let matchingSessions = state.sessions.filter { s in
+            guard s.lastActivityAt >= range.start else { return false }
+            if let end = range.end, s.lastActivityAt >= end { return false }
+            return true
+        }
+        let divisor = selectedHeatmapDay != nil ? 1 : max(1, timeRange.dayCount)
+        let dailyAvg = grandTotal / Int64(divisor)
+        let topModel = models.first?.model ?? "—"
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let dayKey = selectedHeatmapDay {
+                    HStack {
+                        Image(systemName: "calendar")
+                            .foregroundColor(ProviderKind.overview.brandColor)
+                        Text("目前篩選單日：\(dayKey)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Spacer()
+                        Button("清除單日篩選") { selectedHeatmapDay = nil }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(HUDTheme.cardBackground)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+
+                // 4 KPI Cards
+                HStack(spacing: 12) {
+                    kpiCard(title: "總 Token", value: Formatters.tokens(grandTotal), sub: includeCache ? "包含快取讀取" : "不含快取讀取")
+                    kpiCard(title: "會話數", value: "\(matchingSessions.count)", sub: selectedHeatmapDay ?? "近 \(timeRange.label)")
+                    kpiCard(title: "日均 Token", value: Formatters.tokens(dailyAvg), sub: "平均每日消耗")
+                    kpiCard(title: "最常用模型", value: topModel, sub: models.first.map { Formatters.tokens($0.tokens(includeCacheRead: includeCache)) } ?? "尚無紀錄")
+                }
+
+                // 一年使用熱力圖（點某一天只看那天）
+                YearHeatmapCard(
+                    dailyTotals: state.yearHeatmap(includeCacheRead: includeCache),
+                    selectedDay: $selectedHeatmapDay
+                )
+
+                // 各家堆疊柱狀圖
+                StackedUsageChartCard(
+                    series: state.stackedDailySeries(days: min(90, max(7, timeRange.dayCount)), includeCacheRead: includeCache),
+                    rangeLabel: timeRange.label
+                )
+
+                // 各家占比 & 各模型占比
+                HStack(alignment: .top, spacing: 14) {
+                    providerShareCard(provTotals: provTotals, grandTotal: grandTotal)
+                    modelShareCard(models: models, grandTotal: grandTotal)
+                }
+
+                // 模型排行表
+                modelRankingTable(models: models, grandTotal: grandTotal)
+            }
+            .padding(20)
+        }
+    }
+
+    private func kpiCard(title: String, value: String, sub: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(HUDTheme.textSecondary)
+            Text(value)
+                .font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundColor(HUDTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text(sub)
+                .font(.system(size: 10))
+                .foregroundColor(HUDTheme.textMuted)
+                .lineLimit(1)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HUDTheme.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func providerShareCard(provTotals: [(ProviderKind, Int64)], grandTotal: Int64) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("各家占比")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(HUDTheme.textPrimary)
+
+            HUDStackedRatioBar(
+                segments: provTotals.map { ($0.0.brandColor, Double($0.1)) },
+                height: 10
+            )
+
+            VStack(spacing: 8) {
+                ForEach(provTotals, id: \.0) { prov, val in
+                    let pct = grandTotal > 0 ? Double(val) / Double(grandTotal) * 100.0 : 0
+                    HStack(spacing: 8) {
+                        ProviderIconView(provider: prov, size: 18)
+                        Text(prov.displayName)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Spacer()
+                        Text(Formatters.tokens(val))
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Text(Formatters.percent(pct))
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HUDTheme.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func modelShareCard(models: [ModelUsageBreakdown], grandTotal: Int64) -> some View {
+        let top5 = Array(models.prefix(5))
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("各模型占比")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(HUDTheme.textPrimary)
+
+            HUDStackedRatioBar(
+                segments: top5.enumerated().map { idx, m in
+                    let alpha = max(0.35, 1.0 - Double(idx) * 0.14)
+                    return (m.provider.brandColor.opacity(alpha), Double(m.tokens(includeCacheRead: includeCache)))
+                },
+                height: 10
+            )
+
+            if top5.isEmpty {
+                Text("此期間尚無模型用量紀錄")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(HUDTheme.textMuted)
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(top5) { m in
+                        let val = m.tokens(includeCacheRead: includeCache)
+                        let pct = grandTotal > 0 ? Double(val) / Double(grandTotal) * 100.0 : 0
+                        HStack(spacing: 7) {
+                            Circle().fill(m.provider.brandColor).frame(width: 7, height: 7)
+                            Text(m.model)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(HUDTheme.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(Formatters.tokens(val))
+                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                                .foregroundColor(HUDTheme.textPrimary)
+                            Text(Formatters.percent(pct))
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundColor(HUDTheme.textSecondary)
+                                .frame(width: 44, alignment: .trailing)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HUDTheme.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func modelRankingTable(models: [ModelUsageBreakdown], grandTotal: Int64) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("模型排行")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(HUDTheme.textPrimary)
+
+            if models.isEmpty {
+                Text("此範圍內沒有 Token 紀錄")
+                    .font(.system(size: 12))
+                    .foregroundColor(HUDTheme.textMuted)
+                    .padding(.vertical, 12)
+            } else {
+                HStack {
+                    Text("模型").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("來源").frame(width: 84, alignment: .leading)
+                    Text("輸入").frame(width: 74, alignment: .trailing)
+                    Text("快取讀取").frame(width: 82, alignment: .trailing)
+                    Text("輸出").frame(width: 74, alignment: .trailing)
+                    Text("合計").frame(width: 82, alignment: .trailing)
+                    Text("占比").frame(width: 90, alignment: .trailing)
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(HUDTheme.textMuted)
+
+                Divider().background(HUDTheme.subtleDivider)
+
+                ForEach(models) { m in
+                    let tot = m.tokens(includeCacheRead: includeCache)
+                    let pct = grandTotal > 0 ? Double(tot) / Double(grandTotal) * 100.0 : 0
+                    HStack {
+                        Text(m.model)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(HUDTheme.textPrimary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        HUDPlanBadge(text: m.provider.shortName, color: m.provider.brandColor)
+                            .frame(width: 84, alignment: .leading)
+                        Text(Formatters.tokens(m.inputTokens + m.cacheCreationTokens))
+                            .frame(width: 74, alignment: .trailing)
+                        Text(Formatters.tokens(m.cacheReadTokens))
+                            .foregroundColor(HUDTheme.textMuted)
+                            .frame(width: 82, alignment: .trailing)
+                        Text(Formatters.tokens(m.outputTokens))
+                            .frame(width: 74, alignment: .trailing)
+                        Text(Formatters.tokens(tot))
+                            .fontWeight(.semibold)
+                            .foregroundColor(HUDTheme.textPrimary)
+                            .frame(width: 82, alignment: .trailing)
+                        HStack(spacing: 6) {
+                            HUDProgressBar(percent: pct, brandColor: m.provider.brandColor, height: 5, useDangerThreshold: false)
+                            Text(Formatters.percent(pct))
+                                .frame(width: 34, alignment: .trailing)
+                        }
+                        .frame(width: 90)
+                    }
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundColor(HUDTheme.textSecondary)
+                    .padding(.vertical, 3)
+                }
+            }
+        }
+        .padding(16)
+        .background(HUDTheme.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    // MARK: - Sessions Tab
+
+    private var filteredSessions: [SessionRecord] {
+        let cutoff = timeRange.cutoffDate
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let base = state.sessions.filter { s in
+            guard s.lastActivityAt >= cutoff else { return false }
+            if let pf = sessionProviderFilter, s.provider != pf { return false }
+            if !q.isEmpty {
+                let hay = "\(s.title) \(s.workspace) \(s.primaryModel) \(s.provider.displayName)".lowercased()
+                return hay.contains(q)
+            }
+            return true
+        }
+        switch sessionSort {
+        case .recent:
+            return base.sorted { $0.lastActivityAt > $1.lastActivityAt }
+        case .usage:
+            return base.sorted { $0.tokens(includeCacheRead: includeCache) > $1.tokens(includeCacheRead: includeCache) }
+        }
+    }
+
+    private var sessionsTabBody: some View {
+        let list = filteredSessions
+        let selected = list.first(where: { $0.id == selectedSessionId }) ?? list.first
+
+        return VStack(spacing: 0) {
+            // 搜尋與篩選列
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundColor(HUDTheme.textMuted)
+                    TextField("搜尋會話標題、工作區或模型…", text: $searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(HUDTheme.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: 320)
+
+                HStack(spacing: 4) {
+                    filterChip("全部", active: sessionProviderFilter == nil) { sessionProviderFilter = nil }
+                    ForEach(ProviderKind.aiProviders) { p in
+                        filterChip(p.shortName, active: sessionProviderFilter == p, color: p.brandColor) {
+                            sessionProviderFilter = p
+                        }
+                    }
+                }
+
+                Spacer()
+
+                HStack(spacing: 2) {
+                    ForEach(SessionSortOrder.allCases) { ord in
+                        let active = ord == sessionSort
+                        Button(action: { sessionSort = ord }) {
+                            Text(ord.label)
+                                .font(.system(size: 11, weight: active ? .semibold : .regular))
+                                .foregroundColor(active ? .white : HUDTheme.textSecondary)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(active ? HUDTheme.elevatedBackground : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(HUDTheme.cardBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+
+            Divider().background(HUDTheme.subtleDivider)
+
+            HStack(spacing: 0) {
+                // 左側會話清單
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        if list.isEmpty {
+                            Text("找不到符合條件的會話")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(HUDTheme.textMuted)
+                                .padding(.top, 40)
+                        } else {
+                            ForEach(list) { sess in
+                                let isSel = sess.id == selected?.id
+                                Button(action: { selectedSessionId = sess.id }) {
+                                    HStack(spacing: 10) {
+                                        ProviderIconView(provider: sess.provider, size: 22)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(sess.title)
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundColor(HUDTheme.textPrimary)
+                                                .lineLimit(1)
+                                            HStack(spacing: 6) {
+                                                Text(sess.primaryModel)
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundColor(HUDTheme.textSecondary)
+                                                    .lineLimit(1)
+                                                if !sess.workspace.isEmpty {
+                                                    Text("· \(sess.workspace)")
+                                                        .font(.system(size: 10.5))
+                                                        .foregroundColor(HUDTheme.textMuted)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                        }
+                                        Spacer()
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            Text(Formatters.tokens(sess.tokens(includeCacheRead: includeCache)))
+                                                .font(.system(size: 12, weight: .bold).monospacedDigit())
+                                                .foregroundColor(HUDTheme.textPrimary)
+                                            Text(Formatters.relativeTime(sess.lastActivityAt))
+                                                .font(.system(size: 10))
+                                                .foregroundColor(HUDTheme.textMuted)
+                                        }
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .background(isSel ? HUDTheme.elevatedBackground : HUDTheme.cardBackground)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .stroke(isSel ? Color.white.opacity(0.20) : HUDTheme.hairlineBorder, lineWidth: 1)
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(14)
+                }
+                .frame(minWidth: 460)
+
+                Divider().background(HUDTheme.subtleDivider)
+
+                // 右側會話詳情
+                if let sess = selected {
+                    sessionDetailPane(sess)
+                } else {
+                    VStack {
+                        Spacer()
+                        Text("選擇左側任一會話以檢視詳情")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(HUDTheme.textMuted)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private func sessionDetailPane(_ sess: SessionRecord) -> some View {
+        let tot = sess.tokens(includeCacheRead: includeCache)
+        let allWithCache = sess.tokens(includeCacheRead: true)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    ProviderIconView(provider: sess.provider, size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(sess.provider.displayName)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(HUDTheme.textSecondary)
+                            HUDPlanBadge(text: sess.primaryModel, color: sess.provider.brandColor)
+                        }
+                        Text(sess.title)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(HUDTheme.textPrimary)
+                    }
+                }
+
+                Divider().background(HUDTheme.subtleDivider)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    metaRow("工作區", sess.workspace.isEmpty ? "—" : sess.workspace)
+                    metaRow("開始時間", Formatters.dateTimeFormatter.string(from: sess.startedAt))
+                    metaRow("最近活動", Formatters.dateTimeFormatter.string(from: sess.lastActivityAt))
+                    metaRow("對話輪次", "\(sess.messageCount) 次模型回應")
+                }
+
+                Divider().background(HUDTheme.subtleDivider)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Token 拆解")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(HUDTheme.textSecondary)
+
+                    tokenRow("輸入（Input）", sess.inputTokens, total: allWithCache, color: sess.provider.brandColor)
+                    tokenRow("快取建立（Cache Write）", sess.cacheCreationTokens, total: allWithCache, color: sess.provider.brandColor.opacity(0.75))
+                    tokenRow("快取讀取（Cache Read）", sess.cacheReadTokens, total: allWithCache, color: Color.white.opacity(0.35))
+                    tokenRow("輸出（Output）", sess.outputTokens, total: allWithCache, color: Color.white.opacity(0.8))
+
+                    Divider().background(HUDTheme.subtleDivider)
+                    HStack {
+                        Text(includeCache ? "總計（含快取讀取）" : "總計（不含快取讀取）")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Spacer()
+                        Text(Formatters.tokens(tot))
+                            .font(.system(size: 16, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundColor(HUDTheme.textPrimary)
+                    }
+                }
+                .padding(12)
+                .background(HUDTheme.cardBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+            .padding(20)
+        }
+        .frame(width: 360)
+    }
+
+    private func filterChip(_ title: String, active: Bool, color: Color = .white, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: active ? .semibold : .regular))
+                .foregroundColor(active ? .white : HUDTheme.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(active ? color.opacity(0.24) : HUDTheme.cardBackground)
+                .overlay(Capsule().stroke(active ? color.opacity(0.5) : HUDTheme.hairlineBorder, lineWidth: 1))
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func metaRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11.5))
+                .foregroundColor(HUDTheme.textMuted)
+            Spacer()
+            Text(value)
+                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                .foregroundColor(HUDTheme.textPrimary)
+        }
+    }
+
+    private func tokenRow(_ label: String, _ val: Int64, total: Int64, color: Color) -> some View {
+        let pct = total > 0 ? Double(val) / Double(total) * 100.0 : 0
+        return VStack(spacing: 4) {
+            HStack {
+                Text(label)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(HUDTheme.textSecondary)
+                Spacer()
+                Text(Formatters.tokens(val))
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    .foregroundColor(HUDTheme.textPrimary)
+            }
+            HUDProgressBar(percent: pct, brandColor: color, height: 4, useDangerThreshold: false)
+        }
+    }
+}
+
+// MARK: - Year Heatmap Card
+
+private struct YearHeatmapCard: View {
+    let dailyTotals: [String: Int64]
+    @Binding var selectedDay: String?
+
+    private var gridWeeks: [[Date]] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let weekday = cal.component(.weekday, from: today) // 1=Sun ... 7=Sat
+        let endOfWeek = cal.date(byAdding: .day, value: 7 - weekday, to: today) ?? today
+        var weeks: [[Date]] = []
+        for w in stride(from: -52, through: 0, by: 1) {
+            guard let weekEnd = cal.date(byAdding: .day, value: w * 7, to: endOfWeek) else { continue }
+            var days: [Date] = []
+            for d in stride(from: -6, through: 0, by: 1) {
+                if let date = cal.date(byAdding: .day, value: d, to: weekEnd) {
+                    days.append(date)
+                }
+            }
+            weeks.append(days)
+        }
+        return weeks
+    }
+
+    private var maxDayVal: Double {
+        Double(dailyTotals.values.max() ?? 1)
+    }
+
+    var body: some View {
+        let weeks = gridWeeks
+        let today = Calendar.current.startOfDay(for: Date())
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("近一年使用熱力圖")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(HUDTheme.textPrimary)
+                Text("點擊任一天可單獨篩選當日數據")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(HUDTheme.textMuted)
+                Spacer()
+                HStack(spacing: 4) {
+                    Text("少").font(.system(size: 9.5)).foregroundColor(HUDTheme.textMuted)
+                    ForEach([0.0, 0.22, 0.45, 0.72, 1.0], id: \.self) { lv in
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(cellColor(level: lv))
+                            .frame(width: 10, height: 10)
+                    }
+                    Text("多").font(.system(size: 9.5)).foregroundColor(HUDTheme.textMuted)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 3) {
+                ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+                    VStack(spacing: 3) {
+                        ForEach(week, id: \.self) { day in
+                            let key = Formatters.dayKeyFormatter.string(from: day)
+                            let isFuture = day > today
+                            let val = dailyTotals[key] ?? 0
+                            let level = isFuture ? -1.0 : (val == 0 ? 0.0 : min(1.0, pow(Double(val) / max(1, maxDayVal), 0.55)))
+                            let isSel = selectedDay == key
+
+                            Button(action: {
+                                guard !isFuture else { return }
+                                selectedDay = (selectedDay == key) ? nil : key
+                            }) {
+                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                    .fill(isFuture ? Color.clear : cellColor(level: level))
+                                    .frame(width: 12, height: 12)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 2.5)
+                                            .stroke(isSel ? Color.white : Color.clear, lineWidth: 1.5)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .help(isFuture ? "" : "\(key)：\(Formatters.tokens(val)) Token")
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HUDTheme.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func cellColor(level: Double) -> Color {
+        if level <= 0 { return Color.white.opacity(0.06) }
+        if level < 0.25 { return ProviderKind.overview.brandColor.opacity(0.30) }
+        if level < 0.50 { return ProviderKind.overview.brandColor.opacity(0.52) }
+        if level < 0.75 { return ProviderKind.overview.brandColor.opacity(0.76) }
+        return ProviderKind.overview.brandColor
+    }
+}
+
+// MARK: - Stacked Usage Chart Card
+
+private struct StackedUsageChartCard: View {
+    let series: [(dateKey: String, date: Date, byProvider: [ProviderKind: Int64])]
+    let rangeLabel: String
+
+    private var maxTotal: Double {
+        let m = series.map { item in
+            ProviderKind.aiProviders.reduce(Int64(0)) { $0 + (item.byProvider[$1] ?? 0) }
+        }.max() ?? 0
+        return max(Double(m), 1.0)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("每日各家堆疊用量（近 \(rangeLabel)）")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(HUDTheme.textPrimary)
+                Spacer()
+                HStack(spacing: 12) {
+                    ForEach(ProviderKind.aiProviders) { p in
+                        HStack(spacing: 5) {
+                            Circle().fill(p.brandColor).frame(width: 7, height: 7)
+                            Text(p.displayName)
+                                .font(.system(size: 10.5))
+                                .foregroundColor(HUDTheme.textSecondary)
+                        }
+                    }
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: series.count > 35 ? 2 : 4) {
+                ForEach(Array(series.enumerated()), id: \.offset) { _, item in
+                    let total = ProviderKind.aiProviders.reduce(Int64(0)) { $0 + (item.byProvider[$1] ?? 0) }
+                    VStack(spacing: 1) {
+                        Spacer(minLength: 0)
+                        if total == 0 {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(HUDTheme.trackBackground)
+                                .frame(height: 2)
+                        } else {
+                            let h = max(4, 128.0 * CGFloat(Double(total) / maxTotal))
+                            VStack(spacing: 0.5) {
+                                ForEach(ProviderKind.aiProviders.reversed()) { prov in
+                                    let v = Double(item.byProvider[prov] ?? 0)
+                                    if v > 0 {
+                                        Rectangle()
+                                            .fill(prov.brandColor)
+                                            .frame(height: max(1.5, h * CGFloat(v / Double(total))))
+                                    }
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .help("\(item.dateKey)：\(Formatters.tokens(total)) Token")
+                }
+            }
+            .frame(height: 132)
+
+            if let first = series.first, let last = series.last {
+                HStack {
+                    Text(first.dateKey)
+                    Spacer()
+                    if series.count > 2 {
+                        Text(series[series.count / 2].dateKey)
+                        Spacer()
+                    }
+                    Text(last.dateKey)
+                }
+                .font(.system(size: 9.5).monospacedDigit())
+                .foregroundColor(HUDTheme.textMuted)
+            }
+        }
+        .padding(16)
+        .background(HUDTheme.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
