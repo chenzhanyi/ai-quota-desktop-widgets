@@ -124,6 +124,18 @@ enum ShotRunner {
                     isStale: false,
                     errorMessage: nil
                 )
+            case "codexplus":
+                // 模擬 Codex Plus：同時回傳 5 小時與每週兩個限額視窗
+                let now = Date()
+                state.codexQuota.planLabel = "PLUS"
+                state.codexQuota.windows = [
+                    QuotaWindow(label: "5 小時限額", usedPercent: 38, windowMinutes: 300,
+                                resetsAt: now.addingTimeInterval(2.4 * 3600),
+                                depletionEstimate: "按目前速度可撐過重置"),
+                    QuotaWindow(label: "每週限額", usedPercent: 61, windowMinutes: 10080,
+                                resetsAt: now.addingTimeInterval(3 * 86400),
+                                depletionEstimate: nil)
+                ]
             case "codex1win":
                 // 模擬 Codex 僅回傳單一每週限額的真實場景
                 if let first = state.codexQuota.windows.last {
