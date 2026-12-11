@@ -138,12 +138,15 @@ final class DeepSeekService {
             }
 
             // 更新本機每日花費帳本並計算 30 天趨勢
+            let hasManualTank = (account.referenceTankAmount ?? 0) > 0
             let ledgerStats = recordAndComputeLedger(
                 accountId: account.id.uuidString,
                 newBalance: snap.totalBalance,
                 currency: snap.currency,
-                manualReference: account.referenceTankAmount
+                manualReference: account.referenceTankAmount,
+                lowBalanceAlert: account.lowBalanceAlert
             )
+            snap.hasManualReferenceTank = hasManualTank
             snap.referenceTank = ledgerStats.referenceTank
             snap.todaySpend = ledgerStats.today
             snap.spend7d = ledgerStats.days7
@@ -201,12 +204,14 @@ final class DeepSeekService {
         accountId: String,
         newBalance: Double,
         currency: String,
-        manualReference: Double?
+        manualReference: Double?,
+        lowBalanceAlert: Double
     ) -> (referenceTank: Double, today: Double, days7: Double, days30: Double, series30d: [DeepSeekDailySpendPoint]) {
         var store = loadLedgerStore()
+        let autoFloor = max(lowBalanceAlert * 2.5, 20.0)
         var acct = store.accounts[accountId] ?? AccountLedger(
             lastBalance: nil,
-            peakBalance: max(newBalance, 50.0),
+            peakBalance: max(newBalance, autoFloor),
             currency: currency,
             dailySpend: [:],
             dailyClosing: [:]
@@ -214,7 +219,12 @@ final class DeepSeekService {
 
         // 若幣別改變則重置帳本基準
         if acct.currency != currency {
-            acct = AccountLedger(lastBalance: nil, peakBalance: max(newBalance, 50.0), currency: currency)
+            acct = AccountLedger(lastBalance: nil, peakBalance: max(newBalance, autoFloor), currency: currency)
+        }
+
+        // 自動修正舊版首次建立帳本時預設寫入的 50.0 假峰值
+        if acct.dailySpend.isEmpty, abs(acct.peakBalance - 50.0) < 0.001, newBalance < 50.0 {
+            acct.peakBalance = max(newBalance, autoFloor)
         }
 
         let now = Date()
@@ -230,7 +240,7 @@ final class DeepSeekService {
                 acct.peakBalance = newBalance
             }
         } else {
-            acct.peakBalance = max(acct.peakBalance, newBalance, 10.0)
+            acct.peakBalance = max(acct.peakBalance, newBalance, autoFloor)
         }
 
         acct.lastBalance = newBalance

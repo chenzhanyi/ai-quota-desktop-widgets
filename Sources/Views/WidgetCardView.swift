@@ -130,7 +130,8 @@ struct WidgetCardView: View {
         trailingText: String? = nil,
         showRefresh: Bool = false
     ) -> some View {
-        HStack(spacing: 7) {
+        let hasTrailing = (trailingText?.isEmpty == false) || showRefresh
+        return HStack(spacing: 6) {
             if isPreview {
                 ProviderIconView(provider: instance.provider, size: 20)
             } else {
@@ -145,14 +146,14 @@ struct WidgetCardView: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundColor(HUDTheme.textPrimary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .layoutPriority(1)
+                .minimumScaleFactor(0.88)
+                .layoutPriority(2)
 
             if let badge, !badge.isEmpty {
                 HUDPlanBadge(text: badge, color: badgeColor ?? instance.provider.brandColor)
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: hasTrailing ? 4 : 0)
 
             if let trailingText, !trailingText.isEmpty {
                 Text(trailingText)
@@ -278,16 +279,16 @@ struct WidgetCardView: View {
                 )
                 Spacer(minLength: 8)
                 if hasQuotas {
-                    // 2×2 對稱分段方格排版，與 Claude / Codex / eSIM 視覺完全統一
+                    // 2×2 對稱分段方格排版，與 Claude / Codex / eSIM 雙列基準線完全統一
                     HStack(alignment: .top, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 9) {
+                        VStack(alignment: .leading, spacing: 11) {
                             ForEach(agQuota.geminiItems.prefix(2)) { item in
                                 antigravityCompactQuotaCell(prefix: "Gemini", item: item, brand: brand)
                             }
                         }
                         .frame(maxWidth: .infinity)
 
-                        VStack(alignment: .leading, spacing: 9) {
+                        VStack(alignment: .leading, spacing: 11) {
                             ForEach(agQuota.claudeGptItems.prefix(2)) { item in
                                 antigravityCompactQuotaCell(prefix: "C/GPT", item: item, brand: brand)
                             }
@@ -434,7 +435,7 @@ struct WidgetCardView: View {
                 if !resetTxt.isEmpty {
                     Text(resetTxt)
                         .font(.system(size: 9).monospacedDigit())
-                        .foregroundColor(HUDTheme.textMuted)
+                        .foregroundColor(Color.white.opacity(0.54))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 2)
@@ -612,6 +613,7 @@ struct WidgetCardView: View {
                             quotaWindowRow(win, brand: brand, compact: true)
                         }
                     }
+                    Spacer(minLength: 2)
                 } else if quota.windows.count == 2 {
                     // 兩列限額：均勻垂直分佈＋乾淨底欄
                     Spacer(minLength: 9)
@@ -626,25 +628,30 @@ struct WidgetCardView: View {
                         ?? (quota.isStale ? (quota.staleReason ?? "本機上次紀錄") : "今日 \(Formatters.tokens(tokToday))")
                     cardFooter(left: leftFoot, right: "近 7 天 \(Formatters.tokens(tok7d))")
                 } else if let only = quota.windows.first {
-                    // 單一限額（如 Codex 僅回傳每週限額）：下方自動補上近 7 天每日柱狀趨勢與今日用量，徹底消除中間大塊空白！
+                    // 單一限額（如 Codex 僅回傳每週限額）：維持與雙列中號卡片完全一致的三段式結構（Header -> 中段兩列 -> 統一底欄 cardFooter）
                     Spacer(minLength: 8)
                     quotaWindowRow(only, brand: brand, compact: true)
-                    Spacer(minLength: 8)
-                    HStack(alignment: .bottom, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("近 7 天 \(Formatters.tokens(tok7d)) · 今日 \(Formatters.tokens(tokToday))")
-                                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    Spacer(minLength: 9)
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text("近 7 天 Token 趨勢")
+                                .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(HUDTheme.textSecondary)
                                 .lineLimit(1)
-                            Text(pausedMessage ?? only.depletionEstimate ?? (quota.staleReason ?? "\(state.recentSessionCount(for: kind, days: 7)) 個活躍會話"))
-                                .font(.system(size: 9.5))
+                            Text("今日 \(Formatters.tokens(tokToday)) · \(state.recentSessionCount(for: kind, days: 7)) 會話")
+                                .font(.system(size: 9.5).monospacedDigit())
                                 .foregroundColor(HUDTheme.textMuted)
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 4)
-                        HUDMiniBarChart(values: vals, labels: labels, color: brand, height: 28, showLabels: false)
-                            .frame(width: 112)
+                        HUDMiniBarChart(values: vals, labels: labels, color: brand, height: 22, showLabels: false)
+                            .frame(width: 124)
                     }
+                    Spacer(minLength: 8)
+                    let leftFoot = pausedMessage
+                        ?? only.depletionEstimate
+                        ?? (quota.isStale ? (quota.staleReason ?? "本機上次紀錄") : "今日 \(Formatters.tokens(tokToday))")
+                    cardFooter(left: leftFoot, right: "近 7 天 \(Formatters.tokens(tok7d))")
                 } else {
                     Spacer(minLength: 8)
                     HStack(alignment: .bottom, spacing: 14) {
@@ -732,13 +739,49 @@ struct WidgetCardView: View {
 
     // MARK: - 3.5 DeepSeek (帳戶餘額、充值／贈送雙色水位條與近 30 天花費趨勢)
 
+    private func cleanThresholdString(_ amount: Double, symbol: String) -> String {
+        if abs(amount.rounded() - amount) < 0.01 {
+            return "\(symbol)\(Int(amount.rounded()))"
+        }
+        return Formatters.currency(amount, symbol: symbol)
+    }
+
+    private func deepSeekStatusText(_ ds: DeepSeekSnapshot, compact: Bool) -> String {
+        if let err = ds.errorMessage, !err.isEmpty {
+            return compact ? "連線異常" : err
+        }
+        if !ds.isAvailable || ds.totalBalance <= 0.001 {
+            return compact ? "請充值" : "已耗盡 · 請充值"
+        }
+        if ds.isDanger {
+            if let days = ds.estimatedDaysLeft {
+                return compact ? "約 \(days) 天" : "偏低 · 約可用 \(days) 天"
+            }
+            return compact ? "建議充值" : "餘額偏低 · 建議充值"
+        }
+        if let days = ds.estimatedDaysLeft {
+            return compact ? "約 \(days) 天" : "預估可用 \(days) 天"
+        }
+        return compact ? "餘額正常" : "餘額充足"
+    }
+
     @ViewBuilder
     private var deepseekBody: some View {
         let ds = state.deepSeekSnapshot
         let sym = ds.currencySymbol
         let brand = ProviderKind.deepseek.brandColor
         let grantedAccent = Color(hex: 0x38BDF8)
-        let badgeText: String? = {
+        let hasRecordedSpend = ds.spend30d > 0.001 || ds.dailySpends30d.contains(where: { $0.spend > 0.001 })
+        let thresholdStr = cleanThresholdString(ds.lowBalanceThreshold, symbol: sym)
+
+        // 小號卡片使用精簡 2~3 字徽章，確保「DeepSeek」完整顯示絕不截斷為 Deep...
+        let smallBadgeText: String? = {
+            guard ds.isConfigured else { return nil }
+            if !ds.isAvailable || ds.totalBalance <= 0.001 { return "耗盡" }
+            if ds.isDanger { return "偏低" }
+            return ds.currency.uppercased()
+        }()
+        let fullBadgeText: String? = {
             guard ds.isConfigured else { return nil }
             if !ds.isAvailable || ds.totalBalance <= 0.001 { return "已耗盡" }
             if ds.isDanger { return "餘額偏低" }
@@ -751,14 +794,14 @@ struct WidgetCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 cardHeader(
                     title: ds.isConfigured ? ds.accountName : "DeepSeek",
-                    badge: badgeText,
+                    badge: smallBadgeText,
                     badgeColor: badgeCol
                 )
                 if ds.isConfigured {
                     Spacer(minLength: 5)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ds.todaySpend > 0.001
-                             ? "帳戶餘額 · 今日 \(Formatters.currency(ds.todaySpend, symbol: sym))"
+                             ? "餘額 · 今日 \(Formatters.currency(ds.todaySpend, symbol: sym))"
                              : "帳戶可用餘額")
                             .font(.system(size: 10).monospacedDigit())
                             .foregroundColor(HUDTheme.textMuted)
@@ -783,15 +826,14 @@ struct WidgetCardView: View {
                     if ds.grantedBalance > 0.001 {
                         HStack(spacing: 3) {
                             Circle().fill(brand).frame(width: 5, height: 5)
-                            Text("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))")
-                                .font(.system(size: 9.2).monospacedDigit())
+                            Text("充 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))")
+                                .font(.system(size: 9.5).monospacedDigit())
                                 .foregroundColor(HUDTheme.textSecondary)
                                 .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
                             Spacer(minLength: 2)
                             Circle().fill(grantedAccent).frame(width: 5, height: 5)
                             Text("贈 \(Formatters.currency(ds.grantedBalance, symbol: sym))")
-                                .font(.system(size: 9.2).monospacedDigit())
+                                .font(.system(size: 9.5).monospacedDigit())
                                 .foregroundColor(HUDTheme.textSecondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
@@ -799,20 +841,29 @@ struct WidgetCardView: View {
                         .frame(height: 13)
                     } else {
                         HStack {
-                            Text("充值餘額")
-                                .font(.system(size: 9.5))
+                            Text("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))")
+                                .font(.system(size: 10).monospacedDigit())
                                 .foregroundColor(HUDTheme.textSecondary)
-                            Spacer()
-                            Text("水位 \(Formatters.percent(ds.remainingTankPercent))")
-                                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                                .foregroundColor(ds.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if ds.hasManualReferenceTank {
+                                Text(Formatters.percent(ds.remainingTankPercent))
+                                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                    .foregroundColor(ds.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                            } else {
+                                Text("警示 ≤\(thresholdStr)")
+                                    .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                                    .foregroundColor(ds.isDanger ? HUDTheme.dangerRed : HUDTheme.textMuted)
+                            }
                         }
                         .frame(height: 13)
                     }
                     Spacer(minLength: 3)
                     cardFooter(
-                        left: "7d \(Formatters.currency(ds.spend7d, symbol: sym))",
-                        right: ds.estimatedDaysLeft.map { "約 \($0) 天" } ?? (ds.isAvailable ? "狀態正常" : "不可用")
+                        left: ds.spend7d > 0.001
+                            ? "7d \(Formatters.currency(ds.spend7d, symbol: sym))"
+                            : "今日 \(Formatters.currency(ds.todaySpend, symbol: sym))",
+                        right: deepSeekStatusText(ds, compact: true)
                     )
                 } else {
                     Spacer(minLength: 8)
@@ -834,66 +885,141 @@ struct WidgetCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 cardHeader(
                     title: ds.isConfigured ? ds.accountName : "DeepSeek",
-                    badge: badgeText,
+                    badge: fullBadgeText,
                     badgeColor: badgeCol,
                     trailingText: headerTimeString(ds.updatedAt),
                     showRefresh: true
                 )
                 if ds.isConfigured {
-                    Spacer(minLength: 8)
-                    HStack(alignment: .bottom, spacing: 14) {
-                        // 左欄：大字餘額與近 30 天累計花費
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("帳戶餘額")
-                                .font(.system(size: 10))
-                                .foregroundColor(HUDTheme.textMuted)
-                            Text(Formatters.currency(ds.totalBalance, symbol: sym))
-                                .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
-                                .foregroundColor(ds.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.72)
-                            Text("近 30 天 \(Formatters.currency(ds.spend30d, symbol: sym))")
-                                .font(.system(size: 10).monospacedDigit())
-                                .foregroundColor(HUDTheme.textSecondary)
-                                .lineLimit(1)
-                        }
-                        .frame(width: 124, alignment: .leading)
+                    if hasRecordedSpend {
+                        // 已有每日消費紀錄：左欄大字餘額＋30天累計，右欄 30 天花費柱狀圖＋雙色水位條
+                        Spacer(minLength: 8)
+                        HStack(alignment: .bottom, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("帳戶可用餘額")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(HUDTheme.textMuted)
+                                Text(Formatters.currency(ds.totalBalance, symbol: sym))
+                                    .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundColor(ds.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.72)
+                                Text("近 30 天 \(Formatters.currency(ds.spend30d, symbol: sym))")
+                                    .font(.system(size: 10).monospacedDigit())
+                                    .foregroundColor(HUDTheme.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 124, alignment: .leading)
 
-                        // 右欄：近 30 天花費趨勢柱狀圖 ＋ 雙色分段餘額水位條 ＋ 充值/贈送拆解
-                        VStack(alignment: .leading, spacing: 6) {
-                            HUDDeepSeek30DayChart(points: ds.dailySpends30d, height: 38, interactive: false)
-                            HUDDualTankSegmentedBar(
-                                toppedUpPercent: ds.toppedUpShareOfTank,
-                                grantedPercent: ds.grantedShareOfTank,
-                                isDanger: ds.isDanger,
-                                style: state.settings.quotaBarStyle,
-                                segments: 16,
-                                height: 5.5
-                            )
-                            HStack(spacing: 8) {
-                                HStack(spacing: 4) {
-                                    Circle().fill(brand).frame(width: 5, height: 5)
-                                    Text("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))")
-                                        .font(.system(size: 9.5).monospacedDigit())
-                                        .foregroundColor(HUDTheme.textSecondary)
-                                }
-                                if ds.grantedBalance > 0.001 {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HUDDeepSeek30DayChart(points: ds.dailySpends30d, height: 36, interactive: false)
+                                HUDDualTankSegmentedBar(
+                                    toppedUpPercent: ds.toppedUpShareOfTank,
+                                    grantedPercent: ds.grantedShareOfTank,
+                                    isDanger: ds.isDanger,
+                                    style: state.settings.quotaBarStyle,
+                                    segments: 16,
+                                    height: 5.5
+                                )
+                                HStack(spacing: 8) {
                                     HStack(spacing: 4) {
-                                        Circle().fill(grantedAccent).frame(width: 5, height: 5)
-                                        Text("贈送 \(Formatters.currency(ds.grantedBalance, symbol: sym))")
+                                        Circle().fill(ds.isDanger ? HUDTheme.dangerRed : brand).frame(width: 5, height: 5)
+                                        Text("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))")
                                             .font(.system(size: 9.5).monospacedDigit())
                                             .foregroundColor(HUDTheme.textSecondary)
                                     }
+                                    if ds.grantedBalance > 0.001 {
+                                        HStack(spacing: 4) {
+                                            Circle().fill(grantedAccent).frame(width: 5, height: 5)
+                                            Text("贈送 \(Formatters.currency(ds.grantedBalance, symbol: sym))")
+                                                .font(.system(size: 9.5).monospacedDigit())
+                                                .foregroundColor(HUDTheme.textSecondary)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
                                 }
-                                Spacer(minLength: 0)
                             }
                         }
+                        Spacer(minLength: 8)
+                        cardFooter(
+                            left: "今日 \(Formatters.currency(ds.todaySpend, symbol: sym)) · 近 7 天 \(Formatters.currency(ds.spend7d, symbol: sym))",
+                            right: deepSeekStatusText(ds, compact: false)
+                        )
+                    } else {
+                        // 初次綁定／尚無扣費變動：緊湊雙欄帳戶構成版面，避免空白 30 點虛線與重複 ¥0.00
+                        Spacer(minLength: 8)
+                        HStack(alignment: .center, spacing: 16) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("帳戶可用餘額")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(HUDTheme.textMuted)
+                                Text(Formatters.currency(ds.totalBalance, symbol: sym))
+                                    .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundColor(ds.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.72)
+                                Text(!ds.isAvailable || ds.totalBalance <= 0.001
+                                     ? "帳戶已無可用餘額"
+                                     : (ds.isDanger ? "低於警示線 \(thresholdStr)" : "API 可用 · 即時同步"))
+                                    .font(.system(size: 10))
+                                    .foregroundColor(ds.isDanger ? HUDTheme.dangerRed.opacity(0.9) : HUDTheme.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 124, alignment: .leading)
+
+                            VStack(alignment: .leading, spacing: 7) {
+                                HStack {
+                                    HStack(spacing: 5) {
+                                        Circle().fill(ds.isDanger ? HUDTheme.dangerRed : brand).frame(width: 5.5, height: 5.5)
+                                        Text("充值餘額")
+                                            .font(.system(size: 10))
+                                            .foregroundColor(HUDTheme.textSecondary)
+                                    }
+                                    Spacer()
+                                    Text(Formatters.currency(ds.toppedUpBalance, symbol: sym))
+                                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                        .foregroundColor(HUDTheme.textPrimary)
+                                }
+
+                                HUDDualTankSegmentedBar(
+                                    toppedUpPercent: ds.toppedUpShareOfTank,
+                                    grantedPercent: ds.grantedShareOfTank,
+                                    isDanger: ds.isDanger,
+                                    style: state.settings.quotaBarStyle,
+                                    segments: 16,
+                                    height: 6
+                                )
+
+                                HStack {
+                                    if ds.grantedBalance > 0.001 {
+                                        HStack(spacing: 5) {
+                                            Circle().fill(grantedAccent).frame(width: 5.5, height: 5.5)
+                                            Text("贈送餘額")
+                                                .font(.system(size: 10))
+                                                .foregroundColor(HUDTheme.textSecondary)
+                                        }
+                                        Spacer()
+                                        Text(Formatters.currency(ds.grantedBalance, symbol: sym))
+                                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                            .foregroundColor(HUDTheme.textSecondary)
+                                    } else {
+                                        Text("低餘額警示門檻")
+                                            .font(.system(size: 10))
+                                            .foregroundColor(HUDTheme.textMuted)
+                                        Spacer()
+                                        Text("≤ \(thresholdStr)")
+                                            .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                            .foregroundColor(ds.isDanger ? HUDTheme.dangerRed : HUDTheme.textSecondary)
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        cardFooter(
+                            left: "餘額變動後自動繪製 30 天花費趨勢",
+                            right: deepSeekStatusText(ds, compact: false)
+                        )
                     }
-                    Spacer(minLength: 8)
-                    cardFooter(
-                        left: "今日 \(Formatters.currency(ds.todaySpend, symbol: sym)) · 近 7 天 \(Formatters.currency(ds.spend7d, symbol: sym))",
-                        right: ds.estimatedDaysLeft.map { "約可用 \($0) 天" } ?? (ds.errorMessage ?? "即時同步")
-                    )
                 } else {
                     Spacer(minLength: 8)
                     VStack(alignment: .leading, spacing: 4) {
@@ -913,7 +1039,7 @@ struct WidgetCardView: View {
             VStack(alignment: .leading, spacing: 11) {
                 cardHeader(
                     title: ds.isConfigured ? ds.accountName : "DeepSeek",
-                    badge: badgeText,
+                    badge: fullBadgeText,
                     badgeColor: badgeCol,
                     trailingText: headerTimeString(ds.updatedAt),
                     showRefresh: true
@@ -934,16 +1060,22 @@ struct WidgetCardView: View {
                             Spacer()
                             VStack(alignment: .trailing, spacing: 3) {
                                 HStack(spacing: 5) {
-                                    Circle().fill(brand).frame(width: 5.5, height: 5.5)
+                                    Circle().fill(ds.isDanger ? HUDTheme.dangerRed : brand).frame(width: 5.5, height: 5.5)
                                     Text("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))")
-                                        .font(.system(size: 10.5).monospacedDigit())
+                                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                                         .foregroundColor(HUDTheme.textPrimary)
                                 }
-                                HStack(spacing: 5) {
-                                    Circle().fill(grantedAccent).frame(width: 5.5, height: 5.5)
-                                    Text("贈送 \(Formatters.currency(ds.grantedBalance, symbol: sym))")
-                                        .font(.system(size: 10.5).monospacedDigit())
-                                        .foregroundColor(HUDTheme.textSecondary)
+                                if ds.grantedBalance > 0.001 {
+                                    HStack(spacing: 5) {
+                                        Circle().fill(grantedAccent).frame(width: 5.5, height: 5.5)
+                                        Text("贈送 \(Formatters.currency(ds.grantedBalance, symbol: sym))")
+                                            .font(.system(size: 10.5).monospacedDigit())
+                                            .foregroundColor(HUDTheme.textSecondary)
+                                    }
+                                } else {
+                                    Text("警示門檻 ≤ \(thresholdStr)")
+                                        .font(.system(size: 10).monospacedDigit())
+                                        .foregroundColor(ds.isDanger ? HUDTheme.dangerRed.opacity(0.9) : HUDTheme.textMuted)
                                 }
                             }
                         }
@@ -967,60 +1099,90 @@ struct WidgetCardView: View {
 
                     Divider().background(HUDTheme.subtleDivider)
 
-                    // 互動式近 30 天花費柱狀圖（點選任一天可看當日花費與結餘）
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            if let selKey = selectedDeepSeekDayKey,
-                               let pt = ds.dailySpends30d.first(where: { $0.dateKey == selKey }) {
-                                Text("\(pt.dateKey) · 花費 \(Formatters.currency(pt.spend, symbol: sym))")
-                                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                                    .foregroundColor(HUDTheme.textPrimary)
-                                Spacer()
-                                if let closing = pt.closingBalance {
-                                    Text("結餘 \(Formatters.currency(closing, symbol: sym))")
-                                        .font(.system(size: 10).monospacedDigit())
+                    if hasRecordedSpend {
+                        // 互動式近 30 天花費柱狀圖（點選任一天可看當日花費與結餘）
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                if let selKey = selectedDeepSeekDayKey,
+                                   let pt = ds.dailySpends30d.first(where: { $0.dateKey == selKey }) {
+                                    Text("\(pt.dateKey) · 花費 \(Formatters.currency(pt.spend, symbol: sym))")
+                                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                        .foregroundColor(HUDTheme.textPrimary)
+                                    Spacer()
+                                    if let closing = pt.closingBalance {
+                                        Text("結餘 \(Formatters.currency(closing, symbol: sym))")
+                                            .font(.system(size: 10).monospacedDigit())
+                                            .foregroundColor(HUDTheme.textSecondary)
+                                    }
+                                } else {
+                                    Text("近 30 天每日花費趨勢")
+                                        .font(.system(size: 10.5, weight: .medium))
                                         .foregroundColor(HUDTheme.textSecondary)
+                                    Spacer()
+                                    Text("點柱子看單日")
+                                        .font(.system(size: 9.5))
+                                        .foregroundColor(HUDTheme.textMuted)
                                 }
-                            } else {
-                                Text("近 30 天每日花費趨勢")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundColor(HUDTheme.textSecondary)
-                                Spacer()
-                                Text("點柱子看單日")
-                                    .font(.system(size: 9.5))
-                                    .foregroundColor(HUDTheme.textMuted)
+                            }
+
+                            HUDDeepSeek30DayChart(
+                                points: ds.dailySpends30d,
+                                height: 56,
+                                interactive: !isPreview,
+                                selectedDateKey: selectedDeepSeekDayKey,
+                                onSelectDay: { newKey in
+                                    selectedDeepSeekDayKey = newKey
+                                }
+                            )
+
+                            if let first = ds.dailySpends30d.first, let last = ds.dailySpends30d.last {
+                                HStack {
+                                    Text(first.shortLabel)
+                                    Spacer()
+                                    if ds.dailySpends30d.count > 14 {
+                                        Text(ds.dailySpends30d[ds.dailySpends30d.count / 2].shortLabel)
+                                        Spacer()
+                                    }
+                                    Text(last.shortLabel)
+                                }
+                                .font(.system(size: 8.5).monospacedDigit())
+                                .foregroundColor(HUDTheme.textMuted)
                             }
                         }
-
-                        HUDDeepSeek30DayChart(
-                            points: ds.dailySpends30d,
-                            height: 58,
-                            interactive: !isPreview,
-                            selectedDateKey: selectedDeepSeekDayKey,
-                            onSelectDay: { newKey in
-                                selectedDeepSeekDayKey = newKey
+                    } else {
+                        // 尚無扣費變動時不留高大空白區，改以精巧提示條呈現
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("近 30 天每日花費趨勢")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(HUDTheme.textSecondary)
+                            HStack(spacing: 7) {
+                                Image(systemName: "chart.bar.xaxis")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(brand)
+                                Text("尚無扣費紀錄 · 餘額減少時將自動累積並繪製每日柱狀圖")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(HUDTheme.textSecondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.88)
                             }
-                        )
-
-                        if let first = ds.dailySpends30d.first, let last = ds.dailySpends30d.last {
-                            HStack {
-                                Text(first.shortLabel)
-                                Spacer()
-                                if ds.dailySpends30d.count > 14 {
-                                    Text(ds.dailySpends30d[ds.dailySpends30d.count / 2].shortLabel)
-                                    Spacer()
-                                }
-                                Text(last.shortLabel)
-                            }
-                            .font(.system(size: 8.5).monospacedDigit())
-                            .foregroundColor(HUDTheme.textMuted)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(innerBlockFill)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(Color.white.opacity(0.06), lineWidth: 0.6)
+                            )
                         }
                     }
 
                     Divider().background(HUDTheme.subtleDivider)
                     cardFooter(
-                        left: ds.spend7d > 0 ? "近 7 日均消 \(Formatters.currency(ds.spend7d / 7.0, symbol: sym)) / 天" : "本機自動記錄每日餘額變化",
-                        right: ds.estimatedDaysLeft.map { "預估可用 \($0) 天" } ?? "餘額充足"
+                        left: ds.spend7d > 0.001
+                            ? "近 7 日均消 \(Formatters.currency(ds.spend7d / 7.0, symbol: sym)) / 天"
+                            : "本機自動記錄每日餘額變化",
+                        right: deepSeekStatusText(ds, compact: false)
                     )
                 } else {
                     Text("點左上角圖示或前往「偏好設定 → DeepSeek」貼上 DeepSeek API Key（儲存於 macOS 鑰匙圈），即可即時追蹤帳戶餘額、充值／贈送構成與近 30 天每日消費趨勢。")
@@ -1458,8 +1620,9 @@ struct WidgetCardView: View {
                     .foregroundColor(HUDTheme.textPrimary)
                     .lineLimit(1)
                 let resetStr = Formatters.quotaResetPhrase(win.resetsAt)
-                if !resetStr.isEmpty {
-                    Text(resetStr)
+                let secondaryHint = !resetStr.isEmpty ? resetStr : (win.usedPercent < 0.05 ? "未計時" : "")
+                if !secondaryHint.isEmpty {
+                    Text(secondaryHint)
                         .font(.system(size: 9.5).monospacedDigit())
                         .foregroundColor(HUDTheme.textMuted)
                         .lineLimit(1)
@@ -1500,5 +1663,9 @@ struct WidgetCardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(innerBlockFill)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(Color.white.opacity(0.06), lineWidth: 0.6)
+        )
     }
 }

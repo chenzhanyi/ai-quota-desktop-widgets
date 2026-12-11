@@ -39,11 +39,10 @@ struct HUDWidgetSurface: View {
             case .liquidGlass:
                 if isPreview || isOffscreenShot {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(Color(hex: 0x1A1B20, opacity: 0.88))
+                        .fill(Color(hex: 0x18191F, opacity: 0.90))
                 } else {
-                    // 桌面實時模式：底層與 0.5pt 外框皆由 AppKit NSVisualEffectView.layer 負責，此處僅疊極薄柔暗層維持對比
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(Color(hex: 0x0A0A0E, opacity: 0.16))
+                    // 桌面實時模式：毛玻璃、深色調合層與最外緣 1px 微光框線皆由 AppKit 底層同一個 CALayer 裁切提供，此處完全透明不重複繪製圓角，徹底消除雙層邊緣誤差
+                    Color.clear
                 }
             case .solidDark:
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -127,8 +126,8 @@ struct HUDSegmentedProgressBar: View {
         HStack(spacing: spacing) {
             ForEach(0..<segments, id: \.self) { idx in
                 let isFilled = idx < filledCount
-                RoundedRectangle(cornerRadius: 2.2, style: .continuous)
-                    .fill(isFilled ? activeColor : activeColor.opacity(0.16))
+                RoundedRectangle(cornerRadius: 2.0, style: .continuous)
+                    .fill(isFilled ? activeColor : Color.white.opacity(0.11))
                     .frame(maxWidth: .infinity)
                     .frame(height: height)
             }
@@ -277,12 +276,13 @@ struct HUDMiniBarChart: View {
         VStack(spacing: 3) {
             HStack(alignment: .bottom, spacing: 4) {
                 ForEach(Array(values.enumerated()), id: \.offset) { idx, val in
-                    let ratio = val > 0 ? max(0.08, val / maxVal) : 0.04
+                    let ratio = val > 0 ? max(0.12, val / maxVal) : 0.0
+                    let barArea = height - (showLabels ? 12 : 0)
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(val > 0 ? color : HUDTheme.trackBackground)
-                            .frame(height: max(2, (height - (showLabels ? 12 : 0)) * CGFloat(ratio)))
+                        RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                            .fill(val > 0 ? color : Color.white.opacity(0.11))
+                            .frame(height: val > 0 ? max(3.5, barArea * CGFloat(ratio)) : 2.0)
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityLabel(idx < labels.count ? labels[idx] : "")
@@ -380,7 +380,7 @@ struct HUDDualTankSegmentedBar: View {
             }()
             let toppedFilled = max(0, totalFilled - grantedFilled)
 
-            HStack(spacing: segments >= 24 ? 3.0 : 2.4) {
+            HStack(spacing: segments >= 24 ? 3.0 : 2.5) {
                 ForEach(0..<segments, id: \.self) { idx in
                     let cellColor: Color = {
                         if idx < toppedFilled {
@@ -388,10 +388,10 @@ struct HUDDualTankSegmentedBar: View {
                         } else if idx < toppedFilled + grantedFilled {
                             return isDanger ? HUDTheme.dangerRed.opacity(0.8) : grantedColor
                         } else {
-                            return (isDanger ? HUDTheme.dangerRed : toppedColor).opacity(0.16)
+                            return Color.white.opacity(0.11)
                         }
                     }()
-                    RoundedRectangle(cornerRadius: 2.1, style: .continuous)
+                    RoundedRectangle(cornerRadius: 2.0, style: .continuous)
                         .fill(cellColor)
                         .frame(maxWidth: .infinity)
                         .frame(height: height)

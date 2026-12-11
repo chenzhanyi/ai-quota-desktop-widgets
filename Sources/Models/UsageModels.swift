@@ -160,6 +160,8 @@ struct DeepSeekSnapshot: Codable, Equatable {
     var grantedBalance: Double = 0.0
     /// 滿格基準金額（使用者設定或歷史峰值餘額），用於顯示餘額水位進度條
     var referenceTank: Double = 100.0
+    /// 使用者是否手動指定了滿格基準金額（未指定時小號卡片不顯示硬湊的水位百分比，改顯示警示門檻）
+    var hasManualReferenceTank: Bool = false
     var lowBalanceThreshold: Double = 10.0
     var todaySpend: Double = 0.0
     var spend7d: Double = 0.0

@@ -329,6 +329,7 @@ final class DesktopWidgetWindow: NSPanel {
 @MainActor
 final class WidgetBackdropContainerView: NSView {
     private let visualEffectView = NSVisualEffectView()
+    private let darkScrimView = NSView()
     private let hostView: NSView
     private var isEditMode: Bool = false
 
@@ -338,18 +339,25 @@ final class WidgetBackdropContainerView: NSView {
         self.wantsLayer = true
         self.layer?.backgroundColor = .clear
 
+        // 使用 .popover + .darkAqua 避免 .hudWindow 內建的外圈黑框，並保留細膩的高斯桌布色彩模糊
         visualEffectView.appearance = NSAppearance(named: .darkAqua)
-        visualEffectView.material = .hudWindow
+        visualEffectView.material = .popover
         visualEffectView.blendingMode = .behindWindow
-        // 關鍵：強制 .active，避免非焦點桌面小工具退化為不透明死灰底色
         visualEffectView.state = .active
         visualEffectView.wantsLayer = true
         visualEffectView.layer?.cornerRadius = HUDTheme.cardCornerRadius
         visualEffectView.layer?.cornerCurve = .continuous
         visualEffectView.layer?.masksToBounds = true
-        // 直接在 CALayer 最外緣繪製 0.5pt（1 物理像素）微光玻璃邊框，曲率 100% 貼合、徹底消除雙層邊框與外圈黑縫
-        visualEffectView.layer?.borderWidth = 0.5
-        visualEffectView.layer?.borderColor = NSColor(white: 1.0, alpha: 0.18).cgColor
+
+        // 在同一個圓角裁切層內疊加中性深炭黑調合層，避免亮黃／亮白桌布把卡片染成芥末黃，同時保留柔和透光感與單一微光邊框
+        darkScrimView.wantsLayer = true
+        darkScrimView.layer?.backgroundColor = NSColor(srgbRed: 0.058, green: 0.062, blue: 0.078, alpha: 0.58).cgColor
+        darkScrimView.layer?.cornerRadius = HUDTheme.cardCornerRadius
+        darkScrimView.layer?.cornerCurve = .continuous
+        darkScrimView.layer?.borderWidth = 0.65
+        darkScrimView.layer?.borderColor = NSColor(white: 1.0, alpha: 0.18).cgColor
+        darkScrimView.autoresizingMask = [.width, .height]
+        visualEffectView.addSubview(darkScrimView)
 
         addSubview(visualEffectView)
         addSubview(hostView)
@@ -387,6 +395,7 @@ final class WidgetBackdropContainerView: NSView {
         } else {
             visualEffectView.frame = bounds
         }
+        darkScrimView.frame = visualEffectView.bounds
     }
 }
 

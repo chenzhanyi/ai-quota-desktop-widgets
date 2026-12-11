@@ -103,6 +103,35 @@ enum ShotRunner {
                 if parts.count >= 2, let idx = Int(parts[1]), state.settings.widgets.indices.contains(idx) {
                     clickedPopoverProvider = state.settings.widgets[idx].provider
                 }
+            case "lowdeepseek":
+                // 模擬剛綁定 API Key、尚無扣費紀錄且餘額低於門檻（¥4.83）的真實場景，供離屏排版驗收
+                state.deepSeekSnapshot = DeepSeekSnapshot(
+                    accountName: "DeepSeek",
+                    isConfigured: true,
+                    isAvailable: true,
+                    currency: "CNY",
+                    totalBalance: 4.83,
+                    toppedUpBalance: 4.83,
+                    grantedBalance: 0.00,
+                    referenceTank: 25.0,
+                    hasManualReferenceTank: false,
+                    lowBalanceThreshold: 10.0,
+                    todaySpend: 0.0,
+                    spend7d: 0.0,
+                    spend30d: 0.0,
+                    dailySpends30d: [],
+                    updatedAt: Date(),
+                    isStale: false,
+                    errorMessage: nil
+                )
+            case "codex1win":
+                // 模擬 Codex 僅回傳單一每週限額的真實場景
+                if let first = state.codexQuota.windows.last {
+                    var win = first
+                    win.usedPercent = 92.0
+                    win.depletionEstimate = "按目前速度約 12.6 小時用完"
+                    state.codexQuota.windows = [win]
+                }
             default:
                 break
             }
