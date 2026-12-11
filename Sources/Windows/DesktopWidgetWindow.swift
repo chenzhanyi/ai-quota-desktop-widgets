@@ -117,10 +117,10 @@ final class DesktopWidgetWindow: NSPanel {
         syncFrameSizePreservingTopLeft(for: instance, editMode: state.isEditMode)
     }
 
-    func updateMaterialAppearance() {
+    func updateMaterialAppearance(_ material: WidgetMaterialStyle) {
         guard let state = appState else { return }
         containerView?.updateBackdrop(
-            material: state.settings.widgetMaterial,
+            material: material,
             editMode: state.isEditMode
         )
         invalidateShadow()
@@ -303,7 +303,6 @@ final class DesktopWidgetWindow: NSPanel {
         guard let state = appState else { return }
         state.settings.widgetMaterial = (state.settings.widgetMaterial == .liquidGlass) ? .solidDark : .liquidGlass
         state.saveSettings()
-        coordinator?.refreshWidgetMaterials()
     }
 
     @objc private func contextToggleEdit() {

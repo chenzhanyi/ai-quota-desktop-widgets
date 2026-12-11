@@ -38,8 +38,9 @@ final class WindowCoordinator: NSObject {
         state.$settings
             .map(\.widgetMaterial)
             .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.refreshWidgetMaterials()
+            .sink { [weak self] material in
+                // @Published 會在 settings 寫回前送出新材質。
+                self?.refreshWidgetMaterials(material)
             }
             .store(in: &cancellables)
     }
@@ -242,9 +243,9 @@ final class WindowCoordinator: NSObject {
         }
     }
 
-    func refreshWidgetMaterials() {
+    private func refreshWidgetMaterials(_ material: WidgetMaterialStyle) {
         for win in widgetWindows.values {
-            win.updateMaterialAppearance()
+            win.updateMaterialAppearance(material)
         }
     }
 
