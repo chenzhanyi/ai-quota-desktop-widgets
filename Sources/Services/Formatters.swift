@@ -94,6 +94,13 @@ enum Formatters {
         }
     }
 
+    static func currency(_ amount: Double, symbol: String) -> String {
+        if abs(amount) >= 1000 {
+            return String(format: "%@%.1f", symbol, amount)
+        }
+        return String(format: "%@%.2f", symbol, amount)
+    }
+
     static let monthDayChineseFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "M月d日"

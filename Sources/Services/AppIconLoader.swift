@@ -28,6 +28,13 @@ final class AppIconLoader {
                 "/Applications/ChatGPT.app",
                 "\(NSHomeDirectory())/Applications/ChatGPT.app"
             ])
+        case .deepseek:
+            img = loadAppIcon(paths: [
+                "/Applications/DeepSeek.app",
+                "\(NSHomeDirectory())/Applications/DeepSeek.app",
+                "/Applications/DeepSeek Harness.app",
+                "\(NSHomeDirectory())/Applications/DeepSeek Harness.app"
+            ])
         case .traffic, .overview:
             img = nil
         }
@@ -156,6 +163,7 @@ struct ProviderIconView: View {
         case .antigravity: return "sparkles"
         case .claude: return "sun.max.fill"
         case .codex: return "terminal.fill"
+        case .deepseek: return "water.waves"
         case .traffic: return "antenna.radiowaves.left.and.right"
         case .overview: return "chart.bar.xaxis"
         }

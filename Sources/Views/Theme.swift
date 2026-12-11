@@ -353,6 +353,141 @@ struct HUDMultiSegmentedBar: View {
     }
 }
 
+/// DeepSeek 雙色分段餘額水位條（充值餘額＝品牌靛藍 #4D6BFE、贈送餘額＝天青 #38BDF8，低餘額時轉警示紅）
+struct HUDDualTankSegmentedBar: View {
+    let toppedUpPercent: Double
+    let grantedPercent: Double
+    let isDanger: Bool
+    var style: QuotaBarStyle = .segmented
+    var segments: Int = 16
+    var height: CGFloat = 6.5
+
+    private let toppedColor = Color(hex: 0x4D6BFE)
+    private let grantedColor = Color(hex: 0x38BDF8)
+
+    private var totalClamped: Double {
+        min(100.0, max(0.0, toppedUpPercent + grantedPercent))
+    }
+
+    var body: some View {
+        switch style {
+        case .segmented:
+            let totalFilled = totalClamped > 0 ? min(segments, max(1, Int(round((totalClamped / 100.0) * Double(segments))))) : 0
+            let grantedFilled: Int = {
+                guard totalFilled > 0, grantedPercent > 0, totalClamped > 0 else { return 0 }
+                let raw = Int(round((grantedPercent / totalClamped) * Double(totalFilled)))
+                return min(totalFilled, max(1, raw))
+            }()
+            let toppedFilled = max(0, totalFilled - grantedFilled)
+
+            HStack(spacing: segments >= 24 ? 3.0 : 2.4) {
+                ForEach(0..<segments, id: \.self) { idx in
+                    let cellColor: Color = {
+                        if idx < toppedFilled {
+                            return isDanger ? HUDTheme.dangerRed : toppedColor
+                        } else if idx < toppedFilled + grantedFilled {
+                            return isDanger ? HUDTheme.dangerRed.opacity(0.8) : grantedColor
+                        } else {
+                            return (isDanger ? HUDTheme.dangerRed : toppedColor).opacity(0.16)
+                        }
+                    }()
+                    RoundedRectangle(cornerRadius: 2.1, style: .continuous)
+                        .fill(cellColor)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: height)
+                }
+            }
+            .frame(height: height)
+
+        case .continuous:
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: height / 2, style: .continuous)
+                        .fill(HUDTheme.trackBackground)
+                    HStack(spacing: 1) {
+                        if toppedUpPercent > 0 {
+                            Rectangle()
+                                .fill(isDanger ? HUDTheme.dangerRed : toppedColor)
+                                .frame(width: geo.size.width * CGFloat(min(100, toppedUpPercent) / 100.0))
+                        }
+                        if grantedPercent > 0 {
+                            Rectangle()
+                                .fill(isDanger ? HUDTheme.dangerRed.opacity(0.8) : grantedColor)
+                                .frame(width: geo.size.width * CGFloat(min(100 - min(100, toppedUpPercent), grantedPercent) / 100.0))
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: height / 2, style: .continuous))
+                }
+            }
+            .frame(height: height)
+        }
+    }
+}
+
+/// DeepSeek 近 30 天每日花費柱狀趨勢圖（大號卡片支援點擊單日查看花費明細）
+struct HUDDeepSeek30DayChart: View {
+    let points: [DeepSeekDailySpendPoint]
+    var height: CGFloat = 44
+    var interactive: Bool = false
+    var selectedDateKey: String? = nil
+    var onSelectDay: ((String?) -> Void)? = nil
+
+    private let baseColor = Color(hex: 0x4D6BFE)
+    private let peakColor = Color(hex: 0x38BDF8)
+
+    private var maxSpend: Double {
+        max(points.map(\.spend).max() ?? 0.0, 0.01)
+    }
+
+    var body: some View {
+        let displayPoints = points.isEmpty
+            ? (0..<30).map { DeepSeekDailySpendPoint(dateKey: "d\($0)", shortLabel: "", spend: 0, closingBalance: nil) }
+            : Array(points.suffix(30))
+        let peakVal = displayPoints.map(\.spend).max() ?? 0
+
+        HStack(alignment: .bottom, spacing: 2.2) {
+            ForEach(displayPoints) { pt in
+                let isSelected = (selectedDateKey == pt.dateKey)
+                let isPeak = pt.spend > 0 && abs(pt.spend - peakVal) < 0.0001
+                let ratio = pt.spend > 0 ? max(0.12, pt.spend / maxSpend) : 0.0
+                let barH = pt.spend > 0 ? max(3.5, height * CGFloat(ratio)) : 2.0
+                let barFill: Color = {
+                    if isSelected { return .white }
+                    if pt.spend <= 0 { return Color.white.opacity(0.09) }
+                    return isPeak ? peakColor : baseColor
+                }()
+
+                Group {
+                    if interactive {
+                        Button(action: {
+                            onSelectDay?(isSelected ? nil : pt.dateKey)
+                        }) {
+                            VStack(spacing: 0) {
+                                Spacer(minLength: 0)
+                                RoundedRectangle(cornerRadius: 1.8, style: .continuous)
+                                    .fill(barFill)
+                                    .frame(height: barH)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            RoundedRectangle(cornerRadius: 1.8, style: .continuous)
+                                .fill(barFill)
+                                .frame(height: barH)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+        }
+        .frame(height: height)
+    }
+}
+
 struct HUDStackedRatioBar: View {
     let segments: [(color: Color, value: Double)]
     var height: CGFloat = 6

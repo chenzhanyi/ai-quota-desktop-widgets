@@ -16,6 +16,7 @@ final class AppState: ObservableObject {
     @Published var antigravityQuota: AntigravityQuotaSnapshot = AntigravityQuotaSnapshot()
     @Published var claudeQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .claude)
     @Published var codexQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .codex)
+    @Published var deepSeekSnapshot: DeepSeekSnapshot = DeepSeekSnapshot()
     @Published var trafficSnapshot: TrafficSnapshot = TrafficSnapshot()
 
     /// Claude 桌面版特別規矩：關閉即刻凍結並變暗，重新開啟自動恢復
@@ -32,6 +33,7 @@ final class AppState: ObservableObject {
     private let scanner = LocalLogScanner()
     private let quotaFetcher = QuotaFetcher()
     private let trafficFetcher = TrafficFetcher()
+    private let deepSeekService: DeepSeekService
     private var refreshTimer: Timer?
     private var workspaceObservers: [NSObjectProtocol] = []
 
@@ -47,6 +49,7 @@ final class AppState: ObservableObject {
 
     init(ephemeralShotMode: Bool = false) {
         self.isEphemeralShotMode = ephemeralShotMode
+        self.deepSeekService = DeepSeekService(ephemeral: ephemeralShotMode)
         if ephemeralShotMode {
             self.settings = AppSettings.defaultInitial()
         } else {
@@ -164,6 +167,7 @@ final class AppState: ObservableObject {
         antigravityQuota = demo.antigravityQuota
         claudeQuota = demo.claudeQuota
         codexQuota = demo.codexQuota
+        deepSeekSnapshot = demo.deepSeek
         trafficSnapshot = demo.traffic
         isClaudeDesktopRunning = demo.claudeDesktopRunning
         lastRefreshAt = Date()
@@ -255,8 +259,10 @@ final class AppState: ObservableObject {
             }
         }
 
-        // 3. 流量查詢（使用者填寫連結時）
-        await refreshTrafficOnly()
+        // 3. DeepSeek 餘額與流量查詢
+        async let dsTask: Void = refreshDeepSeekOnly()
+        async let trTask: Void = refreshTrafficOnly()
+        _ = await (dsTask, trTask)
     }
 
     func refreshClaudeOnly() async {
@@ -409,6 +415,70 @@ final class AppState: ObservableObject {
         }
         saveSettings()
         Task { await refreshTrafficOnly() }
+    }
+
+    func refreshDeepSeekOnly() async {
+        guard !isDemoDataMode else { return }
+        guard let active = settings.activeDeepSeekAccount else {
+            var empty = DeepSeekSnapshot()
+            empty.isConfigured = false
+            self.deepSeekSnapshot = empty
+            return
+        }
+
+        let fetched = await deepSeekService.fetchBalance(account: active)
+        if fetched.errorMessage != nil && self.deepSeekSnapshot.updatedAt != nil && self.deepSeekSnapshot.isConfigured {
+            var prev = self.deepSeekSnapshot
+            prev.accountName = active.name.isEmpty ? "DeepSeek" : active.name
+            prev.lowBalanceThreshold = active.lowBalanceAlert
+            prev.isStale = true
+            prev.errorMessage = fetched.errorMessage
+            self.deepSeekSnapshot = prev
+        } else {
+            self.deepSeekSnapshot = fetched
+        }
+    }
+
+    func upsertDeepSeekAccount(
+        id: UUID = UUID(),
+        name: String,
+        rawAPIKey: String?,
+        referenceTank: Double?,
+        lowAlert: Double,
+        select: Bool = true
+    ) {
+        var masked = settings.deepSeekAccounts.first(where: { $0.id == id })?.maskedKey ?? "sk-••••"
+        if let raw = rawAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            _ = DeepSeekService.saveAPIKey(raw, for: id)
+            masked = DeepSeekService.maskKey(raw)
+        }
+        let cfg = DeepSeekAccountConfig(
+            id: id,
+            name: name.trimmingCharacters(in: .whitespaces),
+            maskedKey: masked,
+            referenceTankAmount: (referenceTank ?? 0) > 0 ? referenceTank : nil,
+            lowBalanceAlert: max(0, lowAlert)
+        )
+        if let idx = settings.deepSeekAccounts.firstIndex(where: { $0.id == id }) {
+            settings.deepSeekAccounts[idx] = cfg
+        } else {
+            settings.deepSeekAccounts.append(cfg)
+        }
+        if select {
+            settings.selectedDeepSeekAccountId = id
+        }
+        saveSettings()
+        Task { await refreshDeepSeekOnly() }
+    }
+
+    func deleteDeepSeekAccount(id: UUID) {
+        DeepSeekService.deleteAPIKey(for: id)
+        settings.deepSeekAccounts.removeAll { $0.id == id }
+        if settings.selectedDeepSeekAccountId == id {
+            settings.selectedDeepSeekAccountId = settings.deepSeekAccounts.first?.id
+        }
+        saveSettings()
+        Task { await refreshDeepSeekOnly() }
     }
 
     // MARK: - Analytics & Queries

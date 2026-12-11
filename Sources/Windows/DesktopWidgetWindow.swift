@@ -177,7 +177,13 @@ final class DesktopWidgetWindow: NSPanel {
                 },
                 onOpenSettings: { [weak pop, weak coordinator] in
                     pop?.performClose(nil)
-                    coordinator?.openSettings(tab: inst.provider == .traffic ? .traffic : .general)
+                    let targetTab: SettingsTab
+                    switch inst.provider {
+                    case .traffic: targetTab = .traffic
+                    case .deepseek: targetTab = .deepseek
+                    default: targetTab = .general
+                    }
+                    coordinator?.openSettings(tab: targetTab)
                 }
             )
         )

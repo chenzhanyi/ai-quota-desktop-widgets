@@ -11,6 +11,12 @@ struct ProviderDetailPopover: View {
     @State private var editLimitText: String = ""
     @State private var showTrafficEditor: Bool = false
 
+    @State private var dsName: String = ""
+    @State private var dsKey: String = ""
+    @State private var dsRefTank: String = ""
+    @State private var dsAlert: String = "10"
+    @State private var showDeepSeekEditor: Bool = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // Header
@@ -48,6 +54,8 @@ struct ProviderDetailPopover: View {
                 aiDetailContent(for: .claude, quota: state.claudeQuota)
             case .codex:
                 aiDetailContent(for: .codex, quota: state.codexQuota)
+            case .deepseek:
+                deepSeekDetailContent
             case .traffic:
                 trafficDetailContent
             case .overview:
@@ -80,6 +88,85 @@ struct ProviderDetailPopover: View {
                 editLimitText = active.totalLimitGB.map { String(format: "%.0f", $0) } ?? ""
             } else {
                 showTrafficEditor = true
+            }
+            if let dsAcct = state.settings.activeDeepSeekAccount {
+                dsName = dsAcct.name
+                dsRefTank = dsAcct.referenceTankAmount.map { String(format: "%.0f", $0) } ?? ""
+                dsAlert = String(format: "%.0f", dsAcct.lowBalanceAlert)
+            } else {
+                showDeepSeekEditor = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var deepSeekDetailContent: some View {
+        let ds = state.deepSeekSnapshot
+        let sym = ds.currencySymbol
+
+        if ds.isConfigured {
+            HStack(spacing: 10) {
+                detailStatBox("可用總餘額", Formatters.currency(ds.totalBalance, symbol: sym))
+                detailStatBox("充值餘額", Formatters.currency(ds.toppedUpBalance, symbol: sym))
+                detailStatBox("贈送餘額", Formatters.currency(ds.grantedBalance, symbol: sym))
+            }
+            HStack(spacing: 10) {
+                detailStatBox("今日花費", Formatters.currency(ds.todaySpend, symbol: sym))
+                detailStatBox("近 7 天", Formatters.currency(ds.spend7d, symbol: sym))
+                detailStatBox("近 30 天", Formatters.currency(ds.spend30d, symbol: sym))
+            }
+            if let err = ds.errorMessage {
+                Text(err)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(HUDTheme.dangerRed)
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("DeepSeek API 金鑰（系統鑰匙圈加密）")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(HUDTheme.textSecondary)
+                Spacer()
+                Button(showDeepSeekEditor ? "收合" : (ds.isConfigured ? "更新金鑰" : "設定金鑰")) {
+                    showDeepSeekEditor.toggle()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(ProviderKind.deepseek.brandColor)
+            }
+
+            if showDeepSeekEditor {
+                TextField("帳號名稱（選填，如：DeepSeek 主力）", text: $dsName)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11.5))
+                SecureField("貼上 API Key (sk-...)", text: $dsKey)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11.5))
+                HStack {
+                    TextField("滿格基準金額（選填，如 100）", text: $dsRefTank)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+                    Button("儲存並查詢") {
+                        let id = state.settings.activeDeepSeekAccount?.id ?? UUID()
+                        let ref = Double(dsRefTank.trimmingCharacters(in: .whitespaces))
+                        let alert = Double(dsAlert.trimmingCharacters(in: .whitespaces)) ?? 10.0
+                        state.upsertDeepSeekAccount(
+                            id: id,
+                            name: dsName,
+                            rawAPIKey: dsKey.isEmpty ? nil : dsKey,
+                            referenceTank: ref,
+                            lowAlert: alert,
+                            select: true
+                        )
+                        dsKey = ""
+                        showDeepSeekEditor = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(ProviderKind.deepseek.brandColor)
+                    .controlSize(.small)
+                    .disabled(dsKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && state.settings.activeDeepSeekAccount == nil)
+                }
             }
         }
     }

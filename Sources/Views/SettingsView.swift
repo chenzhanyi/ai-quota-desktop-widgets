@@ -4,6 +4,7 @@ import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general
+    case deepseek
     case traffic
     case update
     case sources
@@ -12,17 +13,19 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var index: Int {
         switch self {
         case .general: return 0
-        case .traffic: return 1
-        case .update: return 2
-        case .sources: return 3
+        case .deepseek: return 1
+        case .traffic: return 2
+        case .update: return 3
+        case .sources: return 4
         }
     }
     var label: String {
         switch self {
         case .general: return "一般與授權"
-        case .traffic: return "流量查詢連結"
-        case .update: return "版本與更新"
-        case .sources: return "資料從哪來"
+        case .deepseek: return "DeepSeek"
+        case .traffic: return "流量連結"
+        case .update: return "版本更新"
+        case .sources: return "資料來源"
         }
     }
 }
@@ -80,6 +83,13 @@ struct SettingsView: View {
     @State private var draftLimitGB: String = ""
     @State private var testStatus: String? = nil
     @State private var isTestingTraffic: Bool = false
+
+    @State private var dsDraftName: String = ""
+    @State private var dsDraftKey: String = ""
+    @State private var dsDraftRefTank: String = ""
+    @State private var dsDraftLowAlert: String = "10"
+    @State private var dsTestStatus: String? = nil
+    @State private var isTestingDeepSeek: Bool = false
 
     private let headerBarHeight: CGFloat = 52
 
@@ -139,7 +149,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .frame(width: 680)
+        .frame(width: 720)
         .background(HUDTheme.windowBackground)
         .background(
             SettingsWindowAccessor { win in
@@ -164,6 +174,11 @@ struct SettingsView: View {
                 draftURL = active.url
                 draftLimitGB = active.totalLimitGB.map { String(format: "%.0f", $0) } ?? ""
             }
+            if let ds = state.settings.activeDeepSeekAccount {
+                dsDraftName = ds.name
+                dsDraftRefTank = ds.referenceTankAmount.map { String(format: "%.0f", $0) } ?? ""
+                dsDraftLowAlert = String(format: "%.0f", ds.lowBalanceAlert)
+            }
         }
     }
 
@@ -173,6 +188,8 @@ struct SettingsView: View {
             switch tab {
             case .general:
                 generalTab
+            case .deepseek:
+                deepSeekTab
             case .traffic:
                 trafficTab
             case .update:
@@ -221,7 +238,7 @@ struct SettingsView: View {
         let targetFrame = NSRect(
             x: currentFrame.origin.x,
             y: newOriginY,
-            width: 680,
+            width: 720,
             height: targetWindowHeight
         )
 
@@ -231,7 +248,7 @@ struct SettingsView: View {
             DispatchQueue.main.async {
                 let fresh = win.frame
                 let y = max(screenVisible.minY + 12, fresh.maxY - targetWindowHeight)
-                win.setFrame(NSRect(x: fresh.origin.x, y: y, width: 680, height: targetWindowHeight), display: true)
+                win.setFrame(NSRect(x: fresh.origin.x, y: y, width: 720, height: targetWindowHeight), display: true)
             }
             return
         }
@@ -381,6 +398,161 @@ struct SettingsView: View {
             }
         }
         .padding(20)
+    }
+
+    // MARK: - DeepSeek API Key & Balance Manager
+
+    private var deepSeekTab: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            settingsCard(title: "設定 DeepSeek API Key（查詢帳戶餘額）") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("貼上你的 DeepSeek 開放平台 API Key（sk-...），金鑰會直接加密儲存在 macOS 系統鑰匙圈（Keychain）中，不會明文寫入設定檔。小工具會透過官方 /user/balance 介面讀取總餘額、充值／贈送餘額，並在本機自動累積每日消費趨勢。")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(HUDTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("顯示名稱（選填）").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                            TextField("例如：DeepSeek 主力", text: $dsDraftName)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("滿格基準金額（選填）").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                            TextField("如 100（留空自動取峰值）", text: $dsDraftRefTank)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        .frame(width: 165)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("低餘額警示門檻").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                            TextField("10", text: $dsDraftLowAlert)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        .frame(width: 110)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("API Key（sk-...）").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                        SecureField("sk-...", text: $dsDraftKey)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                    }
+
+                    HStack {
+                        Button("儲存至鑰匙圈並查詢餘額") {
+                            saveDraftDeepSeek(createNew: state.settings.activeDeepSeekAccount == nil)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(ProviderKind.deepseek.brandColor)
+                        .disabled((dsDraftKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && state.settings.activeDeepSeekAccount == nil) || isTestingDeepSeek)
+
+                        if state.settings.activeDeepSeekAccount != nil && !dsDraftKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button("新增為另一把金鑰帳號") {
+                                saveDraftDeepSeek(createNew: true)
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(isTestingDeepSeek)
+                        }
+
+                        Spacer()
+                        if isTestingDeepSeek {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+
+                    if let dsTestStatus {
+                        Text(dsTestStatus)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .padding(.top, 2)
+                    }
+                }
+            }
+
+            settingsCard(title: "已儲存的 DeepSeek 帳號") {
+                if state.settings.deepSeekAccounts.isEmpty {
+                    Text("尚未新增任何 DeepSeek API Key。於上方貼上儲存後，即可在桌面添加 DeepSeek 餘額小工具。")
+                        .font(.system(size: 12))
+                        .foregroundColor(HUDTheme.textMuted)
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(state.settings.deepSeekAccounts) { acct in
+                            let isActive = state.settings.activeDeepSeekAccount?.id == acct.id
+                            HStack(spacing: 10) {
+                                Button(action: {
+                                    state.settings.selectedDeepSeekAccountId = acct.id
+                                    state.saveSettings()
+                                    dsDraftName = acct.name
+                                    dsDraftRefTank = acct.referenceTankAmount.map { String(format: "%.0f", $0) } ?? ""
+                                    dsDraftLowAlert = String(format: "%.0f", acct.lowBalanceAlert)
+                                    Task { await state.refreshDeepSeekOnly() }
+                                }) {
+                                    Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
+                                        .foregroundColor(isActive ? ProviderKind.deepseek.brandColor : HUDTheme.textMuted)
+                                }
+                                .buttonStyle(.plain)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(acct.name.isEmpty ? "DeepSeek" : acct.name)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundColor(HUDTheme.textPrimary)
+                                        HUDPlanBadge(text: "警示 ≤ \(Int(acct.lowBalanceAlert))", color: ProviderKind.deepseek.brandColor)
+                                    }
+                                    Text(acct.maskedKey)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .foregroundColor(HUDTheme.textMuted)
+                                }
+
+                                Spacer()
+
+                                Button(action: { state.deleteDeepSeekAccount(id: acct.id) }) {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 11.5))
+                                        .foregroundColor(HUDTheme.textMuted)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(10)
+                            .background(HUDTheme.elevatedBackground)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+            }
+        }
+        .padding(20)
+    }
+
+    private func saveDraftDeepSeek(createNew: Bool) {
+        let cleanKey = dsDraftKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = createNew ? UUID() : (state.settings.activeDeepSeekAccount?.id ?? UUID())
+        let refVal = Double(dsDraftRefTank.trimmingCharacters(in: .whitespaces))
+        let alertVal = Double(dsDraftLowAlert.trimmingCharacters(in: .whitespaces)) ?? 10.0
+
+        isTestingDeepSeek = true
+        dsTestStatus = "正在向 DeepSeek 官方介面查詢餘額…"
+        state.upsertDeepSeekAccount(
+            id: id,
+            name: dsDraftName,
+            rawAPIKey: cleanKey.isEmpty ? nil : cleanKey,
+            referenceTank: refVal,
+            lowAlert: alertVal,
+            select: true
+        )
+        dsDraftKey = ""
+
+        Task {
+            await state.refreshDeepSeekOnly()
+            isTestingDeepSeek = false
+            let snap = state.deepSeekSnapshot
+            if let err = snap.errorMessage {
+                dsTestStatus = "查詢失敗：\(err)"
+            } else {
+                let sym = snap.currencySymbol
+                dsTestStatus = "查詢成功：可用總餘額 \(Formatters.currency(snap.totalBalance, symbol: sym))（充值 \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · 贈送 \(Formatters.currency(snap.grantedBalance, symbol: sym))）"
+            }
+        }
     }
 
     // MARK: - Traffic Link Manager
@@ -783,6 +955,11 @@ struct SettingsView: View {
                 provider: .codex,
                 localPath: "~/.codex/sessions/**/*.jsonl 與 archived_sessions（本機 Token 與最新 rate_limits 額度快照）",
                 network: "預設完全不聯網即可讀取最近一次會話的額度百分比與重置時間；若開啟官方額度授權，則唯讀使用 ~/.codex/auth.json 向官方用量介面同步最新額度。"
+            )
+            sourceItem(
+                provider: .deepseek,
+                localPath: "API Key 加密存於 macOS 系統鑰匙圈（com.local.aiquota.deepseek）；每日餘額差值消費帳本存於 ~/Library/Application Support/AIQuota/deepseek-ledger.json",
+                network: "僅向 DeepSeek 官方介面 https://api.deepseek.com/user/balance 發送唯讀餘額查詢請求。"
             )
             sourceItem(
                 provider: .traffic,

@@ -5,6 +5,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
     case antigravity
     case claude
     case codex
+    case deepseek
     case traffic
     case overview
 
@@ -15,6 +16,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         case .antigravity: return "Antigravity"
         case .claude: return "Claude"
         case .codex: return "Codex"
+        case .deepseek: return "DeepSeek"
         case .traffic: return "流量使用"
         case .overview: return "Token 總覽"
         }
@@ -25,6 +27,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         case .antigravity: return "反重力"
         case .claude: return "Claude"
         case .codex: return "Codex"
+        case .deepseek: return "DeepSeek"
         case .traffic: return "流量"
         case .overview: return "總覽"
         }
@@ -32,11 +35,12 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .antigravity: return "本機對話 Token 與模型分布"
+        case .antigravity: return "四項模型剩餘額度與本機對話 Token"
         case .claude: return "5 小時／每週額度與近 7 天 Token"
         case .codex: return "額度視窗、消耗速度與近 7 天 Token"
+        case .deepseek: return "帳戶餘額、充值／贈送明細與近 30 天花費趨勢"
         case .traffic: return "自訂查詢連結（支援 BillionConnect / eSIM）"
-        case .overview: return "彙總三家 AI 近 7 天 Token 與模型占比"
+        case .overview: return "彙總 AI 近 7 天 Token 與模型占比"
         }
     }
 
@@ -46,6 +50,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         case .antigravity: return Color(hex: 0x4285F4)
         case .claude: return Color(hex: 0xD97757)
         case .codex: return Color(hex: 0x10A37F)
+        case .deepseek: return Color(hex: 0x4D6BFE)
         case .traffic: return Color(hex: 0x06B6D4)
         case .overview: return Color(hex: 0x8B5CF6)
         }
@@ -54,7 +59,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
     var isAIProvider: Bool {
         switch self {
         case .antigravity, .claude, .codex: return true
-        case .traffic, .overview: return false
+        case .deepseek, .traffic, .overview: return false
         }
     }
 
@@ -166,6 +171,17 @@ struct TrafficLinkConfig: Identifiable, Codable, Equatable {
     var totalLimitGB: Double?
 }
 
+/// DeepSeek 帳號設定（實際 API Key 僅存於 macOS Keychain，此結構不保存明文金鑰）
+struct DeepSeekAccountConfig: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var maskedKey: String
+    /// 選填滿格參考金額（例如充值 100 元填 100；留空則自動以歷史最高餘額作為 100% 滿格基準）
+    var referenceTankAmount: Double?
+    /// 低餘額警示門檻（預設 10 元，低於或等於此值時轉警示紅）
+    var lowBalanceAlert: Double = 10.0
+}
+
 enum QuotaBarStyle: String, CaseIterable, Codable, Identifiable {
     case segmented
     case continuous
@@ -213,11 +229,15 @@ struct AppSettings: Codable, Equatable {
     var trafficLinks: [TrafficLinkConfig] = []
     /// 目前預設選用的流量連結 ID
     var selectedTrafficLinkId: UUID?
+    /// DeepSeek 帳號清單（API Key 本體存於系統鑰匙圈）
+    var deepSeekAccounts: [DeepSeekAccountConfig] = []
+    /// 目前選用的 DeepSeek 帳號 ID
+    var selectedDeepSeekAccountId: UUID?
     /// 桌面上的小工具實例清單
     var widgets: [WidgetInstance] = []
 
     enum CodingKeys: String, CodingKey {
-        case allowOfficialQuotaFetch, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, trafficLinks, selectedTrafficLinkId, widgets
+        case allowOfficialQuotaFetch, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, trafficLinks, selectedTrafficLinkId, deepSeekAccounts, selectedDeepSeekAccountId, widgets
     }
 
     init() {}
@@ -234,6 +254,8 @@ struct AppSettings: Codable, Equatable {
         autoCheckUpdatesOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdatesOnLaunch) ?? true
         trafficLinks = try c.decodeIfPresent([TrafficLinkConfig].self, forKey: .trafficLinks) ?? []
         selectedTrafficLinkId = try c.decodeIfPresent(UUID.self, forKey: .selectedTrafficLinkId)
+        deepSeekAccounts = try c.decodeIfPresent([DeepSeekAccountConfig].self, forKey: .deepSeekAccounts) ?? []
+        selectedDeepSeekAccountId = try c.decodeIfPresent(UUID.self, forKey: .selectedDeepSeekAccountId)
         widgets = try c.decodeIfPresent([WidgetInstance].self, forKey: .widgets) ?? []
     }
 
@@ -242,6 +264,13 @@ struct AppSettings: Codable, Equatable {
             return found
         }
         return trafficLinks.first
+    }
+
+    var activeDeepSeekAccount: DeepSeekAccountConfig? {
+        if let id = selectedDeepSeekAccountId, let found = deepSeekAccounts.first(where: { $0.id == id }) {
+            return found
+        }
+        return deepSeekAccounts.first
     }
 
     static func defaultInitial() -> AppSettings {

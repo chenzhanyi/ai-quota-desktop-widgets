@@ -1,6 +1,6 @@
 # AI 額度 · Mac 桌面小工具 (AIQuota)
 
-把 **Antigravity（反重力）**、**Claude**、**Codex**、**流量使用（eSIM／漫遊自訂查詢連結）** 與 **Token 用量總覽** 做成原生 macOS 桌面小工具，直接貼在桌面圖示層之上，一眼看清剩餘額度、重置時間與近 7 天消耗。
+把 **Antigravity（反重力）**、**Claude**、**Codex**、**DeepSeek（帳戶餘額）**、**流量使用（eSIM／漫遊自訂查詢連結）** 與 **Token 用量總覽** 做成原生 macOS 桌面小工具，直接貼在桌面圖示層之上，一眼看清剩餘額度、帳戶餘額、重置時間與近 7 天消耗。
 
 - **免 Xcode 編譯**：純 SwiftUI + AppKit，使用系統內建 `swiftc` 即可一鍵編譯並安裝至「應用程式」。
 - **內建 GitHub 線上自動更新**：自動比對本機與線上倉庫 Commit 版本，發現更新時一鍵增量拉取、背景編譯並熱替換重啟。
@@ -18,6 +18,7 @@
 | **Antigravity（反重力）** | 透過官方 `agy usage --json` 顯示 **Gemini（每週／5 小時剩餘）** 與 **Claude & GPT（每週／5 小時剩餘）** 四項限額與重置時間；同時於本機統計近 7 天／今日 Token、活躍會話與模型分布 |
 | **Claude** | 顯示 **5 小時限額**、**每週限額** 及模型專屬週限額（如 Opus／Sonnet／Fable）、重置倒數、消耗速度推估與近 7 天 Token；支援本機 `plan-usage-history.json` 免聯網備援。<br>**特別安全規矩**：Claude 桌面版一關閉即刻停止一切 Claude 檔案與網路讀取，凍結數值並變暗，重開自動恢復 |
 | **Codex** | 免聯網即可從本機 `~/.codex/sessions` 讀取最近會話的 **5 小時／每週限額**、重置倒數與消耗速度推估，並可選用同步官方即時額度；單列限額時自動補齊近 7 天迷你趨勢柱狀圖 |
+| **DeepSeek（餘額監控）** | API Key 加密存於 macOS 系統鑰匙圈，透過官方 `/user/balance` 介面顯示**可用總餘額、充值／贈送雙色分段水位**，並於本機自動記錄每日餘額變化，繪製**近 30 天花費柱狀趨勢圖**（大號支援點擊單日查看明細）與預估可用天數 |
 | **流量使用（eSIM / 自訂連結）** | 在設定中貼上查詢網址即可監控流量（原生解析 BillionConnect / Trip 格式如 `flow-consumer-center.billionconnect.com/usageq/trip/...`，亦相容一般 JSON／網頁 GB 數值）；支援自訂名稱、可選套餐總量上限（GB）、剩餘效期與地區每日明細 |
 | **Token 用量總覽** | 彙總反重力、Claude、Codex 三家近 7 天 Token、多色分段占比與圓環圖；點左上角圖示開啟完整 **Agent HUD 風格用量匯總視窗** |
 
@@ -26,6 +27,8 @@
 ## 效果截圖
 
 ### 全尺寸實樣（小 `164×164` · 中 `344×164` · 大 `344×自適應`）
+
+![DeepSeek 餘額三尺寸實樣](docs/images/deepseek-sizes.png)
 
 ![全尺寸小工具實樣](docs/images/all-sizes.png)
 
@@ -108,9 +111,11 @@ chmod +x build.sh
      curl -fsSL https://antigravity.google/cli/install.sh | bash
      agy
      ```
-4. **設定流量查詢連結**：
+4. **設定 DeepSeek 餘額金鑰**：
+   - 點選單列 → **「設定 DeepSeek 餘額金鑰…」**（或點擊 DeepSeek 小工具左上角圖示），貼上 `sk-...` API Key（直接加密存入 macOS 系統鑰匙圈），可選填滿格基準金額與低餘額警示門檻。
+5. **設定流量查詢連結**：
    - 點選單列 → **「設定流量查詢連結…」**，或直接點擊「流量使用」小工具左上角圖示，貼上查詢網址並可選填套餐總量（GB）。
-5. **外觀與桌面互動**：
+6. **外觀與桌面互動**：
    - **直接拖曳與磁吸**：不進編輯模式也能直接按住拖曳；靠近其他小工具或螢幕邊緣會自動磁吸並輕震觸控板（按住 `⌥` 不吸）。
    - **右鍵選單**：可快速切換尺寸、移至另一螢幕、切換「分段方格／連續條」、切換「液態玻璃／純黑深色」、進入編輯模式或移除。
 
@@ -123,6 +128,7 @@ App 內建 **「偏好設定 → 資料從哪來」** 分頁，逐項列明所�
 - **Antigravity**：本機 `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`、`conversation_summaries.db`（唯讀）；安裝官方 `agy` 且開啟授權時執行 `agy usage --json`。
 - **Claude**：本機 `~/.claude/projects/**/*.jsonl` 與 `~/Library/Application Support/Claude/plan-usage-history.json`；開啟授權且 Claude 桌面版執行中時唯讀使用鑰匙圈憑證查詢官方 OAuth 用量介面。**Claude 桌面版關閉時立即停止一切讀取**。
 - **Codex**：本機 `~/.codex/sessions/**/*.jsonl`（含 Token 與最新 `rate_limits`）；開啟授權時唯讀同步官方介面。
+- **DeepSeek**：API Key 加密存於 macOS 系統鑰匙圈（`com.local.aiquota.deepseek`），每日消費差值帳本存於 `~/Library/Application Support/AIQuota/deepseek-ledger.json`；僅向官方 `https://api.deepseek.com/user/balance` 發出唯讀查詢。
 - **流量使用**：連結僅儲存在本機 `~/Library/Application Support/AIQuota/settings.json`，僅向使用者自行填寫的查詢連結發送唯讀查詢。
 
 ---

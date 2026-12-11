@@ -7,6 +7,7 @@ enum DemoDataFactory {
         var antigravityQuota: AntigravityQuotaSnapshot
         var claudeQuota: ProviderQuotaSnapshot
         var codexQuota: ProviderQuotaSnapshot
+        var deepSeek: DeepSeekSnapshot
         var traffic: TrafficSnapshot
         var claudeDesktopRunning: Bool
     }
@@ -234,12 +235,58 @@ enum DemoDataFactory {
             sourceNote: "示範資料"
         )
 
+        // DeepSeek 30 天逼真餘額與每日消費示範資料
+        var dsSeries: [DeepSeekDailySpendPoint] = []
+        var dsSpend7: Double = 0
+        var dsSpend30: Double = 0
+        var runningClosing: Double = 208.38
+        for dayOffset in stride(from: -29, through: 0, by: 1) {
+            guard let d = cal.date(byAdding: .day, value: dayOffset, to: cal.startOfDay(for: now)) else { continue }
+            let r = nextRand()
+            let sp: Double
+            if dayOffset == 0 {
+                sp = 3.42
+            } else if r < 0.18 {
+                sp = 0.0
+            } else if dayOffset >= -14 {
+                sp = round((1.2 + nextRand() * 8.6) * 100) / 100.0
+            } else {
+                sp = round((0.5 + nextRand() * 4.5) * 100) / 100.0
+            }
+            runningClosing = max(12.0, runningClosing - sp)
+            let k = Formatters.dayKeyFormatter.string(from: d)
+            let sLbl = Formatters.shortDateFormatter.string(from: d)
+            dsSeries.append(DeepSeekDailySpendPoint(dateKey: k, shortLabel: sLbl, spend: sp, closingBalance: runningClosing))
+            dsSpend30 += sp
+            if dayOffset >= -6 { dsSpend7 += sp }
+        }
+
+        let deepSeek = DeepSeekSnapshot(
+            accountName: "DeepSeek",
+            isConfigured: true,
+            isAvailable: true,
+            currency: "CNY",
+            totalBalance: 99.98,
+            toppedUpBalance: 84.98,
+            grantedBalance: 15.00,
+            referenceTank: 150.0,
+            lowBalanceThreshold: 10.0,
+            todaySpend: 3.42,
+            spend7d: round(dsSpend7 * 100) / 100.0,
+            spend30d: round(dsSpend30 * 100) / 100.0,
+            dailySpends30d: dsSeries,
+            updatedAt: now,
+            isStale: false,
+            errorMessage: nil
+        )
+
         return Bundle(
             events: events,
             sessions: sessions,
             antigravityQuota: agyQuota,
             claudeQuota: claudeQuota,
             codexQuota: codexQuota,
+            deepSeek: deepSeek,
             traffic: traffic,
             claudeDesktopRunning: true
         )

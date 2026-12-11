@@ -142,6 +142,70 @@ struct TrafficUsageDetail: Identifiable, Codable, Equatable {
     var usageGB: Double
 }
 
+struct DeepSeekDailySpendPoint: Identifiable, Codable, Equatable {
+    var id: String { dateKey }
+    var dateKey: String // yyyy-MM-dd
+    var shortLabel: String // MM/dd
+    var spend: Double
+    var closingBalance: Double?
+}
+
+struct DeepSeekSnapshot: Codable, Equatable {
+    var accountName: String = "DeepSeek"
+    var isConfigured: Bool = false
+    var isAvailable: Bool = true
+    var currency: String = "CNY" // "CNY" or "USD"
+    var totalBalance: Double = 0.0
+    var toppedUpBalance: Double = 0.0
+    var grantedBalance: Double = 0.0
+    /// 滿格基準金額（使用者設定或歷史峰值餘額），用於顯示餘額水位進度條
+    var referenceTank: Double = 100.0
+    var lowBalanceThreshold: Double = 10.0
+    var todaySpend: Double = 0.0
+    var spend7d: Double = 0.0
+    var spend30d: Double = 0.0
+    var dailySpends30d: [DeepSeekDailySpendPoint] = []
+    var updatedAt: Date?
+    var isStale: Bool = false
+    var errorMessage: String?
+
+    var currencySymbol: String {
+        switch currency.uppercased() {
+        case "USD": return "$"
+        case "CNY", "RMB": return "¥"
+        default: return "\(currency) "
+        }
+    }
+
+    /// 剩餘水位百分比 (0 ... 100)
+    var remainingTankPercent: Double {
+        let denom = max(referenceTank, totalBalance, 1.0)
+        return min(100.0, max(0.0, (totalBalance / denom) * 100.0))
+    }
+
+    var toppedUpShareOfTank: Double {
+        let denom = max(referenceTank, totalBalance, 1.0)
+        return min(100.0, max(0.0, (toppedUpBalance / denom) * 100.0))
+    }
+
+    var grantedShareOfTank: Double {
+        let denom = max(referenceTank, totalBalance, 1.0)
+        return min(100.0, max(0.0, (grantedBalance / denom) * 100.0))
+    }
+
+    var isDanger: Bool {
+        guard isConfigured else { return false }
+        return !isAvailable || totalBalance <= lowBalanceThreshold || remainingTankPercent <= 15.0
+    }
+
+    /// 依近 7 天日均消耗推估剩餘可用天數
+    var estimatedDaysLeft: Int? {
+        let avgDaily = spend7d / 7.0
+        guard avgDaily >= 0.02, totalBalance > 0 else { return nil }
+        return max(0, Int(floor(totalBalance / avgDaily)))
+    }
+}
+
 struct TrafficSnapshot: Codable, Equatable {
     var linkName: String = "尚未設定流量連結"
     var url: String = ""

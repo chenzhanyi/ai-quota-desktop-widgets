@@ -28,7 +28,7 @@ final class WindowCoordinator: NSObject {
 
         // 當資料更新時，讓大號自適應高度的小工具重新量測高度
         state.$events.combineLatest(state.$trafficSnapshot, state.$claudeQuota, state.$codexQuota)
-            .combineLatest(state.$antigravityQuota)
+            .combineLatest(state.$antigravityQuota, state.$deepSeekSnapshot)
             .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
             .sink { [weak self] _ in
                 self?.refreshLargeWidgetHeights()
@@ -101,6 +101,10 @@ final class WindowCoordinator: NSObject {
         summaryItem.target = self
         menu.addItem(summaryItem)
 
+        let dsItem = NSMenuItem(title: "設定 DeepSeek 餘額金鑰…", action: #selector(menuOpenDeepSeekSettings), keyEquivalent: "")
+        dsItem.target = self
+        menu.addItem(dsItem)
+
         let trafficItem = NSMenuItem(title: "設定流量查詢連結…", action: #selector(menuOpenTrafficSettings), keyEquivalent: "")
         trafficItem.target = self
         menu.addItem(trafficItem)
@@ -130,6 +134,7 @@ final class WindowCoordinator: NSObject {
     @objc private func menuOpenGallery() { openGallery() }
     @objc private func menuToggleEditMode() { state.setEditMode(!state.isEditMode) }
     @objc private func menuOpenSummary() { openUsageSummary() }
+    @objc private func menuOpenDeepSeekSettings() { openSettings(tab: .deepseek) }
     @objc private func menuOpenTrafficSettings() { openSettings(tab: .traffic) }
     @objc private func menuRefreshAll() { Task { await state.refreshAll() } }
     @objc private func menuOpenSettings() { openSettings(tab: .general) }
@@ -403,7 +408,7 @@ final class WindowCoordinator: NSObject {
             },
             selectedTab: tab
         )
-        let initialSize = NSSize(width: 680, height: 540)
+        let initialSize = NSSize(width: 720, height: 540)
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.titled, .closable, .miniaturizable],
