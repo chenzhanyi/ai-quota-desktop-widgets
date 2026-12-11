@@ -205,6 +205,10 @@ struct AppSettings: Codable, Equatable {
     var quotaBarStyle: QuotaBarStyle = .segmented
     /// 桌面小工具背景材質（預設：液態玻璃，對齊 macOS 系統原生小工具）
     var widgetMaterial: WidgetMaterialStyle = .liquidGlass
+    /// 線上更新 GitHub 倉庫位址
+    var updateRepoURL: String = "https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
+    /// 啟動時自動檢查線上倉庫是否有新版本
+    var autoCheckUpdatesOnLaunch: Bool = true
     /// 流量查詢連結清單
     var trafficLinks: [TrafficLinkConfig] = []
     /// 目前預設選用的流量連結 ID
@@ -213,7 +217,7 @@ struct AppSettings: Codable, Equatable {
     var widgets: [WidgetInstance] = []
 
     enum CodingKeys: String, CodingKey {
-        case allowOfficialQuotaFetch, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, trafficLinks, selectedTrafficLinkId, widgets
+        case allowOfficialQuotaFetch, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, trafficLinks, selectedTrafficLinkId, widgets
     }
 
     init() {}
@@ -226,6 +230,8 @@ struct AppSettings: Codable, Equatable {
         includeCacheReads = try c.decodeIfPresent(Bool.self, forKey: .includeCacheReads) ?? false
         quotaBarStyle = try c.decodeIfPresent(QuotaBarStyle.self, forKey: .quotaBarStyle) ?? .segmented
         widgetMaterial = try c.decodeIfPresent(WidgetMaterialStyle.self, forKey: .widgetMaterial) ?? .liquidGlass
+        updateRepoURL = try c.decodeIfPresent(String.self, forKey: .updateRepoURL) ?? "https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
+        autoCheckUpdatesOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdatesOnLaunch) ?? true
         trafficLinks = try c.decodeIfPresent([TrafficLinkConfig].self, forKey: .trafficLinks) ?? []
         selectedTrafficLinkId = try c.decodeIfPresent(UUID.self, forKey: .selectedTrafficLinkId)
         widgets = try c.decodeIfPresent([WidgetInstance].self, forKey: .widgets) ?? []

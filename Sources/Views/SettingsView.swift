@@ -3,6 +3,7 @@ import SwiftUI
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case traffic
+    case update
     case sources
 
     var id: String { rawValue }
@@ -10,6 +11,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "一般與授權"
         case .traffic: return "流量查詢連結"
+        case .update: return "版本與更新"
         case .sources: return "資料從哪來"
         }
     }
@@ -65,6 +67,8 @@ struct SettingsView: View {
                     generalTab
                 case .traffic:
                     trafficTab
+                case .update:
+                    updateTab
                 case .sources:
                     sourcesTab
                 }
@@ -376,6 +380,199 @@ struct SettingsView: View {
             return item
         }
         return comps.string ?? raw
+    }
+
+    // MARK: - Online GitHub Repo Updater ("版本與更新")
+
+    private var updateTab: some View {
+        @ObservedObject var updater = state.updater
+
+        return VStack(alignment: .leading, spacing: 16) {
+            settingsCard(title: "目前版本與線上更新") {
+                HStack(alignment: .center, spacing: 14) {
+                    ProviderIconView(provider: .overview, size: 36)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            Text("AI 額度 v\(updater.currentVersion)")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(HUDTheme.textPrimary)
+                            HUDPlanBadge(text: "Commit \(updater.currentShortSHA)", color: ProviderKind.antigravity.brandColor)
+                        }
+                        Text("執行路徑：\(Bundle.main.bundleURL.path)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(HUDTheme.textMuted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer()
+                }
+
+                Divider().background(HUDTheme.subtleDivider)
+
+                // 狀態區塊
+                updatePhaseStatusView(updater: updater)
+
+                // 操作按鈕列
+                HStack(spacing: 10) {
+                    Button("檢查線上更新") {
+                        state.saveSettings()
+                        Task { await updater.checkForUpdates(repoURL: state.settings.updateRepoURL) }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(updater.isBusy)
+
+                    Button(updater.hasUpdateAvailable ? "立即拉取並更新重啟" : "從線上倉庫重新拉取編譯並重啟") {
+                        state.saveSettings()
+                        Task { await updater.performUpdate(repoURL: state.settings.updateRepoURL) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(updater.hasUpdateAvailable ? ProviderKind.codex.brandColor : ProviderKind.antigravity.brandColor)
+                    .disabled(updater.isBusy)
+
+                    Spacer()
+
+                    if updater.isBusy {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+
+                if !updater.progressLog.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(updater.progressLog.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(HUDTheme.textSecondary)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(HUDTheme.elevatedBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+            }
+
+            settingsCard(title: "更新來源與自動檢查") {
+                Toggle(isOn: Binding(
+                    get: { state.settings.autoCheckUpdatesOnLaunch },
+                    set: { newVal in
+                        state.settings.autoCheckUpdatesOnLaunch = newVal
+                        state.saveSettings()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("啟動時自動檢查 GitHub 是否有新版本")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Text("僅檢查最新 Commit 編號，不會自動覆蓋安裝；發現新版時會在選單列提示你手動確認更新。")
+                            .font(.system(size: 11))
+                            .foregroundColor(HUDTheme.textMuted)
+                    }
+                }
+                .toggleStyle(.switch)
+
+                Divider().background(HUDTheme.subtleDivider)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("線上 Git 倉庫位址")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(HUDTheme.textSecondary)
+                        Spacer()
+                        if state.settings.updateRepoURL != AppUpdater.defaultRepoURL {
+                            Button("還原預設倉庫") {
+                                state.settings.updateRepoURL = AppUpdater.defaultRepoURL
+                                state.saveSettings()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.5))
+                            .foregroundColor(ProviderKind.antigravity.brandColor)
+                        }
+                    }
+                    TextField(AppUpdater.defaultRepoURL, text: Binding(
+                        get: { state.settings.updateRepoURL },
+                        set: { state.settings.updateRepoURL = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11.5, design: .monospaced))
+                }
+            }
+
+            settingsCard(title: "更新運作原理") {
+                VStack(alignment: .leading, spacing: 6) {
+                    bullet("1. 檢查版本：比對本機 App 內嵌的 Git Commit SHA 與 GitHub main 分支最新 Commit。")
+                    bullet("2. 增量拉取：於 ~/Library/Application Support/AIQuota/updater-repo 透過 git fetch 增量同步最新原始碼。")
+                    bullet("3. 本機編譯：呼叫系統內建 swiftc 執行 build.sh 產出全新簽章的 AI 額度.app（若編譯失敗則安全中止，絕不破壞現有程式）。")
+                    bullet("4. 熱替換重啟：啟動獨立背景替換腳本，在舊程序退出後原子覆蓋原 .app 並自動重新開啟。")
+                }
+            }
+        }
+        .padding(20)
+    }
+
+    @ViewBuilder
+    private func updatePhaseStatusView(updater: AppUpdater) -> some View {
+        switch updater.phase {
+        case .idle:
+            Text("點擊下方「檢查線上更新」可立即比對 GitHub 倉庫最新版本。")
+                .font(.system(size: 12))
+                .foregroundColor(HUDTheme.textSecondary)
+        case .checking:
+            Text("正在連線 GitHub 檢查最新 Commit…")
+                .font(.system(size: 12))
+                .foregroundColor(HUDTheme.textSecondary)
+        case .upToDate(let sha):
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundColor(ProviderKind.codex.brandColor)
+                Text("目前已是最新版本（Commit \(String(sha.prefix(7)))）")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(HUDTheme.textPrimary)
+            }
+        case .updateAvailable(_, let remote):
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundColor(ProviderKind.codex.brandColor)
+                    Text("發現新版本：Commit \(remote.shortSHA)")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundColor(HUDTheme.textPrimary)
+                    if let dt = remote.committedAt {
+                        Text("· \(Formatters.relativeTime(dt))")
+                            .font(.system(size: 11))
+                            .foregroundColor(HUDTheme.textMuted)
+                    }
+                }
+                if let msg = remote.message, !msg.isEmpty {
+                    Text("更新內容：\(msg)")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(HUDTheme.textSecondary)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ProviderKind.codex.brandColor.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        case .pulling:
+            Text("步驟 1/3：正在從 GitHub 拉取最新程式碼…")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(HUDTheme.textPrimary)
+        case .building:
+            Text("步驟 2/3：正在使用系統 Swift 編譯新版主程式…")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(HUDTheme.textPrimary)
+        case .installing:
+            Text("步驟 3/3：正在替換應用程式並重新啟動…")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(HUDTheme.textPrimary)
+        case .failed(let msg):
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundColor(HUDTheme.dangerRed)
+                Text(msg)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(HUDTheme.dangerRed)
+            }
+        }
     }
 
     // MARK: - Data Sources Transparency ("資料從哪來")

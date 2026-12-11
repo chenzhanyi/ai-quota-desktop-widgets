@@ -115,6 +115,11 @@ final class WindowCoordinator: NSObject {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let updateTitle = state.updater.hasUpdateAvailable ? "發現新版本可用 · 點此更新…" : "檢查線上更新…"
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(menuOpenUpdate), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "結束 AI 額度", action: #selector(menuQuit), keyEquivalent: "q")
@@ -128,6 +133,10 @@ final class WindowCoordinator: NSObject {
     @objc private func menuOpenTrafficSettings() { openSettings(tab: .traffic) }
     @objc private func menuRefreshAll() { Task { await state.refreshAll() } }
     @objc private func menuOpenSettings() { openSettings(tab: .general) }
+    @objc private func menuOpenUpdate() {
+        openSettings(tab: .update)
+        Task { await state.updater.checkForUpdates(repoURL: state.settings.updateRepoURL) }
+    }
     @objc private func menuQuit() { NSApp.terminate(nil) }
 
     // MARK: - Desktop Widgets Lifecycle

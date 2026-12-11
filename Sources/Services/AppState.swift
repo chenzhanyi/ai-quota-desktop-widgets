@@ -20,6 +20,10 @@ final class AppState: ObservableObject {
     /// Claude 桌面版特別規矩：關閉即刻凍結並變暗，重新開啟自動恢復
     @Published var isClaudeDesktopRunning: Bool = false
 
+    /// 線上 GitHub 倉庫拉取與自我編譯更新器
+    let updater = AppUpdater()
+    private var updaterCancellable: AnyCancellable?
+
     /// 截圖自檢模式：不讀寫真實磁碟設定
     let isEphemeralShotMode: Bool
     var isDemoDataMode: Bool = false
@@ -48,9 +52,18 @@ final class AppState: ObservableObject {
             self.settings = Self.loadSettings()
         }
         self.isClaudeDesktopRunning = Self.detectClaudeDesktopRunning()
+        self.updaterCancellable = updater.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
         if !ephemeralShotMode {
             setupClaudeWorkspaceMonitor()
             restartTimer()
+            if settings.autoCheckUpdatesOnLaunch {
+                let repo = settings.updateRepoURL
+                Task { [weak self] in
+                    await self?.updater.checkForUpdates(repoURL: repo)
+                }
+            }
         }
     }
 
