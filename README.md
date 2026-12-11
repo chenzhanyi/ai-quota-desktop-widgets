@@ -18,7 +18,7 @@
 | **Antigravity（反重力）** | 透過官方 `agy usage --json` 顯示 **Gemini（每週／5 小時剩餘）** 與 **Claude & GPT（每週／5 小時剩餘）** 四項限額與重置時間；同時於本機統計近 7 天／今日 Token、活躍會話與模型分布 |
 | **Claude** | 顯示 **5 小時限額**、**每週限額** 及模型專屬週限額（如 Opus／Sonnet／Fable）、重置倒數、消耗速度推估與近 7 天 Token；支援本機 `plan-usage-history.json` 免聯網備援。<br>**特別安全規矩**：Claude 桌面版一關閉即刻停止一切 Claude 檔案與網路讀取，凍結數值並變暗，重開自動恢復 |
 | **Codex** | 免聯網即可從本機 `~/.codex/sessions` 讀取最近會話的 **5 小時／每週限額**、重置倒數與消耗速度推估，並可選用同步官方即時額度；單列限額時自動補齊近 7 天迷你趨勢柱狀圖 |
-| **DeepSeek（餘額監控）** | API Key 加密存於 macOS 系統鑰匙圈，透過官方 `/user/balance` 介面顯示**可用總餘額、充值／贈送雙色分段水位**，並於本機自動記錄每日餘額變化，繪製**近 30 天花費柱狀趨勢圖**（大號支援點擊單日查看明細）與預估可用天數 |
+| **DeepSeek（餘額監控）** | 顯示 API 帳戶的可用總餘額（CNY／USD），以雙色水位條區分充值與贈送餘額。可自訂低餘額警示，並依近 7 天的平均每日花費推估剩餘可用天數。[查看三種卡片尺寸](#deepseek-餘額卡片) |
 | **流量使用（eSIM / 自訂連結）** | 在設定中貼上查詢網址即可監控流量（原生解析 BillionConnect / Trip 格式如 `flow-consumer-center.billionconnect.com/usageq/trip/...`，亦相容一般 JSON／網頁 GB 數值）；支援自訂名稱、可選套餐總量上限（GB）、剩餘效期與地區每日明細 |
 | **Token 用量總覽** | 彙總反重力、Claude、Codex 三家近 7 天 Token、多色分段占比與圓環圖；點左上角圖示開啟完整 **Agent HUD 風格用量匯總視窗** |
 
@@ -26,9 +26,15 @@
 
 ## 效果截圖
 
-### 全尺寸實樣（小 `164×164` · 中 `344×164` · 大 `344×自適應`）
+### DeepSeek 餘額卡片
 
-![DeepSeek 餘額三尺寸實樣](docs/images/deepseek-sizes.png)
+小號顯示可用餘額，中號加上近 30 天的花費趨勢。大號列出今日、近 7 天與近 30 天的花費，點選柱子可查看當天的花費與當日最後一次查到的結餘。
+
+![DeepSeek 餘額卡片，小號在左上、中號在左下，大號在右側](docs/images/deepseek-sizes.png)
+
+首次查詢會記下目前餘額。之後每次查詢若發現餘額減少，小工具會把差額計入查詢當天的估算花費。尚無扣費紀錄時，中號顯示餘額構成，大號顯示「尚無扣費紀錄」提示。
+
+### 全尺寸實樣（小 `164×164` · 中 `344×164` · 大 `344×自適應`）
 
 ![全尺寸小工具實樣](docs/images/all-sizes.png)
 
@@ -111,8 +117,10 @@ chmod +x build.sh
      curl -fsSL https://antigravity.google/cli/install.sh | bash
      agy
      ```
-4. **設定 DeepSeek 餘額金鑰**：
-   - 點選單列 → **「設定 DeepSeek 餘額金鑰…」**（或點擊 DeepSeek 小工具左上角圖示），貼上 `sk-...` API Key（直接加密存入 macOS 系統鑰匙圈），可選填滿格基準金額與低餘額警示門檻。
+4. **將 DeepSeek 餘額卡片加入桌面**
+   - 從選單列開啟「設定 DeepSeek 餘額金鑰…」，貼上 API Key，按「儲存至鑰匙圈並查詢餘額」。[前往 DeepSeek 開放平台取得 API Key](https://platform.deepseek.com/api_keys)
+   - 從選單列開啟「添加小工具…」，在左側選擇 DeepSeek，點選想放到桌面的卡片尺寸。之後也可點卡片左上角圖示更新金鑰。
+   - 在「偏好設定 → DeepSeek」可切換已儲存的帳號，並為每個帳號自訂滿格基準與警示金額（預設 10，以帳戶幣別計）。餘額 ≤ 警示金額或水位 ≤ 15% 時，卡片會以紅色標示餘額。
 5. **設定流量查詢連結**：
    - 點選單列 → **「設定流量查詢連結…」**，或直接點擊「流量使用」小工具左上角圖示，貼上查詢網址並可選填套餐總量（GB）。
 6. **外觀與桌面互動**：
@@ -128,7 +136,7 @@ App 內建 **「偏好設定 → 資料從哪來」** 分頁，逐項列明所�
 - **Antigravity**：本機 `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`、`conversation_summaries.db`（唯讀）；安裝官方 `agy` 且開啟授權時執行 `agy usage --json`。
 - **Claude**：本機 `~/.claude/projects/**/*.jsonl` 與 `~/Library/Application Support/Claude/plan-usage-history.json`；開啟授權且 Claude 桌面版執行中時唯讀使用鑰匙圈憑證查詢官方 OAuth 用量介面。**Claude 桌面版關閉時立即停止一切讀取**。
 - **Codex**：本機 `~/.codex/sessions/**/*.jsonl`（含 Token 與最新 `rate_limits`）；開啟授權時唯讀同步官方介面。
-- **DeepSeek**：API Key 加密存於 macOS 系統鑰匙圈（`com.local.aiquota.deepseek`），每日消費差值帳本存於 `~/Library/Application Support/AIQuota/deepseek-ledger.json`；僅向官方 `https://api.deepseek.com/user/balance` 發出唯讀查詢。
+- **DeepSeek** 的 API Key 存於 macOS 系統鑰匙圈（`com.local.aiquota.deepseek`），僅用於向官方 `GET https://api.deepseek.com/user/balance` 查詢餘額。各帳號的每日估算花費與結餘儲存在本機 `~/Library/Application Support/AIQuota/deepseek-ledger.json`。
 - **流量使用**：連結僅儲存在本機 `~/Library/Application Support/AIQuota/settings.json`，僅向使用者自行填寫的查詢連結發送唯讀查詢。
 
 ---
@@ -148,6 +156,10 @@ QUOTA_SHOT="out_summary.png demo summary=usage:30d" "$BIN"
 QUOTA_SHOT="out_sessions.png demo summary=sessions:7d" "$BIN"
 QUOTA_SHOT="out_update.png demo settings=update" "$BIN"
 QUOTA_SHOT="out_action.png demo do=add:claude:large;click:3" "$BIN"
+
+# DeepSeek 三種尺寸，以及低餘額且尚無扣費紀錄的畫面
+QUOTA_SHOT="out_ds_sizes.png demo sizes=deepseek" "$BIN"
+QUOTA_SHOT="out_ds_low.png demo sizes=deepseek do=lowdeepseek" "$BIN"
 ```
 
 ## License
