@@ -556,7 +556,8 @@ struct SettingsView: View {
                                 .foregroundColor(HUDTheme.textPrimary)
                             HUDPlanBadge(text: "Commit \(updater.currentShortSHA)", color: ProviderKind.antigravity.brandColor)
                         }
-                        Text("執行路徑：\(Bundle.main.bundleURL.path)")
+                        let displayBundlePath = state.isDemoDataMode ? "/Applications/AI 額度.app" : Bundle.main.bundleURL.path
+                        Text("執行路徑：\(displayBundlePath)")
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundColor(HUDTheme.textMuted)
                             .lineLimit(1)

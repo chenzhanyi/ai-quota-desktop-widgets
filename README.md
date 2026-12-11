@@ -3,7 +3,8 @@
 把 **Antigravity（反重力）**、**Claude**、**Codex**、**流量使用（eSIM／漫遊自訂查詢連結）** 與 **Token 用量總覽** 做成原生 macOS 桌面小工具，直接貼在桌面圖示層之上，一眼看清剩餘額度、重置時間與近 7 天消耗。
 
 - **免 Xcode 編譯**：純 SwiftUI + AppKit，使用系統內建 `swiftc` 即可一鍵編譯並安裝至「應用程式」。
-- **兩種背景材質**：預設為與 macOS 桌面小工具一致的**深色毛玻璃（透出桌布光影）**，亦可隨時切換為純黑深色。
+- **內建 GitHub 線上自動更新**：自動比對本機與線上倉庫 Commit 版本，發現更新時一鍵增量拉取、背景編譯並熱替換重啟。
+- **兩種背景材質**：預設為與 macOS 桌面小工具一致的**深色毛玻璃（即時透出桌布色彩光影＋單一像素微光邊框）**，亦可隨時切換為純黑深色。
 - **統一分段方格風格**：全套卡片統一採用分段 LED 方格進度條（亦支援切換連續條），額度使用達 **85% 以上**自動轉警示紅。
 
 ![桌面總覽效果](docs/images/overview-desktop.png)
@@ -15,7 +16,7 @@
 | 項目 | 顯示內容與特色 |
 |---|---|
 | **Antigravity（反重力）** | 透過官方 `agy usage --json` 顯示 **Gemini（每週／5 小時剩餘）** 與 **Claude & GPT（每週／5 小時剩餘）** 四項限額與重置時間；同時於本機統計近 7 天／今日 Token、活躍會話與模型分布 |
-| **Claude** | 顯示 **5 小時限額**、**每週限額** 及模型專屬週限額（如 Opus／Sonnet／Fable）、重置倒數、消耗速度推估與近 7 天 Token。<br>**特別安全規矩**：Claude 桌面版一關閉即刻停止一切 Claude 檔案與網路讀取，凍結數值並變暗，重開自動恢復 |
+| **Claude** | 顯示 **5 小時限額**、**每週限額** 及模型專屬週限額（如 Opus／Sonnet／Fable）、重置倒數、消耗速度推估與近 7 天 Token；支援本機 `plan-usage-history.json` 免聯網備援。<br>**特別安全規矩**：Claude 桌面版一關閉即刻停止一切 Claude 檔案與網路讀取，凍結數值並變暗，重開自動恢復 |
 | **Codex** | 免聯網即可從本機 `~/.codex/sessions` 讀取最近會話的 **5 小時／每週限額**、重置倒數與消耗速度推估，並可選用同步官方即時額度；單列限額時自動補齊近 7 天迷你趨勢柱狀圖 |
 | **流量使用（eSIM / 自訂連結）** | 在設定中貼上查詢網址即可監控流量（原生解析 BillionConnect / Trip 格式如 `flow-consumer-center.billionconnect.com/usageq/trip/...`，亦相容一般 JSON／網頁 GB 數值）；支援自訂名稱、可選套餐總量上限（GB）、剩餘效期與地區每日明細 |
 | **Token 用量總覽** | 彙總反重力、Claude、Codex 三家近 7 天 Token、多色分段占比與圓環圖；點左上角圖示開啟完整 **Agent HUD 風格用量匯總視窗** |
@@ -48,11 +49,17 @@
 
 ![會話檢視與 Token 拆解](docs/images/summary-sessions.png)
 
+### 偏好設定與線上倉庫自動更新
+
+設定視窗切換分頁時會自動依內容平滑伸縮視窗高度，並內建 GitHub 倉庫版本比對與一鍵熱更新。
+
+![版本與更新設定頁](docs/images/settings-update.png)
+
 ---
 
 ## 編譯與安裝（免 Xcode）
 
-需求：macOS 14+（Apple Silicon）與 Command Line Tools（系統內建 `swiftc`）。
+需求：macOS 14+（Apple Silicon）與 Command Line Tools（系統內建 `swiftc` 與 `git`）。
 
 ```bash
 git clone https://github.com/chenzhanyi/ai-quota-desktop-widgets.git
@@ -70,12 +77,30 @@ chmod +x build.sh
 
 ---
 
-## 使用與設定說明
+## 線上自動更新說明（In-App Updater）
+
+首次安裝後，後續無須再手動打開終端機拉取編譯，可直接在 App 內完成更新：
+
+1. **開啟方式**：點選頂部選單列圖示 → **「檢查線上更新…」**（或 **「偏好設定 → 版本與更新」**）。
+2. **先比對、有新版才更新**：
+   - `build.sh` 打包時會將當前 `GitCommitSHA` 寫入 `Info.plist`。
+   - 切入「版本與更新」分頁時會自動透過 GitHub REST API（與 `git ls-remote` 雙重備援）比對本機與遠端 `main` 分支最新 Commit。
+   - 若版本相同，直接顯示綠勾 **`目前已是最新版本`**，不浪費時間重新下載或編譯；僅在偵測到新 Commit 時才會顯示 **`立即更新至 Commit xxxxxxx 並重啟`** 主按鈕（右側另保留「強制重新拉取編譯」小字供需要時手動重編）。
+3. **安全編譯與熱替換**：
+   - 更新時會在 `~/Library/Application Support/AIQuota/updater-repo` 增量拉取最新程式碼並執行 `build.sh` 編譯簽章。
+   - 若編譯失敗會安全中止並顯示錯誤訊息，絕不破壞正在執行的現有版本；編譯成功後由獨立子程序原子替換 `.app` 並自動重啟。
+   - 若你 Fork 了自己的倉庫，也可直接在「線上 Git 倉庫位址」欄位改為你的倉庫網址。
+
+完整版本演進請見 [CHANGELOG.md](CHANGELOG.md)。
+
+---
+
+## 使用與設定指南
 
 1. **開啟官方額度查詢（可選）**：
    - 點擊上方選單列圖示 → **「偏好設定與資料來源…」** → 開啟 **「允許連線官方伺服器查詢 Claude / Codex 額度」**（預設關閉，嚴格唯讀不保存、不外傳憑證，也不自動續登）。
 2. **取得 Claude 精確恢復時間**：
-   - 保持 Claude 桌面版開啟時，即使未登入 CLI 也會讀取本機 `plan-usage-history.json` 顯示 5 小時與每週百分比。
+   - 保持 Claude 桌面版開啟時，即使 CLI 短期憑證過期也會自動讀取本機 `plan-usage-history.json` 顯示 5 小時與每週百分比。
    - 若要同時顯示精確恢復倒數（如 `33 分鐘後重置`）與模型專屬週限額，在終端執行一次 `claude`（或 `claude auth login`）讓本機憑證有效，再點小工具右上角 `↻` 即可。
 3. **取得 Antigravity 四項模型剩餘額度**：
    - 本機 Token 與會話開箱即用；若要顯示 Gemini 與 Claude／GPT 四項剩餘額度與重置時間，安裝官方 Antigravity CLI 並登入一次即可自動讀取 `agy usage --json`：
@@ -85,12 +110,9 @@ chmod +x build.sh
      ```
 4. **設定流量查詢連結**：
    - 點選單列 → **「設定流量查詢連結…」**，或直接點擊「流量使用」小工具左上角圖示，貼上查詢網址並可選填套餐總量（GB）。
-5. **外觀與操作快捷方式**：
-   - **直接拖曳**：不進編輯模式也能直接按住拖曳；靠近其他小工具或螢幕邊緣會自動磁吸並輕震觸控板（按住 `⌥` 不吸）。
+5. **外觀與桌面互動**：
+   - **直接拖曳與磁吸**：不進編輯模式也能直接按住拖曳；靠近其他小工具或螢幕邊緣會自動磁吸並輕震觸控板（按住 `⌥` 不吸）。
    - **右鍵選單**：可快速切換尺寸、移至另一螢幕、切換「分段方格／連續條」、切換「液態玻璃／純黑深色」、進入編輯模式或移除。
-6. **線上倉庫一鍵拉取更新**：
-   - 點選單列 → **「檢查線上更新…」**（或 **偏好設定 → 版本與更新**），即可比對本機內嵌 Commit 與 GitHub `main` 分支最新 Commit。
-   - 點擊 **「立即拉取並更新重啟」** 會自動在背景增量拉取倉庫、呼叫系統 `swiftc` 編譯新版本、原子替換 `.app` 並自動重啟（若編譯失敗會安全中止，不影響現有程式）。
 
 ---
 
@@ -118,6 +140,7 @@ QUOTA_SHOT="out_gallery.png demo gallery" "$BIN"
 QUOTA_SHOT="out_edit.png demo edit" "$BIN"
 QUOTA_SHOT="out_summary.png demo summary=usage:30d" "$BIN"
 QUOTA_SHOT="out_sessions.png demo summary=sessions:7d" "$BIN"
+QUOTA_SHOT="out_update.png demo settings=update" "$BIN"
 QUOTA_SHOT="out_action.png demo do=add:claude:large;click:3" "$BIN"
 ```
 
