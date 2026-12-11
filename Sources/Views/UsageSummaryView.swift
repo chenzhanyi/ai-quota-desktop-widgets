@@ -20,12 +20,12 @@ struct UsageSummaryView: View {
         state.settings.includeCacheReads
     }
 
-    private var effectiveRangeDates: (start: Date, end: Date?) {
-        if let dayKey = selectedHeatmapDay, let day = Formatters.dayKeyFormatter.date(from: dayKey) {
-            let nextDay = Calendar.current.date(byAdding: .day, value: 1, to: day)
+    private var effectiveRangeDates: (start: Date, end: Date) {
+        if let dayKey = selectedHeatmapDay, let day = Formatters.dayKeyFormatter.date(from: dayKey),
+           let nextDay = Calendar.current.date(byAdding: .day, value: 1, to: day) {
             return (day, nextDay)
         }
-        return (timeRange.cutoffDate, nil)
+        return (timeRange.cutoffDate, Date())
     }
 
     var body: some View {
@@ -146,10 +146,8 @@ struct UsageSummaryView: View {
         let provTotals = state.providerTotals(since: range.start, until: range.end, includeCacheRead: includeCache)
         let grandTotal = provTotals.reduce(Int64(0)) { $0 + $1.1 }
         let models = state.modelBreakdown(since: range.start, until: range.end, includeCacheRead: includeCache)
-        let matchingSessions = state.sessions.filter { s in
-            guard s.lastActivityAt >= range.start else { return false }
-            if let end = range.end, s.lastActivityAt >= end { return false }
-            return true
+        let matchingSessions = state.sessions.filter {
+            $0.lastActivityAt >= range.start && $0.lastActivityAt < range.end
         }
         let divisor = selectedHeatmapDay != nil ? 1 : max(1, timeRange.dayCount)
         let dailyAvg = grandTotal / Int64(divisor)
@@ -184,6 +182,10 @@ struct UsageSummaryView: View {
                     kpiCard(title: "最常用模型", value: topModel, sub: models.first.map { Formatters.tokens($0.tokens(includeCacheRead: includeCache)) } ?? "尚無紀錄")
                 }
 
+                if state.deepSeekSnapshot.isConfigured, state.deepSeekSnapshot.accountID == state.settings.activeDeepSeekAccount?.id {
+                    deepSeekAccountCard(state.deepSeekSnapshot)
+                }
+
                 // 一年使用熱力圖（點某一天只看那天）
                 YearHeatmapCard(
                     dailyTotals: state.yearHeatmap(includeCacheRead: includeCache),
@@ -192,8 +194,8 @@ struct UsageSummaryView: View {
 
                 // 各家堆疊柱狀圖
                 StackedUsageChartCard(
-                    series: state.stackedDailySeries(days: min(90, max(7, timeRange.dayCount)), includeCacheRead: includeCache),
-                    rangeLabel: timeRange.label
+                    series: state.stackedDailySeries(since: range.start, until: range.end, includeCacheRead: includeCache),
+                    rangeLabel: selectedHeatmapDay ?? "近 \(timeRange.label)"
                 )
 
                 // 各家占比 & 各模型占比
@@ -207,6 +209,43 @@ struct UsageSummaryView: View {
             }
             .padding(20)
         }
+    }
+
+    private func deepSeekAccountCard(_ snapshot: DeepSeekSnapshot) -> some View {
+        HStack(spacing: 14) {
+            ProviderIconView(provider: .deepseek, size: 24)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(snapshot.accountName == "DeepSeek" ? "DeepSeek 帳戶" : "DeepSeek · \(snapshot.accountName)").font(.headline)
+                if let updated = snapshot.updatedAt {
+                    Text("\(snapshot.isStale ? "上次成功查詢" : "更新於") \(Formatters.dateTimeFormatter.string(from: updated))")
+                        .font(.caption).foregroundColor(HUDTheme.textSecondary)
+                        .help(snapshot.errorMessage ?? "")
+                }
+            }
+            Spacer()
+            if snapshot.updatedAt != nil {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text("充值  \(Formatters.currency(snapshot.toppedUpBalance, symbol: snapshot.currencySymbol))")
+                    Text("贈送  \(Formatters.currency(snapshot.grantedBalance, symbol: snapshot.currencySymbol))")
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundColor(HUDTheme.textSecondary)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text("可用餘額  \(Formatters.currency(snapshot.totalBalance, symbol: snapshot.currencySymbol))")
+                        .font(.headline.monospacedDigit())
+                        .foregroundColor(snapshot.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                    Text("近 30 天估算花費  \(Formatters.currency(snapshot.spend30d, symbol: snapshot.currencySymbol))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundColor(HUDTheme.textSecondary)
+                }
+            } else {
+                Text(snapshot.errorMessage ?? "正在查詢餘額…").font(.caption).foregroundColor(HUDTheme.textSecondary)
+            }
+        }
+        .padding(14)
+        .background(HUDTheme.cardBackground)
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
     private func kpiCard(title: String, value: String, sub: String) -> some View {
@@ -389,10 +428,10 @@ struct UsageSummaryView: View {
     // MARK: - Sessions Tab
 
     private var filteredSessions: [SessionRecord] {
-        let cutoff = timeRange.cutoffDate
+        let range = effectiveRangeDates
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let base = state.sessions.filter { s in
-            guard s.lastActivityAt >= cutoff else { return false }
+            guard s.lastActivityAt >= range.start && s.lastActivityAt < range.end else { return false }
             if let pf = sessionProviderFilter, s.provider != pf { return false }
             if !q.isEmpty {
                 let hay = "\(s.title) \(s.workspace) \(s.primaryModel) \(s.provider.displayName)".lowercased()
@@ -470,7 +509,9 @@ struct UsageSummaryView: View {
                 ScrollView {
                     LazyVStack(spacing: 6) {
                         if list.isEmpty {
-                            Text("找不到符合條件的會話")
+                            Text(sessionProviderFilter == .deepseek && searchQuery.isEmpty
+                                 ? "此期間沒有 DeepSeek Harness 的本機會話用量"
+                                 : "找不到符合條件的會話")
                                 .font(.system(size: 12.5))
                                 .foregroundColor(HUDTheme.textMuted)
                                 .padding(.top, 40)
@@ -762,7 +803,7 @@ private struct StackedUsageChartCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("每日各家堆疊用量（近 \(rangeLabel)）")
+                Text("每日各家堆疊用量（\(rangeLabel)）")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(HUDTheme.textPrimary)
                 Spacer()
@@ -816,7 +857,7 @@ private struct StackedUsageChartCard: View {
                         Text(series[series.count / 2].dateKey)
                         Spacer()
                     }
-                    Text(last.dateKey)
+                    if last.dateKey != first.dateKey { Text(last.dateKey) }
                 }
                 .font(.system(size: 9.5).monospacedDigit())
                 .foregroundColor(HUDTheme.textMuted)

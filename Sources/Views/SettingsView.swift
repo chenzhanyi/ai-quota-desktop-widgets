@@ -958,7 +958,7 @@ struct SettingsView: View {
             )
             sourceItem(
                 provider: .deepseek,
-                localPath: "API Key 加密存於 macOS 系統鑰匙圈（com.local.aiquota.deepseek）；每日餘額差值消費帳本存於 ~/Library/Application Support/AIQuota/deepseek-ledger.json",
+                localPath: "會話和 Token 從 DeepSeek Harness 的 ~/.dsh/sessions 唯讀取得（支援 DSH_HOME）。餘額金鑰存於系統鑰匙圈，每日估算花費存於 ~/Library/Application Support/AIQuota/deepseek-ledger.json。",
                 network: "僅向 DeepSeek 官方介面 https://api.deepseek.com/user/balance 發送唯讀餘額查詢請求。"
             )
             sourceItem(
@@ -968,7 +968,7 @@ struct SettingsView: View {
             )
             sourceItem(
                 provider: .overview,
-                localPath: "直接彙總 Antigravity、Claude、Codex 的本機紀錄",
+                localPath: "彙總 Antigravity、Claude、Codex 與 DeepSeek Harness 的本機會話用量",
                 network: "完全不聯網。"
             )
         }

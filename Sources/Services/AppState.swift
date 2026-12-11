@@ -427,7 +427,8 @@ final class AppState: ObservableObject {
         }
 
         let fetched = await deepSeekService.fetchBalance(account: active)
-        if fetched.errorMessage != nil && self.deepSeekSnapshot.updatedAt != nil && self.deepSeekSnapshot.isConfigured {
+        guard settings.activeDeepSeekAccount == active else { return }
+        if fetched.errorMessage != nil && deepSeekSnapshot.updatedAt != nil && deepSeekSnapshot.accountID == active.id {
             var prev = self.deepSeekSnapshot
             prev.accountName = active.name.isEmpty ? "DeepSeek" : active.name
             prev.lowBalanceThreshold = active.lowBalanceAlert
@@ -570,7 +571,7 @@ final class AppState: ObservableObject {
     }
 
     func providerTotals(since cutoff: Date, until endDate: Date? = nil, includeCacheRead: Bool) -> [(ProviderKind, Int64)] {
-        var sums: [ProviderKind: Int64] = [.antigravity: 0, .claude: 0, .codex: 0]
+        var sums: [ProviderKind: Int64] = [:]
         for ev in events {
             guard ev.timestamp >= cutoff else { continue }
             if let endDate, ev.timestamp >= endDate { continue }
@@ -590,30 +591,23 @@ final class AppState: ObservableObject {
         return map
     }
 
-    func stackedDailySeries(days: Int, includeCacheRead: Bool) -> [(dateKey: String, date: Date, byProvider: [ProviderKind: Int64])] {
+    func stackedDailySeries(since start: Date, until end: Date, includeCacheRead: Bool) -> [(dateKey: String, date: Date, byProvider: [ProviderKind: Int64])] {
+        guard start < end else { return [] }
         let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        var keys: [String] = []
-        var dateByKey: [String: Date] = [:]
-        var map: [String: [ProviderKind: Int64]] = [:]
-
-        for offset in stride(from: -(days - 1), through: 0, by: 1) {
-            guard let d = cal.date(byAdding: .day, value: offset, to: today) else { continue }
-            let k = Formatters.dayKeyFormatter.string(from: d)
-            keys.append(k)
-            dateByKey[k] = d
-            map[k] = [.antigravity: 0, .claude: 0, .codex: 0]
+        var totals: [Date: [ProviderKind: Int64]] = [:]
+        for ev in events where ev.timestamp >= start && ev.timestamp < end {
+            let day = cal.startOfDay(for: ev.timestamp)
+            totals[day, default: [:]][ev.provider, default: 0] += ev.tokens(includeCacheRead: includeCacheRead)
         }
 
-        for ev in events {
-            let k = Formatters.dayKeyFormatter.string(from: ev.timestamp)
-            guard map[k] != nil else { continue }
-            map[k]?[ev.provider, default: 0] += ev.tokens(includeCacheRead: includeCacheRead)
+        var series: [(dateKey: String, date: Date, byProvider: [ProviderKind: Int64])] = []
+        var day = cal.startOfDay(for: start)
+        while day < end {
+            series.append((Formatters.dayKeyFormatter.string(from: day), day, totals[day] ?? [:]))
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
         }
-
-        return keys.map { k in
-            (dateKey: k, date: dateByKey[k] ?? Date(), byProvider: map[k] ?? [:])
-        }
+        return series
     }
 
     func recentSessionCount(for provider: ProviderKind?, days: Int = 7) -> Int {

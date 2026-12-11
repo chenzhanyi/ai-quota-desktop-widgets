@@ -58,14 +58,12 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
 
     var isAIProvider: Bool {
         switch self {
-        case .antigravity, .claude, .codex: return true
-        case .deepseek, .traffic, .overview: return false
+        case .antigravity, .claude, .codex, .deepseek: return true
+        case .traffic, .overview: return false
         }
     }
 
-    static var aiProviders: [ProviderKind] {
-        [.antigravity, .claude, .codex]
-    }
+    static let aiProviders = allCases.filter(\.isAIProvider)
 }
 
 enum WidgetSize: String, CaseIterable, Codable, Identifiable {

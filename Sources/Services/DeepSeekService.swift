@@ -79,6 +79,7 @@ final class DeepSeekService {
 
     func fetchBalance(account: DeepSeekAccountConfig) async -> DeepSeekSnapshot {
         var snap = DeepSeekSnapshot()
+        snap.accountID = account.id
         snap.accountName = account.name.isEmpty ? "DeepSeek" : account.name
         snap.isConfigured = true
         snap.lowBalanceThreshold = account.lowBalanceAlert

@@ -1429,7 +1429,7 @@ struct WidgetCardView: View {
         let cutoff = SummaryTimeRange.days7.cutoffDate
         let provTotals = state.providerTotals(since: cutoff, includeCacheRead: inc)
         let grandTotal = provTotals.reduce(Int64(0)) { $0 + $1.1 }
-        let stacked = state.stackedDailySeries(days: 7, includeCacheRead: inc)
+        let stacked = state.stackedDailySeries(since: cutoff, until: Date(), includeCacheRead: inc)
         let topModels = state.modelBreakdown(since: cutoff, includeCacheRead: inc)
         let sessCount = state.recentSessionCount(for: nil, days: 7)
 
@@ -1495,11 +1495,19 @@ struct WidgetCardView: View {
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                     Spacer(minLength: 2)
-                    Text("日均 \(Formatters.tokens(grandTotal / 7))")
-                        .font(.system(size: 9.2, weight: .medium).monospacedDigit())
-                        .foregroundColor(HUDTheme.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                    if let deepSeekTokens = provTotals.first(where: { $0.0 == .deepseek })?.1, deepSeekTokens > 0 {
+                        Circle().fill(ProviderKind.deepseek.brandColor).frame(width: 5, height: 5)
+                        Text("DeepSeek \(pctOf(deepSeekTokens))")
+                            .font(.system(size: 9.2).monospacedDigit())
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .lineLimit(1)
+                    } else {
+                        Text("日均 \(Formatters.tokens(grandTotal / 7))")
+                            .font(.system(size: 9.2, weight: .medium).monospacedDigit())
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
                 }
                 .frame(height: 13)
             }

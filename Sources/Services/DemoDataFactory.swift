@@ -106,6 +106,16 @@ enum DemoDataFactory {
             ))
         }
 
+        let harnessTime = now.addingTimeInterval(-3300)
+        let harnessEvent = TokenEventRecord(provider: .deepseek, sessionId: "demo-harness", model: "deepseek-v4-pro",
+                                           timestamp: harnessTime, inputTokens: 9800, cacheCreationTokens: 0,
+                                           cacheReadTokens: 42600, outputTokens: 1850)
+        events.append(harnessEvent)
+        sessions.append(SessionRecord(id: "dsh-demo-harness", provider: .deepseek, title: "檢查每日用量與快取統計",
+                                      workspace: "AIQuota", primaryModel: harnessEvent.model, startedAt: harnessTime,
+                                      lastActivityAt: harnessTime, messageCount: 1, inputTokens: harnessEvent.inputTokens,
+                                      cacheCreationTokens: 0, cacheReadTokens: harnessEvent.cacheReadTokens, outputTokens: harnessEvent.outputTokens))
+
         let claude5hReset = now.addingTimeInterval(34 * 60)
         let claude7dReset = now.addingTimeInterval(3.8 * 86400)
         let claudeQuota = ProviderQuotaSnapshot(

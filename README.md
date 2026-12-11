@@ -20,7 +20,7 @@
 | **Codex** | 免聯網即可從本機 `~/.codex/sessions` 讀取最近會話的 **5 小時／每週限額**、重置倒數與消耗速度推估，並可選用同步官方即時額度；單列限額時自動補齊近 7 天迷你趨勢柱狀圖 |
 | **DeepSeek（餘額監控）** | 顯示 API 帳戶的可用總餘額（CNY／USD），以雙色水位條區分充值與贈送餘額。可自訂低餘額警示，並依近 7 天的平均每日花費推估剩餘可用天數。[查看三種卡片尺寸](#deepseek-餘額卡片) |
 | **流量使用（eSIM / 自訂連結）** | 在設定中貼上查詢網址即可監控流量（原生解析 BillionConnect / Trip 格式如 `flow-consumer-center.billionconnect.com/usageq/trip/...`，亦相容一般 JSON／網頁 GB 數值）；支援自訂名稱、可選套餐總量上限（GB）、剩餘效期與地區每日明細 |
-| **Token 用量總覽** | 彙總反重力、Claude、Codex 三家近 7 天 Token、多色分段占比與圓環圖；點左上角圖示開啟完整 **Agent HUD 風格用量匯總視窗** |
+| **Token 用量總覽** | 彙總反重力、Claude、Codex 與 DeepSeek Harness 近 7 天的 Token。點左上角圖示開啟用量匯總，可查看各家占比、模型排行與會話明細。 |
 
 ---
 
@@ -55,6 +55,8 @@
 點擊「Token 總覽」左上角圖示開啟，支援 `24 小時 / 7 天 / 30 天 / 90 天` 與 `含 / 不含快取讀取` 切換，點選熱力圖任一天可單獨篩選當日數據。
 
 ![用量匯總頁](docs/images/summary-usage.png)
+
+在「會話」選擇 **DeepSeek**，即可查看這台 Mac 上 Harness 的會話、模型與 Token 拆解。設定 DeepSeek 餘額金鑰後，「用量」也會顯示帳戶餘額和近 30 天估算花費。
 
 ![會話檢視與 Token 拆解](docs/images/summary-sessions.png)
 
@@ -136,7 +138,7 @@ App 內建 **「偏好設定 → 資料從哪來」** 分頁，逐項列明所�
 - **Antigravity**：本機 `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`、`conversation_summaries.db`（唯讀）；安裝官方 `agy` 且開啟授權時執行 `agy usage --json`。
 - **Claude**：本機 `~/.claude/projects/**/*.jsonl` 與 `~/Library/Application Support/Claude/plan-usage-history.json`；開啟授權且 Claude 桌面版執行中時唯讀使用鑰匙圈憑證查詢官方 OAuth 用量介面。**Claude 桌面版關閉時立即停止一切讀取**。
 - **Codex**：本機 `~/.codex/sessions/**/*.jsonl`（含 Token 與最新 `rate_limits`）；開啟授權時唯讀同步官方介面。
-- **DeepSeek** 的 API Key 存於 macOS 系統鑰匙圈（`com.local.aiquota.deepseek`），僅用於向官方 `GET https://api.deepseek.com/user/balance` 查詢餘額。各帳號的每日估算花費與結餘儲存在本機 `~/Library/Application Support/AIQuota/deepseek-ledger.json`。
+- **DeepSeek** 的會話與 Token 來自本機 Harness 的 `~/.dsh/sessions/`（可透過 `DSH_HOME` 指定資料目錄），以每次模型回應記錄的時間和用量統計。API Key 存於 macOS 系統鑰匙圈（`com.local.aiquota.deepseek`），僅用於向官方 `GET https://api.deepseek.com/user/balance` 查詢餘額。各帳號的每日估算花費與結餘儲存在本機 `~/Library/Application Support/AIQuota/deepseek-ledger.json`。
 - **流量使用**：連結僅儲存在本機 `~/Library/Application Support/AIQuota/settings.json`，僅向使用者自行填寫的查詢連結發送唯讀查詢。
 
 ---

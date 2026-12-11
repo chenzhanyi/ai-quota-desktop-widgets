@@ -11,6 +11,7 @@ struct LocalScanResult {
 final class LocalLogScanner {
     private let fm = FileManager.default
     private let home = NSHomeDirectory()
+    private let deepSeek = DeepSeekHarnessScanner()
 
     func scanAll(includeClaude: Bool) -> LocalScanResult {
         var result = LocalScanResult()
@@ -30,6 +31,10 @@ final class LocalLogScanner {
         result.events.append(contentsOf: cx.events)
         result.sessions.append(contentsOf: cx.sessions)
         result.codexLocalQuota = cx.localQuota
+
+        let harness = deepSeek.scan()
+        result.events.append(contentsOf: harness.events)
+        result.sessions.append(contentsOf: harness.sessions)
 
         result.sessions.sort { $0.lastActivityAt > $1.lastActivityAt }
         return result
@@ -673,7 +678,7 @@ final class LocalLogScanner {
         (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
     }
 
-    private static func trimTitle(_ raw: String) -> String {
+    static func trimTitle(_ raw: String) -> String {
         let single = raw
             .replacingOccurrences(of: "\r\n", with: " ")
             .replacingOccurrences(of: "\n", with: " ")

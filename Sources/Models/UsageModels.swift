@@ -151,6 +151,7 @@ struct DeepSeekDailySpendPoint: Identifiable, Codable, Equatable {
 }
 
 struct DeepSeekSnapshot: Codable, Equatable {
+    var accountID: UUID?
     var accountName: String = "DeepSeek"
     var isConfigured: Bool = false
     var isAvailable: Bool = true
