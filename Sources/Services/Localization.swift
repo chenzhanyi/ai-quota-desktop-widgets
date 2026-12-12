@@ -145,8 +145,11 @@ enum L10n {
         }
     }
 
-    /// 動態將模型耗盡推估即時以目前語言重算（切換語言立即可見）
+    /// 動態將模型耗盡推估即時以目前語言重算（切換語言立即可見；已過重置時間的視窗回傳 nil）
     static func localizedDepletion(_ win: QuotaWindow, now: Date = Date()) -> String? {
+        if win.isExpired(at: now) {
+            return nil
+        }
         if let fresh = Formatters.estimateDepletion(
             usedPercent: win.usedPercent,
             windowMinutes: win.windowMinutes,

@@ -185,6 +185,23 @@ struct TrafficLinkConfig: Identifiable, Codable, Equatable {
     var url: String
     /// 選填套餐總流量上限（GB），nil 或 <= 0 表示僅顯示已用量不顯示上限進度條
     var totalLimitGB: Double?
+
+    enum CodingKeys: String, CodingKey { case id, name, url, totalLimitGB }
+
+    init(id: UUID = UUID(), name: String, url: String, totalLimitGB: Double? = nil) {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.totalLimitGB = AppSettings.sanitizeOptionalPositive(totalLimitGB)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        totalLimitGB = AppSettings.sanitizeOptionalPositive(try c.decodeIfPresent(Double.self, forKey: .totalLimitGB))
+    }
 }
 
 /// DeepSeek 帳號設定（實際 API Key 僅存於 macOS Keychain，此結構不保存明文金鑰）
@@ -196,6 +213,31 @@ struct DeepSeekAccountConfig: Identifiable, Codable, Equatable {
     var referenceTankAmount: Double?
     /// 低餘額警示門檻（預設 10 元，低於或等於此值時轉警示紅）
     var lowBalanceAlert: Double = 10.0
+
+    enum CodingKeys: String, CodingKey { case id, name, maskedKey, referenceTankAmount, lowBalanceAlert }
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        maskedKey: String,
+        referenceTankAmount: Double? = nil,
+        lowBalanceAlert: Double = 10.0
+    ) {
+        self.id = id
+        self.name = name
+        self.maskedKey = maskedKey
+        self.referenceTankAmount = AppSettings.sanitizeOptionalPositive(referenceTankAmount)
+        self.lowBalanceAlert = AppSettings.sanitizeNonNegative(lowBalanceAlert, fallback: 10.0)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        maskedKey = try c.decodeIfPresent(String.self, forKey: .maskedKey) ?? "sk-••••"
+        referenceTankAmount = AppSettings.sanitizeOptionalPositive(try c.decodeIfPresent(Double.self, forKey: .referenceTankAmount))
+        lowBalanceAlert = AppSettings.sanitizeNonNegative(try c.decodeIfPresent(Double.self, forKey: .lowBalanceAlert), fallback: 10.0)
+    }
 }
 
 enum QuotaBarStyle: String, CaseIterable, Codable, Identifiable {
@@ -296,6 +338,18 @@ struct AppSettings: Codable, Equatable {
             return found
         }
         return deepSeekAccounts.first
+    }
+
+    static let maxSafeConfiguredAmount: Double = 1_000_000.0
+
+    static func sanitizeNonNegative(_ value: Double?, fallback: Double, maxValue: Double = maxSafeConfiguredAmount) -> Double {
+        guard let v = value, v.isFinite else { return fallback }
+        return min(maxValue, max(0.0, v))
+    }
+
+    static func sanitizeOptionalPositive(_ value: Double?, maxValue: Double = maxSafeConfiguredAmount) -> Double? {
+        guard let v = value, v.isFinite, v > 0 else { return nil }
+        return min(maxValue, v)
     }
 
     static func defaultInitial() -> AppSettings {

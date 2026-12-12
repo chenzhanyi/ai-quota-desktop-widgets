@@ -117,7 +117,7 @@ struct ClaudeReadyCheckItem: Identifiable, Codable, Equatable {
         case "region": return L("出口地區合規性", "出口地区合规性", "Egress Region")
         case "ipType": return L("IP 屬性與黑名單", "IP 属性与黑名单", "IP Purity & ASN")
         case "cfShield": return L("Cloudflare 防護盾", "Cloudflare 防护盾", "Cloudflare Shield")
-        case "routing": return L("Web / API 分流一致性", "Web / API 分流一致性", "Split-Tunnel Routing")
+        case "routing": return L("API 連通與分流比對", "API 连通与分流比对", "API & Egress Routing")
         case "ipv6Dns": return L("IPv6 與系統 DNS 防洩漏", "IPv6 与系统 DNS 防泄露", "IPv6 & DNS Leak")
         case "drift": return L("歷史出口穩定度", "历史出口稳定度", "Egress Stability")
         case "env": return L("時區與終端代理同步", "时区与终端代理同步", "Timezone & CLI Proxy")
@@ -156,8 +156,9 @@ struct ClaudeReadyCheckItem: Identifiable, Codable, Equatable {
             }
         case "routing":
             switch status {
-            case .pass: return L("Web 與 API 出口一致（\(metaA)ms）", "Web 与 API 出口一致（\(metaA)ms）", "Web & API aligned (\(metaA)ms)")
-            case .warn: return L("Claude 與通用出口不一致（\(metaA)）", "Claude 与通用出口不一致（\(metaA)）", "Split egress differs (\(metaA))")
+            case .pass: return L("API 可達（\(metaA)ms）· 網頁與通用出口一致", "API 可达（\(metaA)ms）· 网页与通用出口一致", "API reachable (\(metaA)ms) · Web & CF match")
+            case .info: return L("API 可達（\(metaA)ms）· 通用對比端點缺值", "API 可达（\(metaA)ms）· 通用对比端点缺值", "API reachable (\(metaA)ms) · CF trace missing")
+            case .warn: return L("API 可達 · 網頁與通用出口不同（\(metaA)）", "API 可达 · 网页与通用出口不同（\(metaA)）", "API OK · Web vs CF egress differ (\(metaA))")
             default: return L("API 連線失敗或逾時", "API 连接失败或超时", "api.anthropic.com unreachable")
             }
         case "ipv6Dns":
@@ -282,6 +283,11 @@ struct ClaudeReadySnapshot: Codable, Equatable {
 
     var isAvailable: Bool {
         checkedAt != nil && !egressIP.isEmpty
+    }
+
+    /// 明確區分「未執行」與「已執行但檢測失敗（逾時／斷網）」
+    var hasFailedCheck: Bool {
+        checkedAt != nil && egressIP.isEmpty
     }
 
     var maskedEgressIP: String {

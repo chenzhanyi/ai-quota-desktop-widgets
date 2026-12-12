@@ -122,11 +122,11 @@ enum Formatters {
         }
     }
 
-    /// 對齊參考圖的重置文案：24 小時內顯示「34 分鐘後重置 / Resets in 34m」，超過 24 小時顯示「12月15日 重置 / Resets Dec 15」
+    /// 對齊參考圖的重置文案：24 小時內顯示「34 分鐘後重置 / Resets in 34m」，超過 24 小時顯示「12月15日 重置 / Resets Dec 15」；若已過重置時刻標示等待新資料
     static func quotaResetPhrase(_ date: Date?, now: Date = Date()) -> String {
         guard let date else { return "" }
         let delta = date.timeIntervalSince(now)
-        if delta <= 0 { return L("即將重置", "即将重置", "Resetting") }
+        if delta <= 0 { return L("已過重置 · 等待新資料", "已过重置 · 等待新数据", "Reset passed · awaiting data") }
         let mins = Int(delta / 60)
         let hours = mins / 60
         if hours < 24 {
@@ -148,7 +148,7 @@ enum Formatters {
     static func resetCountdown(_ date: Date?, now: Date = Date()) -> String {
         guard let date else { return L("重置時間未知", "重置时间未知", "Reset time unknown") }
         let delta = date.timeIntervalSince(now)
-        if delta <= 0 { return L("即將重置", "即将重置", "Resetting soon") }
+        if delta <= 0 { return L("已過重置 · 等待新資料", "已过重置 · 等待新数据", "Reset passed · awaiting data") }
         let mins = Int(delta / 60)
         let hours = mins / 60
         let days = hours / 24
@@ -171,7 +171,7 @@ enum Formatters {
     static func shortReset(_ date: Date?, now: Date = Date()) -> String {
         guard let date else { return "—" }
         let delta = date.timeIntervalSince(now)
-        if delta <= 0 { return L("即將重置", "即将重置", "Soon") }
+        if delta <= 0 { return L("待刷新", "待刷新", "Stale") }
         let mins = Int(delta / 60)
         let hours = mins / 60
         let days = hours / 24
@@ -184,13 +184,14 @@ enum Formatters {
         }
     }
 
-    /// 依已使用百分比與視窗總長度估算耗盡時間
+    /// 依已使用百分比與視窗總長度估算耗盡時間（已過重置時刻的視窗絕不沿用耗盡預測或「已達上限」）
     static func estimateDepletion(usedPercent: Double, windowMinutes: Int, resetsAt: Date?, now: Date = Date()) -> String? {
         guard let resetsAt, usedPercent >= 5.0 else { return nil }
+        let remainingSec = resetsAt.timeIntervalSince(now)
+        guard remainingSec > 60 else { return nil }
         if usedPercent >= 100.0 { return L("已達上限", "已达上限", "Limit reached") }
         let totalSec = Double(windowMinutes) * 60.0
-        let remainingSec = resetsAt.timeIntervalSince(now)
-        guard remainingSec > 60, totalSec > remainingSec else { return nil }
+        guard totalSec > remainingSec else { return nil }
         let elapsedSec = totalSec - remainingSec
         guard elapsedSec > 300 else { return nil } // 至少 5 分鐘才做線性推估
         let ratePerSec = usedPercent / elapsedSec
@@ -233,14 +234,49 @@ enum Formatters {
         return raw
     }
 
+    /// 保留原有小數精度的設定編輯／顯示格式化（整數不補 .0，小數如 1.6 / 0.4 原樣保留，且永不因 Int 轉型溢位崩潰）
+    static func editableDecimal(_ value: Double) -> String {
+        guard value.isFinite else { return "0" }
+        let roundedInt = value.rounded()
+        if abs(value - roundedInt) < 1e-6, abs(roundedInt) <= 999_999_999 {
+            return String(format: "%.0f", roundedInt)
+        }
+        var s = String(format: "%.4f", value)
+        while s.contains(".") && (s.hasSuffix("0") || s.hasSuffix(".")) {
+            s.removeLast()
+        }
+        return s.isEmpty ? "0" : s
+    }
+
     static func parseUsageGB(_ raw: String) -> Double {
+        parseUsageGBStrict(raw) ?? 0
+    }
+
+    /// 嚴格解析流量字串（支援 0GB / 1.5GB / 500MB / 1TB 等）；無有效數字或未知單位時回傳 nil
+    static func parseUsageGBStrict(_ raw: String) -> Double? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let numStr = s.filter { "0123456789.".contains($0) }
-        guard let val = Double(numStr) else { return 0 }
-        if s.contains("TB") { return val * 1024.0 }
-        if s.contains("GB") || s.contains("G") { return val }
-        if s.contains("MB") || s.contains("M") { return val / 1024.0 }
-        if s.contains("KB") || s.contains("K") { return val / (1024.0 * 1024.0) }
-        return val
+        guard !s.isEmpty else { return nil }
+        let pattern = #"^([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|G|MB|M|KB|K|B)?$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+              let numRange = Range(match.range(at: 1), in: s),
+              let val = Double(s[numRange]),
+              val.isFinite, val >= 0 else {
+            return nil
+        }
+        let unit: String
+        if match.range(at: 2).location != NSNotFound, let unitRange = Range(match.range(at: 2), in: s) {
+            unit = String(s[unitRange])
+        } else {
+            unit = "GB"
+        }
+        switch unit {
+        case "TB": return val * 1024.0
+        case "GB", "G": return val
+        case "MB", "M": return val / 1024.0
+        case "KB", "K": return val / (1024.0 * 1024.0)
+        case "B": return val / (1024.0 * 1024.0 * 1024.0)
+        default: return nil
+        }
     }
 }

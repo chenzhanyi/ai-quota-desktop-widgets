@@ -8,6 +8,7 @@ final class DeepSeekHarnessScanner {
         var modified: Date
         var result: LocalScanResult
     }
+    private let cacheLock = NSLock()
     private var cache: [URL: CachedLog] = [:]
 
     init(home: URL? = nil) {
@@ -35,12 +36,16 @@ final class DeepSeekHarnessScanner {
             logs[parent] = url
         }
 
+        cacheLock.lock()
+        let prevCache = cache
+        cacheLock.unlock()
+
         var result = LocalScanResult()
         var nextCache: [URL: CachedLog] = [:]
         for url in logs.values {
             guard let info = try? url.resourceValues(forKeys: keys),
                   info.isRegularFile == true, let size = info.fileSize, let modified = info.contentModificationDate else { continue }
-            var entry = cache[url]
+            var entry = prevCache[url]
             if entry?.size != size || entry?.modified != modified {
                 if let parsed = try? readLog(url) {
                     entry = CachedLog(size: size, modified: modified, result: parsed)
@@ -52,7 +57,9 @@ final class DeepSeekHarnessScanner {
             result.events.append(contentsOf: entry.result.events)
             result.sessions.append(contentsOf: entry.result.sessions)
         }
+        cacheLock.lock()
         cache = nextCache
+        cacheLock.unlock()
         return result
     }
 

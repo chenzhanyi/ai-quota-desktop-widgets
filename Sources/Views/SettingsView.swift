@@ -84,6 +84,7 @@ struct SettingsView: View {
     @State private var testStatus: String? = nil
     @State private var isTestingTraffic: Bool = false
 
+    @State private var dsDraftAccountId: UUID? = nil
     @State private var dsDraftName: String = ""
     @State private var dsDraftKey: String = ""
     @State private var dsDraftRefTank: String = ""
@@ -173,13 +174,9 @@ struct SettingsView: View {
             if let active = state.settings.activeTrafficLink {
                 draftName = active.name
                 draftURL = active.url
-                draftLimitGB = active.totalLimitGB.map { String(format: "%.0f", $0) } ?? ""
+                draftLimitGB = active.totalLimitGB.map { Formatters.editableDecimal($0) } ?? ""
             }
-            if let ds = state.settings.activeDeepSeekAccount {
-                dsDraftName = ds.name
-                dsDraftRefTank = ds.referenceTankAmount.map { String(format: "%.0f", $0) } ?? ""
-                dsDraftLowAlert = String(format: "%.0f", ds.lowBalanceAlert)
-            }
+            loadDeepSeekDraft(from: state.settings.activeDeepSeekAccount)
         }
     }
 
@@ -271,6 +268,9 @@ struct SettingsView: View {
                     get: { state.settings.allowOfficialQuotaFetch },
                     set: { newVal in
                         state.settings.allowOfficialQuotaFetch = newVal
+                        if !newVal {
+                            state.invalidateClaudeWork()
+                        }
                         state.saveSettings()
                         Task { await state.refreshAll() }
                     }
@@ -560,9 +560,7 @@ struct SettingsView: View {
                                 Button(action: {
                                     state.settings.selectedDeepSeekAccountId = acct.id
                                     state.saveSettings()
-                                    dsDraftName = acct.name
-                                    dsDraftRefTank = acct.referenceTankAmount.map { String(format: "%.0f", $0) } ?? ""
-                                    dsDraftLowAlert = String(format: "%.0f", acct.lowBalanceAlert)
+                                    loadDeepSeekDraft(from: acct)
                                     Task { await state.refreshDeepSeekOnly() }
                                 }) {
                                     Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
@@ -575,7 +573,7 @@ struct SettingsView: View {
                                         Text(acct.name.isEmpty ? "DeepSeek" : acct.name)
                                             .font(.system(size: 12.5, weight: .semibold))
                                             .foregroundColor(HUDTheme.textPrimary)
-                                        HUDPlanBadge(text: L("警示 ≤ \(Int(acct.lowBalanceAlert))", "预警 ≤ \(Int(acct.lowBalanceAlert))", "Alert ≤ \(Int(acct.lowBalanceAlert))"), color: ProviderKind.deepseek.brandColor)
+                                        HUDPlanBadge(text: L("警示 ≤ \(Formatters.editableDecimal(acct.lowBalanceAlert))", "预警 ≤ \(Formatters.editableDecimal(acct.lowBalanceAlert))", "Alert ≤ \(Formatters.editableDecimal(acct.lowBalanceAlert))"), color: ProviderKind.deepseek.brandColor)
                                     }
                                     Text(acct.maskedKey)
                                         .font(.system(size: 10.5, design: .monospaced))
@@ -584,7 +582,10 @@ struct SettingsView: View {
 
                                 Spacer()
 
-                                Button(action: { state.deleteDeepSeekAccount(id: acct.id) }) {
+                                Button(action: {
+                                    state.deleteDeepSeekAccount(id: acct.id)
+                                    loadDeepSeekDraft(from: state.settings.activeDeepSeekAccount)
+                                }) {
                                     Image(systemName: "trash")
                                         .font(.system(size: 11.5))
                                         .foregroundColor(HUDTheme.textMuted)
@@ -602,24 +603,63 @@ struct SettingsView: View {
         .padding(20)
     }
 
+    private func loadDeepSeekDraft(from acct: DeepSeekAccountConfig?) {
+        dsDraftKey = ""
+        dsDraftAccountId = acct?.id
+        if let acct {
+            dsDraftName = acct.name
+            dsDraftRefTank = acct.referenceTankAmount.map { Formatters.editableDecimal($0) } ?? ""
+            dsDraftLowAlert = Formatters.editableDecimal(acct.lowBalanceAlert)
+        } else {
+            dsDraftName = ""
+            dsDraftRefTank = ""
+            dsDraftLowAlert = "10"
+        }
+    }
+
     private func saveDraftDeepSeek(createNew: Bool) {
         let cleanKey = dsDraftKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let id = createNew ? UUID() : (state.settings.activeDeepSeekAccount?.id ?? UUID())
-        let refVal = Double(dsDraftRefTank.trimmingCharacters(in: .whitespaces))
-        let alertVal = Double(dsDraftLowAlert.trimmingCharacters(in: .whitespaces)) ?? 10.0
+        let activeId = state.settings.activeDeepSeekAccount?.id
+        // 若草稿綁定的帳號與目前選中帳號不一致，保護目標帳號不被舊草稿金鑰誤覆寫
+        let targetId: UUID
+        if createNew {
+            targetId = UUID()
+        } else if let boundId = dsDraftAccountId, boundId == activeId {
+            targetId = boundId
+        } else {
+            targetId = activeId ?? UUID()
+        }
+        let keyToWrite: String? = (createNew || dsDraftAccountId == nil || dsDraftAccountId == targetId)
+            ? (cleanKey.isEmpty ? nil : cleanKey)
+            : nil
+
+        let refVal = AppSettings.sanitizeOptionalPositive(Double(dsDraftRefTank.trimmingCharacters(in: .whitespaces)))
+        let alertVal = AppSettings.sanitizeNonNegative(Double(dsDraftLowAlert.trimmingCharacters(in: .whitespaces)), fallback: 10.0)
+
+        let saveResult = state.upsertDeepSeekAccount(
+            id: targetId,
+            name: dsDraftName,
+            rawAPIKey: keyToWrite,
+            referenceTank: refVal,
+            lowAlert: alertVal,
+            select: true,
+            autoRefresh: false
+        )
+
+        switch saveResult {
+        case .failure(let err):
+            isTestingDeepSeek = false
+            dsTestStatus = err.localizedDescription
+            return
+        case .success(let savedCfg):
+            dsDraftAccountId = savedCfg.id
+            dsDraftRefTank = savedCfg.referenceTankAmount.map { Formatters.editableDecimal($0) } ?? ""
+            dsDraftLowAlert = Formatters.editableDecimal(savedCfg.lowBalanceAlert)
+            dsDraftKey = ""
+        }
 
         isTestingDeepSeek = true
         dsTestStatus = L("正在向 DeepSeek 官方介面查詢餘額…", "正在向 DeepSeek 官方接口查询余额…", "Querying DeepSeek balance…")
-        state.upsertDeepSeekAccount(
-            id: id,
-            name: dsDraftName,
-            rawAPIKey: cleanKey.isEmpty ? nil : cleanKey,
-            referenceTank: refVal,
-            lowAlert: alertVal,
-            select: true
-        )
-        dsDraftKey = ""
-
         Task {
             await state.refreshDeepSeekOnly()
             isTestingDeepSeek = false
@@ -714,7 +754,7 @@ struct SettingsView: View {
                                     state.saveSettings()
                                     draftName = link.name
                                     draftURL = link.url
-                                    draftLimitGB = link.totalLimitGB.map { String(format: "%.0f", $0) } ?? ""
+                                    draftLimitGB = link.totalLimitGB.map { Formatters.editableDecimal($0) } ?? ""
                                     Task { await state.refreshTrafficOnly() }
                                 }) {
                                     Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
@@ -760,17 +800,17 @@ struct SettingsView: View {
     private func saveDraftTraffic(createNew: Bool) {
         let cleanURL = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanURL.isEmpty else { return }
-        let limitVal = Double(draftLimitGB.trimmingCharacters(in: .whitespaces))
+        let limitVal = AppSettings.sanitizeOptionalPositive(Double(draftLimitGB.trimmingCharacters(in: .whitespaces)))
         let id = createNew ? UUID() : (state.settings.activeTrafficLink?.id ?? UUID())
         let cfg = TrafficLinkConfig(
             id: id,
             name: draftName.trimmingCharacters(in: .whitespaces),
             url: cleanURL,
-            totalLimitGB: (limitVal ?? 0) > 0 ? limitVal : nil
+            totalLimitGB: limitVal
         )
         isTestingTraffic = true
         testStatus = L("正在查詢流量資料…", "正在查询流量数据…", "Fetching usage data…")
-        state.upsertTrafficLink(cfg, select: true)
+        state.upsertTrafficLink(cfg, select: true, autoRefresh: false)
         Task {
             await state.refreshTrafficOnly()
             isTestingTraffic = false
@@ -832,7 +872,7 @@ struct SettingsView: View {
                     if case .updateAvailable(_, let remote) = updater.phase {
                         Button(L("立即更新至 Commit \(remote.shortSHA) 並重啟", "立即更新至 Commit \(remote.shortSHA) 并重启", "Update to \(remote.shortSHA) & Relaunch")) {
                             state.saveSettings()
-                            Task { await updater.performUpdate(repoURL: state.settings.updateRepoURL, force: false) }
+                            Task { await updater.performUpdate(repoURL: remote.repoURL, expectedSHA: remote.sha, force: false) }
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(ProviderKind.codex.brandColor)
@@ -918,6 +958,7 @@ struct SettingsView: View {
                         if state.settings.updateRepoURL != AppUpdater.defaultRepoURL {
                             Button(L("還原預設倉庫", "还原默认仓库", "Reset Default")) {
                                 state.settings.updateRepoURL = AppUpdater.defaultRepoURL
+                                state.updater.invalidateIfRepoChanged(AppUpdater.defaultRepoURL)
                                 state.saveSettings()
                             }
                             .buttonStyle(.plain)
@@ -927,7 +968,10 @@ struct SettingsView: View {
                     }
                     TextField(AppUpdater.defaultRepoURL, text: Binding(
                         get: { state.settings.updateRepoURL },
-                        set: { state.settings.updateRepoURL = $0 }
+                        set: { newVal in
+                            state.settings.updateRepoURL = newVal
+                            state.updater.invalidateIfRepoChanged(newVal)
+                        }
                     ))
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11.5, design: .monospaced))

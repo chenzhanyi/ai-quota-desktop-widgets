@@ -85,6 +85,36 @@ enum GrokBotScannerTests {
         precondition(snap.topAgents.first?.name == "Research Bot" && snap.topAgents.first?.recentMessages7d == 2)
         precondition(snap.dailyActivity7d.count == 7)
 
+        // Review #09: Multi-account strict isolation tests
+        // Case A: Active account switched to user_new_456 which has NO cache yet -> must NOT show old user_test_123 quota/roster
+        try writeBlob(
+            key: "sand.client.slice.client-meta.account-slot",
+            json: #"{"schemaVersion":1,"value":"grok|user_new_456"}"#
+        )
+        let newAcctEmpty = scanner.scan(now: now)
+        precondition(!newAcctEmpty.isAvailable, "New account without cache must not inherit old account quota")
+        precondition(newAcctEmpty.totalAgentsCount == 0, "New account without roster must not inherit old account roster")
+
+        // Case B: Old account has NEWER roster modDate, both accounts have caches -> must strictly pick active account user_new_456
+        try writeBlob(
+            key: "sand.client.slice.account.grok%7Cuser_new_456.weekly-usage.cache",
+            json: """
+            {"schemaVersion":1,"value":{"reading":{"readAtMs":\(nowMs),"usage":{"percentUsed":7.0,"nextResetMs":\(resetMs),"planName":"Pro","planLabel":"Grok Bot Pro"}}}}
+            """
+        )
+        try writeBlob(
+            key: "sand.client.slice.account.grok%7Cuser_new_456.roster.last-roster",
+            json: #"{"schemaVersion":1,"value":{"rows":[{"id":"bot-new","name":"New Bot"}]}}"#
+        )
+        // Touch old account roster to have a newer modDate than new account
+        try writeBlob(
+            key: "sand.client.slice.account.grok%7Cuser_test_123.roster.last-roster",
+            json: #"{"schemaVersion":1,"value":{"rows":[{"id":"bot-a","name":"Research Bot"},{"id":"bot-b","name":"Writer Bot"},{"id":"bot-c","name":"Extra"}]}}"#
+        )
+        let newAcctSnap = scanner.scan(now: now)
+        precondition(newAcctSnap.isAvailable && abs(newAcctSnap.percentUsed - 7.0) < 0.01)
+        precondition(newAcctSnap.totalAgentsCount == 1, "Must strictly pick active account roster even if old account roster is newer")
+
         // Localization runtime switching checks
         L10n.apply(.en)
         precondition(ProviderKind.traffic.displayName == "Traffic")

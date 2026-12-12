@@ -59,15 +59,10 @@ final class GrokBotScanner {
             return key.contains("account.\(activeAccountEncoded).")
         }
 
-        // 2. 讀取每週額度快取 (*.weekly-usage.cache)
+        // 2. 讀取每週額度快取 (*.weekly-usage.cache)：先嚴格按作用中帳號篩選，再按修改時間排序（絕不顯示舊帳號額度）
         let usageCandidates = decodedEntries
-            .filter { $0.key.hasSuffix(".weekly-usage.cache") }
-            .sorted { a, b in
-                let aMatch = matchesActiveAccount(a.key)
-                let bMatch = matchesActiveAccount(b.key)
-                if aMatch != bMatch { return aMatch }
-                return a.modDate > b.modDate
-            }
+            .filter { $0.key.hasSuffix(".weekly-usage.cache") && matchesActiveAccount($0.key) }
+            .sorted { $0.modDate > $1.modDate }
 
         if let usageEntry = usageCandidates.first,
            let root = readJSONDict(at: usageEntry.url),
@@ -120,11 +115,11 @@ final class GrokBotScanner {
             snap.statusNote = L("尚未找到 Grok Bot 每週額度快取", "尚未找到 Grok Bot 每周额度缓存", "Grok Bot weekly quota cache not found")
         }
 
-        // 3. 讀取 Bot 名冊 (*.roster.last-roster)
+        // 3. 讀取 Bot 名冊 (*.roster.last-roster)：先嚴格按作用中帳號篩選，再純依修改時間排序（滿足嚴格弱序，絕不混用舊帳號名冊）
         var agentNames: [String: String] = [:]
         if let rosterEntry = decodedEntries
-            .filter({ $0.key.hasSuffix(".roster.last-roster") })
-            .sorted(by: { matchesActiveAccount($0.key) && !matchesActiveAccount($1.key) || $0.modDate > $1.modDate })
+            .filter({ $0.key.hasSuffix(".roster.last-roster") && matchesActiveAccount($0.key) })
+            .sorted(by: { $0.modDate > $1.modDate })
             .first,
            let root = readJSONDict(at: rosterEntry.url),
            let val = root["value"] as? [String: Any],

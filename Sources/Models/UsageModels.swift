@@ -11,6 +11,12 @@ struct QuotaWindow: Codable, Equatable, Identifiable {
     var depletionEstimate: String?
 
     var isDanger: Bool { usedPercent >= 85.0 }
+
+    /// 判斷此限額視窗是否已過重置時間（過期後不應再沿用舊百分比作為當前有效消耗或耗盡推估）
+    func isExpired(at now: Date = Date()) -> Bool {
+        guard let resetsAt else { return false }
+        return resetsAt <= now
+    }
 }
 
 struct DailyTokenPoint: Identifiable, Codable, Equatable {
@@ -88,9 +94,85 @@ struct SessionRecord: Identifiable, Codable, Equatable {
     }
 }
 
+/// 依事件時間範圍動態彙總會話（確保熱力圖、用量頁會話數與會話列表在跨日會話下 100% 一致）
+enum SessionRangeAggregator {
+    static func sessionsInRange(
+        events: [TokenEventRecord],
+        allSessions: [SessionRecord],
+        since: Date,
+        until: Date
+    ) -> [SessionRecord] {
+        struct Key: Hashable {
+            var provider: ProviderKind
+            var sessionId: String
+        }
+
+        // 建立 (provider, rawSessionId) -> SessionRecord 對照表（處理 DeepSeek "dsh-" 前綴）
+        var metaByKey: [Key: SessionRecord] = [:]
+        for s in allSessions {
+            metaByKey[Key(provider: s.provider, sessionId: s.id)] = s
+            if s.provider == .deepseek && s.id.hasPrefix("dsh-") {
+                let stripped = String(s.id.dropFirst(4))
+                metaByKey[Key(provider: .deepseek, sessionId: stripped)] = s
+            }
+        }
+
+        var grouped: [Key: [TokenEventRecord]] = [:]
+        for ev in events where ev.timestamp >= since && ev.timestamp < until {
+            grouped[Key(provider: ev.provider, sessionId: ev.sessionId), default: []].append(ev)
+        }
+
+        var out: [SessionRecord] = []
+        for (key, evs) in grouped {
+            var inp: Int64 = 0
+            var cc: Int64 = 0
+            var cr: Int64 = 0
+            var outTok: Int64 = 0
+            var firstAt = evs[0].timestamp
+            var lastAt = evs[0].timestamp
+            var modelTotals: [String: Int64] = [:]
+
+            for e in evs {
+                inp += e.inputTokens
+                cc += e.cacheCreationTokens
+                cr += e.cacheReadTokens
+                outTok += e.outputTokens
+                if e.timestamp < firstAt { firstAt = e.timestamp }
+                if e.timestamp > lastAt { lastAt = e.timestamp }
+                modelTotals[e.model, default: 0] += e.tokens(includeCacheRead: true)
+            }
+
+            let meta = metaByKey[key]
+            let topModel = modelTotals.max(by: { $0.value < $1.value })?.key ?? meta?.primaryModel ?? evs[0].model
+            let record = SessionRecord(
+                id: meta?.id ?? "\(key.provider.rawValue)-\(key.sessionId)",
+                provider: key.provider,
+                title: meta?.title ?? "\(key.provider.displayName) \(key.sessionId.prefix(8))",
+                workspace: meta?.workspace ?? "",
+                primaryModel: topModel,
+                startedAt: meta?.startedAt ?? firstAt,
+                lastActivityAt: lastAt,
+                messageCount: evs.count,
+                inputTokens: inp,
+                cacheCreationTokens: cc,
+                cacheReadTokens: cr,
+                outputTokens: outTok
+            )
+            out.append(record)
+        }
+
+        // 若示範模式或僅有 SessionRecord 而無對應時間內 events，不遺漏無事件的會話
+        if out.isEmpty && events.isEmpty {
+            return allSessions.filter { $0.lastActivityAt >= since && $0.lastActivityAt < until }
+        }
+        return out
+    }
+}
+
 struct ProviderQuotaSnapshot: Codable, Equatable {
     var provider: ProviderKind
     var planLabel: String?
+    var organizationId: String? = nil
     var windows: [QuotaWindow] = []
     var updatedAt: Date?
     var isStale: Bool = false

@@ -5,6 +5,8 @@ final class DeepSeekService {
     private static let keychainService = "com.local.aiquota.deepseek"
     private let session: URLSession
     private let isEphemeral: Bool
+    private let customLedgerURL: URL?
+    private let ledgerLock = NSLock()
 
     private struct AccountLedger: Codable {
         var lastBalance: Double?
@@ -18,8 +20,9 @@ final class DeepSeekService {
         var accounts: [String: AccountLedger] = [:]
     }
 
-    init(ephemeral: Bool = false) {
+    init(ephemeral: Bool = false, ledgerURL: URL? = nil) {
         self.isEphemeral = ephemeral
+        self.customLedgerURL = ledgerURL
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 12
         cfg.timeoutIntervalForResource = 20
@@ -34,19 +37,35 @@ final class DeepSeekService {
         return "\(trimmed.prefix(5))••••\(trimmed.suffix(4))"
     }
 
-    static func saveAPIKey(_ key: String, for accountId: UUID) -> Bool {
+    /// 安全寫入鑰匙圈：優先 SecItemUpdate 就地更新（絕不先刪除舊值），僅在找不到項目時才 SecItemAdd
+    static func saveAPIKeyWithStatus(_ key: String, for accountId: UUID) -> OSStatus {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return false }
-        deleteAPIKey(for: accountId)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return errSecParam }
 
-        let query: [String: Any] = [
+        let searchQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: accountId.uuidString,
+            kSecAttrAccount as String: accountId.uuidString
+        ]
+        let updateAttrs: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
-        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+        let updateStatus = SecItemUpdate(searchQuery as CFDictionary, updateAttrs as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return errSecSuccess
+        }
+        if updateStatus == errSecItemNotFound {
+            var addQuery = searchQuery
+            addQuery[kSecValueData as String] = data
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            return SecItemAdd(addQuery as CFDictionary, nil)
+        }
+        return updateStatus
+    }
+
+    static func saveAPIKey(_ key: String, for accountId: UUID) -> Bool {
+        saveAPIKeyWithStatus(key, for: accountId) == errSecSuccess
     }
 
     static func readAPIKey(for accountId: UUID) -> String? {
@@ -77,7 +96,10 @@ final class DeepSeekService {
 
     // MARK: - Official Balance API + Local Daily Spend Ledger
 
-    func fetchBalance(account: DeepSeekAccountConfig) async -> DeepSeekSnapshot {
+    func fetchBalance(
+        account: DeepSeekAccountConfig,
+        shouldCommitLedger: @escaping () -> Bool = { true }
+    ) async -> DeepSeekSnapshot {
         var snap = DeepSeekSnapshot()
         snap.accountID = account.id
         snap.accountName = account.name.isEmpty ? "DeepSeek" : account.name
@@ -117,35 +139,26 @@ final class DeepSeekService {
 
             snap.isAvailable = (json["is_available"] as? Bool) ?? true
 
-            if let infos = json["balance_infos"] as? [[String: Any]], !infos.isEmpty {
-                // 優先選擇餘額大於 0 的幣別；若皆為 0 則優先 CNY
-                let parsed: [(currency: String, total: Double, topped: Double, granted: Double)] = infos.map { item in
-                    let cur = (item["currency"] as? String) ?? "CNY"
-                    let tot = Self.parseAmount(item["total_balance"])
-                    let top = Self.parseAmount(item["topped_up_balance"])
-                    let grt = Self.parseAmount(item["granted_balance"])
-                    return (cur, tot, top, grt)
-                }
-
-                let chosen = parsed.max { a, b in
-                    if a.total != b.total { return a.total < b.total }
-                    return a.currency.uppercased() != "CNY" && b.currency.uppercased() == "CNY"
-                } ?? parsed[0]
-
-                snap.currency = chosen.currency
-                snap.totalBalance = chosen.total
-                snap.toppedUpBalance = chosen.topped
-                snap.grantedBalance = chosen.granted
+            // 嚴格解析餘額：區分明確的 0 與缺失/空陣列/非有限值；資料不完整時絕不寫入帳本製造虛假花費
+            guard let chosen = Self.parseBalancePayload(json) else {
+                snap.errorMessage = L("官方回傳缺少有效餘額欄位，已保留上次紀錄", "官方返回缺少有效余额字段，已保留上次记录", "Response missing valid balance fields; previous record preserved")
+                return snap
             }
 
-            // 更新本機每日花費帳本並計算 30 天趨勢
+            snap.currency = chosen.currency
+            snap.totalBalance = chosen.total
+            snap.toppedUpBalance = chosen.topped
+            snap.grantedBalance = chosen.granted
+
+            // 僅當請求仍為該帳號最新有效查詢時才更新本機帳本（避免晚到回應污染帳本）
             let hasManualTank = (account.referenceTankAmount ?? 0) > 0
             let ledgerStats = recordAndComputeLedger(
                 accountId: account.id.uuidString,
                 newBalance: snap.totalBalance,
                 currency: snap.currency,
                 manualReference: account.referenceTankAmount,
-                lowBalanceAlert: account.lowBalanceAlert
+                lowBalanceAlert: account.lowBalanceAlert,
+                persist: shouldCommitLedger()
             )
             snap.hasManualReferenceTank = hasManualTank
             snap.referenceTank = ledgerStats.referenceTank
@@ -158,33 +171,68 @@ final class DeepSeekService {
             snap.errorMessage = nil
             return snap
         } catch {
-            snap.errorMessage = "網路連線異常：\(error.localizedDescription)"
+            snap.errorMessage = L("網路連線異常：\(error.localizedDescription)", "网络连接异常：\(error.localizedDescription)", "Network error: \(error.localizedDescription)")
             return snap
         }
     }
 
-    private static func parseAmount(_ any: Any?) -> Double {
-        if let s = any as? String, let d = Double(s.trimmingCharacters(in: .whitespaces)) {
-            return d
+    /// 嚴格解析 DeepSeek /user/balance 回傳；空陣列、缺 total_balance 或非有限數值皆回傳 nil
+    static func parseBalancePayload(_ json: [String: Any]) -> (currency: String, total: Double, topped: Double, granted: Double)? {
+        guard let infos = json["balance_infos"] as? [[String: Any]], !infos.isEmpty else {
+            return nil
         }
-        if let n = any as? NSNumber {
-            return n.doubleValue
+        var parsed: [(currency: String, total: Double, topped: Double, granted: Double)] = []
+        for item in infos {
+            guard let rawCur = (item["currency"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawCur.isEmpty,
+                  let tot = parseFiniteAmount(item["total_balance"]),
+                  tot >= 0 else {
+                continue
+            }
+            let top = parseFiniteAmount(item["topped_up_balance"]).flatMap { $0 >= 0 ? $0 : nil } ?? 0.0
+            let grt = parseFiniteAmount(item["granted_balance"]).flatMap { $0 >= 0 ? $0 : nil } ?? 0.0
+            parsed.append((rawCur, tot, top, grt))
         }
-        return 0.0
+        guard !parsed.isEmpty else { return nil }
+        return parsed.max { a, b in
+            if a.total != b.total { return a.total < b.total }
+            return a.currency.uppercased() != "CNY" && b.currency.uppercased() == "CNY"
+        } ?? parsed[0]
+    }
+
+    static func parseFiniteAmount(_ any: Any?) -> Double? {
+        let value: Double?
+        if let s = any as? String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            value = trimmed.isEmpty ? nil : Double(trimmed)
+        } else if let n = any as? NSNumber {
+            // 排除 Bool 被橋接為 NSNumber
+            if CFGetTypeID(n) == CFBooleanGetTypeID() {
+                value = nil
+            } else {
+                value = n.doubleValue
+            }
+        } else {
+            value = nil
+        }
+        guard let v = value, v.isFinite else { return nil }
+        return v
     }
 
     // MARK: - Local Ledger Persistence
 
-    private static var ledgerFileURL: URL {
+    private var effectiveLedgerURL: URL {
+        if let customLedgerURL { return customLedgerURL }
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("AIQuota", isDirectory: true)
         return dir.appendingPathComponent("deepseek-ledger.json")
     }
 
     private func loadLedgerStore() -> LedgerStore {
+        let url = effectiveLedgerURL
         guard !isEphemeral,
-              FileManager.default.fileExists(atPath: Self.ledgerFileURL.path),
-              let data = try? Data(contentsOf: Self.ledgerFileURL),
+              FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(LedgerStore.self, from: data) else {
             return LedgerStore()
         }
@@ -193,7 +241,7 @@ final class DeepSeekService {
 
     private func saveLedgerStore(_ store: LedgerStore) {
         guard !isEphemeral else { return }
-        let url = Self.ledgerFileURL
+        let url = effectiveLedgerURL
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(store)
@@ -201,13 +249,18 @@ final class DeepSeekService {
         } catch {}
     }
 
-    private func recordAndComputeLedger(
+    func recordAndComputeLedger(
         accountId: String,
         newBalance: Double,
         currency: String,
         manualReference: Double?,
-        lowBalanceAlert: Double
+        lowBalanceAlert: Double,
+        persist: Bool = true,
+        now: Date = Date()
     ) -> (referenceTank: Double, today: Double, days7: Double, days30: Double, series30d: [DeepSeekDailySpendPoint]) {
+        ledgerLock.lock()
+        defer { ledgerLock.unlock() }
+
         var store = loadLedgerStore()
         let autoFloor = max(lowBalanceAlert * 2.5, 20.0)
         var acct = store.accounts[accountId] ?? AccountLedger(
@@ -228,7 +281,6 @@ final class DeepSeekService {
             acct.peakBalance = max(newBalance, autoFloor)
         }
 
-        let now = Date()
         let todayKey = Formatters.dayKeyFormatter.string(from: now)
 
         if let prev = acct.lastBalance {
@@ -255,8 +307,10 @@ final class DeepSeekService {
             acct.dailyClosing = acct.dailyClosing.filter { $0.key >= cutoffKey }
         }
 
-        store.accounts[accountId] = acct
-        saveLedgerStore(store)
+        if persist {
+            store.accounts[accountId] = acct
+            saveLedgerStore(store)
+        }
 
         // 組裝近 30 天序列
         let todayStart = cal.startOfDay(for: now)

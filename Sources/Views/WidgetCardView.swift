@@ -754,8 +754,9 @@ struct WidgetCardView: View {
     // MARK: - 3.5 DeepSeek (帳戶餘額、充值／贈送雙色水位條與近 30 天花費趨勢)
 
     private func cleanThresholdString(_ amount: Double, symbol: String) -> String {
-        if abs(amount.rounded() - amount) < 0.01 {
-            return "\(symbol)\(Int(amount.rounded()))"
+        guard amount.isFinite else { return "\(symbol)0" }
+        if abs(amount.rounded() - amount) < 0.01 && abs(amount) <= 999_999_999 {
+            return "\(symbol)\(Formatters.editableDecimal(amount.rounded()))"
         }
         return Formatters.currency(amount, symbol: symbol)
     }
@@ -1948,33 +1949,35 @@ struct WidgetCardView: View {
     // MARK: - Subcomponents
 
     private func quotaWindowRow(_ win: QuotaWindow, brand: Color, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 4.5 : 5) {
+        let expired = win.isExpired()
+        return VStack(alignment: .leading, spacing: compact ? 4.5 : 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(L10n.localizedWindowLabel(win.label))
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(HUDTheme.textPrimary)
+                    .foregroundColor(expired ? HUDTheme.textSecondary : HUDTheme.textPrimary)
                     .lineLimit(1)
                 let resetStr = Formatters.quotaResetPhrase(win.resetsAt)
                 let secondaryHint = !resetStr.isEmpty ? resetStr : (win.usedPercent < 0.05 ? L("未計時", "未计时", "Idle") : "")
                 if !secondaryHint.isEmpty {
                     Text(secondaryHint)
                         .font(.system(size: 9.5).monospacedDigit())
-                        .foregroundColor(HUDTheme.textMuted)
+                        .foregroundColor(expired ? Color(hex: 0xF59E0B) : HUDTheme.textMuted)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Text(Formatters.percent(win.usedPercent))
                     .font(.system(size: 11.5, weight: .bold).monospacedDigit())
-                    .foregroundColor(win.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                    .foregroundColor(expired ? HUDTheme.textMuted : (win.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary))
             }
             HUDQuotaBar(
                 percent: win.usedPercent,
-                brandColor: brand,
+                brandColor: expired ? HUDTheme.textMuted : brand,
                 style: state.settings.quotaBarStyle,
                 segments: 28,
                 height: compact ? 6.5 : 7.5
             )
-            if !compact, let est = L10n.localizedDepletion(win) {
+            .opacity(expired ? 0.55 : 1.0)
+            if !compact, !expired, let est = L10n.localizedDepletion(win) {
                 Text(est)
                     .font(.system(size: 9.5))
                     .foregroundColor(HUDTheme.textSecondary)
@@ -2041,6 +2044,33 @@ struct WidgetCardView: View {
                         return cr.driftDetected ? L("出口漂移", "出口漂移", "Drifted") : L("出口穩定", "出口稳定", "Stable")
                     }()
                     cardFooter(left: leftFoot, right: rightFoot)
+                } else if cr.hasFailedCheck {
+                    Spacer(minLength: 6)
+                    Text(cr.isChecking ? L("重試中…", "重试中…", "Retrying…") : L("檢測失敗", "检测失败", "Check Failed"))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundColor(HUDTheme.dangerRed)
+                    Text(cr.errorMessage ?? L("無法連線至 claude.ai", "无法连接至 claude.ai", "Unable to reach claude.ai"))
+                        .font(.system(size: 9.5))
+                        .foregroundColor(HUDTheme.textSecondary)
+                        .lineLimit(2)
+                        .padding(.top, 2)
+                    Spacer(minLength: 6)
+                    if !isPreview {
+                        HStack {
+                            Button(L("重試", "重试", "Retry")) {
+                                Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(HUDTheme.dangerRed)
+                            .controlSize(.mini)
+                            Spacer()
+                            Text(headerTimeString(cr.checkedAt))
+                                .font(.system(size: 9.5).monospacedDigit())
+                                .foregroundColor(HUDTheme.textMuted)
+                        }
+                    } else {
+                        cardFooter(left: L("連線逾時", "连接超时", "Timeout"), right: headerTimeString(cr.checkedAt))
+                    }
                 } else {
                     Spacer(minLength: 8)
                     Text(cr.isChecking ? L("檢測中…", "检测中…", "Checking…") : L("尚未檢測", "尚未检测", "Not Checked"))
@@ -2148,6 +2178,31 @@ struct WidgetCardView: View {
                         return cr.grade.fullLabel
                     }()
                     cardFooter(left: leftFoot, right: rightFoot)
+                } else if cr.hasFailedCheck {
+                    Spacer(minLength: 8)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(cr.isChecking ? L("正在重試檢測…", "正在重试检测…", "Retrying Check…") : L("Claude Ready 檢測失敗", "Claude Ready 检测失败", "Claude Ready Check Failed"))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(HUDTheme.dangerRed)
+                            Text(cr.errorMessage ?? L("無法連線至 claude.ai 或請求逾時，請檢查網路與代理設定後重試。", "无法连接至 claude.ai 或请求超时，请检查网络与代理设置后重试。", "Unable to reach claude.ai or timed out. Check network/proxy and retry."))
+                                .font(.system(size: 10))
+                                .foregroundColor(HUDTheme.textSecondary)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 4)
+                        if !isPreview {
+                            Button(L("重試", "重试", "Retry")) {
+                                Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(HUDTheme.dangerRed)
+                            .controlSize(.small)
+                            .disabled(cr.isChecking)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    cardFooter(left: L("最後嘗試：\(Formatters.relativeTime(cr.checkedAt))", "最后尝试：\(Formatters.relativeTime(cr.checkedAt))", "Last try: \(Formatters.relativeTime(cr.checkedAt))"), right: L("請檢查網路", "请检查网络", "Check Network"))
                 } else {
                     Spacer(minLength: 8)
                     HStack(spacing: 12) {
@@ -2260,6 +2315,30 @@ struct WidgetCardView: View {
                         ? L("已鎖定安全基準（\(cr.baselineEgress?.countryCode ?? cr.countryCode)）", "已锁定安全基准（\(cr.baselineEgress?.countryCode ?? cr.countryCode)）", "Baseline pinned (\(cr.baselineEgress?.countryCode ?? cr.countryCode))")
                         : L("本地標準協議檢測", "本地标准协议检测", "Local Standard Probes")
                     cardFooter(left: leftFoot, right: cr.proxySummary.isEmpty ? "Direct" : cr.proxySummary)
+                } else if cr.hasFailedCheck {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "xmark.octagon.fill")
+                                .foregroundColor(HUDTheme.dangerRed)
+                            Text(L("網路環境檢測失敗", "网络环境检测失败", "Network Safety Check Failed"))
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(HUDTheme.dangerRed)
+                        }
+                        Text(cr.errorMessage ?? L("無法連線至 claude.ai 或請求逾時，請確認代理節點與網路連線狀態後重試。", "无法连接至 claude.ai 或请求超时，请确认代理节点与网络连接状态后重试。", "Unable to reach claude.ai or timed out. Verify your proxy/network and retry."))
+                            .font(.system(size: 10.5))
+                            .foregroundColor(HUDTheme.textSecondary)
+                        if !isPreview {
+                            Button(cr.isChecking ? L("重試中…", "重试中…", "Retrying…") : L("立即重試檢測", "立即重试检测", "Retry Check")) {
+                                Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(HUDTheme.dangerRed)
+                            .controlSize(.small)
+                            .disabled(cr.isChecking)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    cardFooter(left: L("最後嘗試：\(Formatters.relativeTime(cr.checkedAt))", "最后尝试：\(Formatters.relativeTime(cr.checkedAt))", "Last try: \(Formatters.relativeTime(cr.checkedAt))"), right: cr.proxySummary.isEmpty ? "Direct" : cr.proxySummary)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(L("尚未執行網路環境體檢", "尚未执行网络环境体检", "No Safety Check Run Yet"))

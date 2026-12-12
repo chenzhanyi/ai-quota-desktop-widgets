@@ -400,21 +400,25 @@ enum ClaudeReadyEvaluator {
             checks.append(ClaudeReadyCheckItem(id: "cfShield", status: .warn, metaA: httpCode > 0 ? "\(httpCode)" : "—"))
         }
 
-        // 4. Web / API & Split-Tunnel Routing Consistency
+        // 4. API 可達性與網頁／通用出口比對（明確區分 API 可達與 1.1.1.1 通用對比，缺值時不誤判為一致）
         let genIP = input.generalEgressIP?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let routingMatches = genIP.isEmpty || genIP == input.egressIP
-        snap.routingConsistent = routingMatches && input.apiReachable
+        let ms = input.apiLatencyMs ?? input.claudeLatencyMs ?? 0
         if !input.apiReachable {
+            snap.routingConsistent = false
             hardBlocked = true
             score -= 30
             checks.append(ClaudeReadyCheckItem(id: "routing", status: .fail, metaA: ""))
-        } else if !routingMatches {
+        } else if genIP.isEmpty {
+            snap.routingConsistent = false
+            checks.append(ClaudeReadyCheckItem(id: "routing", status: .info, metaA: "\(ms)"))
+        } else if genIP != input.egressIP {
+            snap.routingConsistent = false
             hasCaution = true
             score -= 12
             let note = input.generalCountryCode.map { "\(cc) ≠ \($0)" } ?? "IP ≠"
             checks.append(ClaudeReadyCheckItem(id: "routing", status: .warn, metaA: note))
         } else {
-            let ms = input.apiLatencyMs ?? input.claudeLatencyMs ?? 0
+            snap.routingConsistent = true
             checks.append(ClaudeReadyCheckItem(id: "routing", status: .pass, metaA: "\(ms)"))
         }
 
@@ -1056,30 +1060,14 @@ final class ClaudeReadyService {
     }
 
     private static func runDig(args: [String]) -> String? {
-        let digPath = "/usr/bin/dig"
-        guard FileManager.default.isExecutableFile(atPath: digPath) else { return nil }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: digPath)
-        proc.arguments = args
-        let out = Pipe()
-        proc.standardOutput = out
-        proc.standardError = Pipe()
-        do {
-            try proc.run()
-        } catch {
-            return nil
-        }
-        let deadline = Date().addingTimeInterval(4.0)
-        while proc.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.04)
-        }
-        if proc.isRunning {
-            proc.terminate()
-            return nil
-        }
-        guard proc.terminationStatus == 0 else { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let res = SubprocessRunner.run(
+            executable: "/usr/bin/dig",
+            args: args,
+            timeout: 4.0,
+            captureStderr: false
+        )
+        guard !res.timedOut, res.status == 0 else { return nil }
+        return res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - 100% Pure Local macOS Diagnostics (Zero Network)
@@ -1191,21 +1179,14 @@ final class ClaudeReadyService {
     }
 
     private static func parseSystemDNS() -> [String] {
-        let scutil = "/usr/sbin/scutil"
-        guard FileManager.default.isExecutableFile(atPath: scutil) else { return [] }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: scutil)
-        proc.arguments = ["--dns"]
-        let out = Pipe()
-        proc.standardOutput = out
-        proc.standardError = Pipe()
-        do {
-            try proc.run()
-            proc.waitUntilExit()
-        } catch {
-            return []
-        }
-        let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let res = SubprocessRunner.run(
+            executable: "/usr/sbin/scutil",
+            args: ["--dns"],
+            timeout: 4.0,
+            captureStderr: false
+        )
+        guard !res.timedOut, res.status == 0 else { return [] }
+        let text = res.stdout
         var servers: [String] = []
         var inScoped = false
         for rawLine in text.split(separator: "\n") {
@@ -1232,12 +1213,12 @@ final class ClaudeReadyService {
         let escapedBody = body.replacingOccurrences(of: "\"", with: "\\\"")
         let script = "display notification \"\(escapedBody)\" with title \"\(escapedTitle)\""
         Task.detached(priority: .utility) {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            proc.arguments = ["-e", script]
-            proc.standardOutput = Pipe()
-            proc.standardError = Pipe()
-            try? proc.run()
+            _ = SubprocessRunner.run(
+                executable: "/usr/bin/osascript",
+                args: ["-e", script],
+                timeout: 4.0,
+                captureStderr: false
+            )
         }
     }
 }

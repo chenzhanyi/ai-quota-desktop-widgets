@@ -19,9 +19,15 @@ final class QuotaFetcher {
 
     // MARK: - Claude Official OAuth Quota (唯讀，僅在使用者同意且 Claude 桌面版執行中才呼叫)
 
-    func fetchClaudeQuota() async -> QuotaFetchResult {
+    func fetchClaudeQuota(shouldContinue: @escaping () -> Bool = { true }) async -> QuotaFetchResult {
+        guard shouldContinue() else {
+            return .unavailable(L("Claude 桌面版已關閉", "Claude 桌面版已关闭", "Claude Desktop closed"))
+        }
         guard let cred = readClaudeKeychainCredential() else {
             return .unavailable(L("未找到本機 Claude 登入憑證", "未找到本地 Claude 登录凭证", "Local Claude credentials not found"))
+        }
+        guard shouldContinue() else {
+            return .unavailable(L("Claude 桌面版已關閉", "Claude 桌面版已关闭", "Claude Desktop closed"))
         }
 
         guard let url = URL(string: "https://api.anthropic.com/api/oauth/usage") else {
@@ -288,43 +294,22 @@ final class QuotaFetcher {
     }
 
     private static func runProcess(executable: String, args: [String], timeoutSec: Double) -> (stdout: String?, stderr: String?, status: Int32) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: executable)
-        proc.arguments = args
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = errPipe
-        proc.standardInput = FileHandle.nullDevice
-
         var env = ProcessInfo.processInfo.environment
         let home = NSHomeDirectory()
         let extraPath = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         env["PATH"] = extraPath + ":" + (env["PATH"] ?? "")
-        proc.environment = env
 
-        do {
-            try proc.run()
-        } catch {
-            return (nil, error.localizedDescription, -1)
-        }
-
-        let deadline = Date().addingTimeInterval(timeoutSec)
-        while proc.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        if proc.isRunning {
-            proc.terminate()
-            return (nil, "查詢逾時", -1)
-        }
-
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-        return (
-            String(data: outData, encoding: .utf8),
-            String(data: errData, encoding: .utf8),
-            proc.terminationStatus
+        let res = SubprocessRunner.run(
+            executable: executable,
+            args: args,
+            environment: env,
+            timeout: timeoutSec,
+            captureStderr: true
         )
+        if res.timedOut {
+            return (nil, L("查詢逾時", "查询超时", "Timed out"), -1)
+        }
+        return (res.stdout, res.stderr, res.status)
     }
 
     /// 彈性解析 `agy usage --json` 或 `agy usage` 文字輸出，抽取 Gemini 與 Claude/GPT 的每週與 5 小時剩餘額度

@@ -7,6 +7,7 @@ struct RemoteCommitInfo: Equatable {
     var message: String?
     var committedAt: Date?
     var htmlURL: String?
+    var repoURL: String = AppUpdater.defaultRepoURL
 }
 
 enum UpdatePhase: Equatable {
@@ -22,11 +23,32 @@ enum UpdatePhase: Equatable {
 
 @MainActor
 final class AppUpdater: ObservableObject {
-    static let defaultRepoURL = "https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
+    nonisolated static let defaultRepoURL = "https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
 
     @Published var phase: UpdatePhase = .idle
     @Published var progressLog: [String] = []
     @Published var lastCheckedAt: Date?
+    private var lastCheckedRepoURL: String = ""
+
+    init() {
+        // 若前次背景替換失敗並寫入錯誤紀錄，於下次開啟時主動提示並清理
+        let errLog = Self.lastSwapErrorLogURL
+        if let raw = try? String(contentsOf: errLog, encoding: .utf8) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                self.phase = .failed(trimmed)
+            }
+            try? FileManager.default.removeItem(at: errLog)
+        }
+    }
+
+    func invalidateIfRepoChanged(_ newRepoURL: String) {
+        let norm = Self.normalizeRepoURL(newRepoURL)
+        guard !lastCheckedRepoURL.isEmpty, norm != lastCheckedRepoURL, !isBusy else { return }
+        phase = .idle
+        progressLog = []
+        lastCheckedRepoURL = norm
+    }
 
     var currentVersion: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.1.0"
@@ -61,11 +83,18 @@ final class AppUpdater: ObservableObject {
             .appendingPathComponent("updater-repo", isDirectory: true)
     }
 
+    private static var lastSwapErrorLogURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("AIQuota", isDirectory: true)
+            .appendingPathComponent("last-update-error.log")
+    }
+
     // MARK: - 1. 檢查線上倉庫最新版本
 
     func checkForUpdates(repoURL: String) async {
         guard !isBusy else { return }
         let cleanRepo = Self.normalizeRepoURL(repoURL)
+        lastCheckedRepoURL = cleanRepo
         phase = .checking
 
         // 優先查詢 GitHub REST API（可拿到 commit 訊息與時間），若遇限流回退 git ls-remote
@@ -76,10 +105,11 @@ final class AppUpdater: ObservableObject {
 
         lastCheckedAt = Date()
 
-        guard let remote = remoteInfo, !remote.sha.isEmpty else {
+        guard var remote = remoteInfo, !remote.sha.isEmpty else {
             phase = .failed(L("無法連線至線上倉庫，請確認網路或倉庫網址是否正確", "无法连接至在线仓库，请确认网络或仓库地址是否正确", "Could not reach remote repository. Check your network or repo URL."))
             return
         }
+        remote.repoURL = cleanRepo
 
         let local = currentCommitSHA
         if !local.isEmpty && local.lowercased() == remote.sha.lowercased() {
@@ -91,12 +121,13 @@ final class AppUpdater: ObservableObject {
 
     // MARK: - 2. 先比對線上與本機版本，有新版才拉取編譯並自動重啟（force=true 時才強制重編）
 
-    func performUpdate(repoURL: String, force: Bool = false) async {
+    func performUpdate(repoURL: String, expectedSHA: String? = nil, force: Bool = false) async {
         guard !isBusy else { return }
         let cleanRepo = Self.normalizeRepoURL(repoURL)
+        lastCheckedRepoURL = cleanRepo
         progressLog = []
 
-        // 先比對遠端與本機 Commit SHA，若已一致直接顯示「已是最新版本」，不拉取也不編譯！
+        // 先比對遠端與本機 Commit SHA，若已一致直接顯示「已是最新版本」；若遠端已前進超過使用者確認的 SHA，先提示新版本讓使用者重新確認
         if !force {
             phase = .checking
             var remoteInfo = await Self.fetchGitHubCommitAPI(repoURL: cleanRepo)
@@ -105,10 +136,20 @@ final class AppUpdater: ObservableObject {
             }
             lastCheckedAt = Date()
 
-            if let remote = remoteInfo, !remote.sha.isEmpty {
+            if var remote = remoteInfo, !remote.sha.isEmpty {
+                remote.repoURL = cleanRepo
                 let local = currentCommitSHA
                 if !local.isEmpty && local.lowercased() == remote.sha.lowercased() {
                     phase = .upToDate(currentSHA: local)
+                    return
+                }
+                if let expectedSHA, !expectedSHA.isEmpty, remote.sha.lowercased() != expectedSHA.lowercased() {
+                    phase = .updateAvailable(currentSHA: local, remote: remote)
+                    appendLog(L(
+                        "遠端分支已前進至 Commit \(remote.shortSHA)（原確認為 \(String(expectedSHA.prefix(7)))），請再次點擊確認更新。",
+                        "远端分支已前进至 Commit \(remote.shortSHA)（原确认为 \(String(expectedSHA.prefix(7)))），请再次点击确认更新。",
+                        "Remote main advanced to \(remote.shortSHA) (previously \(String(expectedSHA.prefix(7)))). Click again to confirm."
+                    ))
                     return
                 }
             }
@@ -176,10 +217,21 @@ final class AppUpdater: ObservableObject {
                 phase = .upToDate(currentSHA: localFullSHA)
                 return
             }
+            // 三次保險：若使用者確認了指定 SHA，拉取後實際 HEAD 不符則中止編譯，要求重新確認
+            if !force, let expectedSHA, !expectedSHA.isEmpty, newFullSHA.lowercased() != expectedSHA.lowercased() {
+                let updatedRemote = RemoteCommitInfo(sha: newFullSHA, message: nil, committedAt: nil, htmlURL: nil, repoURL: cleanRepo)
+                phase = .updateAvailable(currentSHA: localFullSHA, remote: updatedRemote)
+                appendLog(L(
+                    "拉取到的 Commit 為 \(updatedRemote.shortSHA)，與先前確認的 \(String(expectedSHA.prefix(7))) 不同，已暫停編譯，請重新確認。",
+                    "拉取到的 Commit 为 \(updatedRemote.shortSHA)，与先前确认的 \(String(expectedSHA.prefix(7))) 不同，已暂停编译，请重新确认。",
+                    "Fetched commit \(updatedRemote.shortSHA) differs from confirmed \(String(expectedSHA.prefix(7))). Paused for re-confirmation."
+                ))
+                return
+            }
             appendLog(L("✓ 已拉取最新版本 Commit \(String(newFullSHA.prefix(7)))", "✓ 已拉取最新版本 Commit \(String(newFullSHA.prefix(7)))", "✓ Pulled latest commit \(String(newFullSHA.prefix(7)))"))
         }
 
-        // Step 2: 執行 build.sh 編譯最新 App Bundle
+        // Step 2: 執行 build.sh 編譯最新 App Bundle 並驗證簽章
         phase = .building
         appendLog(L("正在使用系統 Swift 編譯新版本（約需 15～30 秒）…", "正在使用系统 Swift 编译新版本（约需 15～30 秒）…", "Compiling with system Swift (~15–30s)…"))
 
@@ -197,6 +249,11 @@ final class AppUpdater: ObservableObject {
             let builtExec = builtApp.appendingPathComponent("Contents/MacOS/AIQuota")
             guard FileManager.default.isExecutableFile(atPath: builtExec.path) else {
                 return .failure(Self.err(L("編譯完成但未找到可執行檔 AIQuota", "编译完成但未找到可执行文件 AIQuota", "Build finished but AIQuota binary was missing")))
+            }
+            let verify = Self.runShell("/usr/bin/codesign", args: ["--verify", "--deep", "--strict", builtApp.path], timeout: 20)
+            guard verify.status == 0 else {
+                let detail = String((verify.stderr.isEmpty ? verify.stdout : verify.stderr).suffix(200))
+                return .failure(Self.err(L("新版簽章驗證失敗：\(detail)", "新版签名验证失败：\(detail)", "Code signature verification failed: \(detail)")))
             }
             return .success(builtApp)
         }.value
@@ -224,22 +281,14 @@ final class AppUpdater: ObservableObject {
 
         appendLog(L("正在替換 \(targetAppPath) 並重新啟動…", "正在替换 \(targetAppPath) 并重新启动…", "Replacing \(targetAppPath) and relaunching…"))
 
-        // 啟動獨立背景腳本：等待當前進程退出 -> 原子替換 .app -> 重新開啟新版 App
+        // 啟動獨立背景腳本：同磁碟暫存 -> 驗證可執行檔與簽章 -> 確認舊程序退出 -> 原子替換並於失敗時自動回復舊版
         let currentPID = ProcessInfo.processInfo.processIdentifier
-        let swapScript = """
-        (
-          for i in $(seq 1 30); do
-            if ! kill -0 \(currentPID) 2>/dev/null; then
-              break
-            fi
-            sleep 0.15
-          done
-          rm -rf "\(targetAppPath)"
-          cp -R "\(stagedAppURL.path)" "\(targetAppPath)"
-          xattr -dr com.apple.quarantine "\(targetAppPath)" 2>/dev/null || true
-          open "\(targetAppPath)"
-        ) >/dev/null 2>&1 &
-        """
+        let swapScript = Self.makeSafeSwapScript(
+            currentPID: currentPID,
+            stagedPath: stagedAppURL.path,
+            targetPath: targetAppPath,
+            errorLogPath: Self.lastSwapErrorLogURL.path
+        )
 
         let launcher = Process()
         launcher.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -249,8 +298,93 @@ final class AppUpdater: ObservableObject {
             try? await Task.sleep(nanoseconds: 350_000_000)
             NSApp.terminate(nil)
         } catch {
-            phase = .failed("無法啟動更新替換程序：\(error.localizedDescription)")
+            phase = .failed(L("無法啟動更新替換程序：\(error.localizedDescription)", "无法启动更新替换程序：\(error.localizedDescription)", "Failed to launch updater swapper: \(error.localizedDescription)"))
         }
+    }
+
+    /// 產生具備同磁碟暫存、簽章驗證、退出確認與失敗自動回復舊版能力的替換腳本（可於隔離目錄單元測試）
+    nonisolated static func makeSafeSwapScript(
+        currentPID: Int32,
+        stagedPath: String,
+        targetPath: String,
+        errorLogPath: String,
+        verifyCodesign: Bool = true
+    ) -> String {
+        let q: (String) -> String = { s in
+            "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        let targetDir = (targetPath as NSString).deletingLastPathComponent
+        let targetBase = (targetPath as NSString).lastPathComponent
+        let tempStaging = (targetDir as NSString).appendingPathComponent(".\(targetBase).staging.\(currentPID)")
+        let backupPath = (targetDir as NSString).appendingPathComponent(".\(targetBase).backup.\(currentPID)")
+        let verifyLine = verifyCodesign
+            ? "if ! /usr/bin/codesign --verify --deep --strict \"$STAGING\" >/dev/null 2>&1; then log_err \"New bundle signature check failed\"; rm -rf \"$STAGING\"; /usr/bin/open \"$TARGET\" >/dev/null 2>&1 || true; exit 1; fi"
+            : ":"
+
+        return """
+        (
+          TARGET=\(q(targetPath))
+          SRC=\(q(stagedPath))
+          STAGING=\(q(tempStaging))
+          BACKUP=\(q(backupPath))
+          ERRLOG=\(q(errorLogPath))
+          log_err() {
+            mkdir -p "$(dirname "$ERRLOG")" 2>/dev/null || true
+            printf "%s\n" "$1" > "$ERRLOG"
+          }
+          rm -rf "$STAGING" "$BACKUP" "$ERRLOG" 2>/dev/null || true
+          if ! /bin/cp -R "$SRC" "$STAGING" 2>/dev/null; then
+            log_err "Copy new app to staging failed; previous version preserved."
+            rm -rf "$STAGING" 2>/dev/null || true
+            /usr/bin/open "$TARGET" >/dev/null 2>&1 || true
+            exit 1
+          fi
+          if [ ! -x "$STAGING/Contents/MacOS/AIQuota" ]; then
+            log_err "Staged executable missing; previous version preserved."
+            rm -rf "$STAGING" 2>/dev/null || true
+            /usr/bin/open "$TARGET" >/dev/null 2>&1 || true
+            exit 1
+          fi
+          \(verifyLine)
+          EXITED=0
+          for i in $(seq 1 55); do
+            if ! kill -0 \(currentPID) 2>/dev/null; then
+              EXITED=1
+              break
+            fi
+            sleep 0.15
+          done
+          if [ "$EXITED" -ne 1 ]; then
+            log_err "Timed out waiting for previous AIQuota process to exit; update aborted safely."
+            rm -rf "$STAGING" 2>/dev/null || true
+            exit 1
+          fi
+          if [ -e "$TARGET" ]; then
+            if ! /bin/mv "$TARGET" "$BACKUP" 2>/dev/null; then
+              log_err "Could not back up existing app bundle; update aborted."
+              rm -rf "$STAGING" 2>/dev/null || true
+              /usr/bin/open "$TARGET" >/dev/null 2>&1 || true
+              exit 1
+            fi
+          fi
+          if ! /bin/mv "$STAGING" "$TARGET" 2>/dev/null; then
+            log_err "Atomic swap failed; restored previous version."
+            rm -rf "$STAGING" 2>/dev/null || true
+            [ -e "$BACKUP" ] && /bin/mv "$BACKUP" "$TARGET" 2>/dev/null || true
+            /usr/bin/open "$TARGET" >/dev/null 2>&1 || true
+            exit 1
+          fi
+          /usr/bin/xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
+          if ! /usr/bin/open "$TARGET" >/dev/null 2>&1; then
+            log_err "New version failed to launch; rolled back to previous version."
+            rm -rf "$TARGET" 2>/dev/null || true
+            [ -e "$BACKUP" ] && /bin/mv "$BACKUP" "$TARGET" 2>/dev/null || true
+            /usr/bin/open "$TARGET" >/dev/null 2>&1 || true
+            exit 1
+          fi
+          rm -rf "$BACKUP" 2>/dev/null || true
+        ) >/dev/null 2>&1 &
+        """
     }
 
     private func appendLog(_ text: String) {
@@ -334,41 +468,18 @@ final class AppUpdater: ObservableObject {
         cwd: String? = nil,
         timeout: Double
     ) -> (stdout: String, stderr: String, status: Int32) {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: executable)
-        proc.arguments = args
-        if let cwd {
-            proc.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        }
         var env = ProcessInfo.processInfo.environment
         let home = NSHomeDirectory()
         env["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        proc.environment = env
-
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        proc.standardOutput = outPipe
-        proc.standardError = errPipe
-        proc.standardInput = FileHandle.nullDevice
-
-        do {
-            try proc.run()
-        } catch {
-            return ("", error.localizedDescription, -1)
-        }
-
-        let deadline = Date().addingTimeInterval(timeout)
-        while proc.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        if proc.isRunning {
-            proc.terminate()
-            return ("", "執行逾時", -1)
-        }
-
-        let out = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        let err = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return (out, err, proc.terminationStatus)
+        let res = SubprocessRunner.run(
+            executable: executable,
+            args: args,
+            cwd: cwd,
+            environment: env,
+            timeout: timeout,
+            captureStderr: true
+        )
+        return (res.stdout, res.stderr, res.status)
     }
 
     nonisolated private static func err(_ msg: String) -> NSError {

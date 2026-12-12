@@ -2,6 +2,29 @@ import AppKit
 import Combine
 import Foundation
 
+final class AtomicUInt64: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: UInt64
+
+    init(_ initial: UInt64 = 0) {
+        self.value = initial
+    }
+
+    func get() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    @discardableResult
+    func increment() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        value &+= 1
+        return value
+    }
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published var settings: AppSettings
@@ -39,6 +62,14 @@ final class AppState: ObservableObject {
     private let claudeReadyService = ClaudeReadyService()
     private var refreshTimer: Timer?
     private var workspaceObservers: [NSObjectProtocol] = []
+
+    // 並發安全與過時回應防護
+    private var activeRefreshTask: Task<Void, Never>?
+    private var pendingFollowUpRefresh: Bool = false
+    nonisolated private let claudeGenCounter = AtomicUInt64(1)
+    private var activeClaudeOnlyTask: Task<Void, Never>?
+    private var trafficRequestSeq: UInt64 = 0
+    nonisolated private let deepSeekSeqCounter = AtomicUInt64(0)
 
     /// 供 WindowCoordinator 同步桌面視窗的回呼（可指定新放置小工具的目標螢幕索引）
     var onWidgetsChanged: ((Int?) -> Void)?
@@ -113,7 +144,7 @@ final class AppState: ObservableObject {
 
     // MARK: - Claude Desktop 監聽規矩
 
-    static func detectClaudeDesktopRunning() -> Bool {
+    nonisolated static func detectClaudeDesktopRunning() -> Bool {
         NSWorkspace.shared.runningApplications.contains { app in
             if let bid = app.bundleIdentifier?.lowercased(),
                bid == "com.anthropic.claudefordesktop" || bid.contains("anthropic.claude") {
@@ -141,16 +172,35 @@ final class AppState: ObservableObject {
         workspaceObservers = [launchObs, termObs]
     }
 
+    private func bumpClaudeGeneration() -> UInt64 {
+        claudeGenCounter.increment()
+    }
+
+    nonisolated private func currentClaudeGeneration() -> UInt64 {
+        claudeGenCounter.get()
+    }
+
+    func invalidateClaudeWork() {
+        _ = bumpClaudeGeneration()
+        activeClaudeOnlyTask?.cancel()
+        activeClaudeOnlyTask = nil
+    }
+
     private func handleClaudeRunningStateChange() {
         guard !isDemoDataMode else { return }
         let running = Self.detectClaudeDesktopRunning()
         let wasRunning = isClaudeDesktopRunning
         isClaudeDesktopRunning = running
-        if running && !wasRunning {
-            // Claude 桌面版重新打開 -> 自動恢復讀取
-            Task { await refreshClaudeOnly() }
+        if !running {
+            // 立刻使任何進行中的 Claude 掃描與網路請求失效，嚴格遵守關閉即凍結規矩
+            invalidateClaudeWork()
+        } else if running && !wasRunning {
+            // Claude 桌面版重新打開 -> 使舊工作失效並自動恢復讀取
+            invalidateClaudeWork()
+            activeClaudeOnlyTask = Task { [weak self] in
+                await self?.refreshClaudeOnly()
+            }
         }
-        // 若剛關閉：不做任何 Claude 檔案或網路讀取，保留現有凍結數值並透過 isClaudeDesktopRunning == false 變暗
     }
 
     // MARK: - Timer & Refresh
@@ -190,39 +240,72 @@ final class AppState: ObservableObject {
         lastRefreshAt = Date()
     }
 
+    /// 單飛合併刷新：正在刷新時重用同一個任務，額外觸發合併為最多一次補刷（杜絕背景資料競爭與提早結束）
     func refreshAll() async {
         guard !isDemoDataMode else { return }
-        isRefreshing = true
-        defer {
-            isRefreshing = false
-            lastRefreshAt = Date()
+        if let existing = activeRefreshTask {
+            pendingFollowUpRefresh = true
+            await existing.value
+            return
         }
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isRefreshing = true
+            defer {
+                self.isRefreshing = false
+                self.lastRefreshAt = Date()
+                self.activeRefreshTask = nil
+            }
+            repeat {
+                self.pendingFollowUpRefresh = false
+                await self.performSingleRefreshAll()
+            } while self.pendingFollowUpRefresh && !self.isDemoDataMode
+        }
+        activeRefreshTask = task
+        await task.value
+    }
+
+    private func performSingleRefreshAll() async {
+        guard !isDemoDataMode else { return }
 
         let claudeRunningNow = Self.detectClaudeDesktopRunning()
         isClaudeDesktopRunning = claudeRunningNow
+        let claudeGenAtStart = currentClaudeGeneration()
 
-        // 1. 本機掃描（若 Claude 未執行，不碰任何 Claude 檔案，保留既有 Claude 快照）
+        // 1. 本機掃描（若 Claude 未執行或在途中退出，立刻中止 Claude 讀檔並保留既有凍結快照）
         let scannerRef = self.scanner
+        let shouldContinueClaude: @Sendable () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.currentClaudeGeneration() == claudeGenAtStart
+                && !Task.isCancelled
+                && Self.detectClaudeDesktopRunning()
+        }
         let localResult = await Task.detached(priority: .utility) {
-            scannerRef.scanAll(includeClaude: claudeRunningNow)
+            scannerRef.scanAll(includeClaude: claudeRunningNow, shouldContinueClaude: shouldContinueClaude)
         }.value
 
-        if claudeRunningNow {
+        let claudeStillValid = claudeRunningNow
+            && localResult.claudeScanCompleted
+            && currentClaudeGeneration() == claudeGenAtStart
+            && Self.detectClaudeDesktopRunning()
+
+        if claudeStillValid {
             self.events = localResult.events
             self.sessions = localResult.sessions
         } else {
-            // 保留凍結中的 Claude 舊資料，更新 Antigravity 與 Codex
+            // 保留凍結中的 Claude 舊資料，更新 Antigravity、Codex、DeepSeek Harness 與 Grok Bot
             let frozenClaudeEvents = self.events.filter { $0.provider == .claude }
             let frozenClaudeSessions = self.sessions.filter { $0.provider == .claude }
-            self.events = localResult.events + frozenClaudeEvents
-            self.sessions = (localResult.sessions + frozenClaudeSessions).sorted { $0.lastActivityAt > $1.lastActivityAt }
+            let nonClaudeEvents = localResult.events.filter { $0.provider != .claude }
+            let nonClaudeSessions = localResult.sessions.filter { $0.provider != .claude }
+            self.events = nonClaudeEvents + frozenClaudeEvents
+            self.sessions = (nonClaudeSessions + frozenClaudeSessions).sorted { $0.lastActivityAt > $1.lastActivityAt }
         }
 
-        // 先套用 Claude / Codex 本機額度快照（完全免聯網即可顯示 5h 與每週額度）
-        if claudeRunningNow, let localClaudeQuota = localResult.claudeLocalQuota {
-            if !settings.allowOfficialQuotaFetch || claudeQuota.windows.isEmpty || claudeQuota.isStale {
-                self.claudeQuota = localClaudeQuota
-            }
+        // 先套用 Claude / Codex 本機額度快照（並嚴格依組織 ID 隔離）
+        if claudeStillValid {
+            applyClaudeLocalQuota(localResult.claudeLocalQuota, activeOrgId: localResult.claudeActiveOrgId)
         }
         if let localCodexQuota = localResult.codexLocalQuota {
             if !settings.allowOfficialQuotaFetch || codexQuota.windows.isEmpty {
@@ -231,11 +314,14 @@ final class AppState: ObservableObject {
         }
         self.grokBotSnapshot = localResult.grokBotSnapshot
 
-        // 2. 官方額度（僅在使用者明確開啟授權時查詢）
+        // 2. 官方額度（僅在使用者明確開啟授權時查詢；發起 Claude 查詢前再次確認 Claude 仍在執行且代號未失效）
         if settings.allowOfficialQuotaFetch {
+            let allowClaudeNet = claudeStillValid && Self.detectClaudeDesktopRunning() && currentClaudeGeneration() == claudeGenAtStart
             async let agyTask = quotaFetcher.fetchAntigravityQuota()
             async let codexTask = quotaFetcher.fetchCodexQuota()
-            async let claudeTask: QuotaFetchResult? = claudeRunningNow ? quotaFetcher.fetchClaudeQuota() : nil
+            async let claudeTask: QuotaFetchResult? = allowClaudeNet
+                ? quotaFetcher.fetchClaudeQuota(shouldContinue: shouldContinueClaude)
+                : nil
 
             let (agRes, cxRes, clRes) = await (agyTask, codexTask, claudeTask)
 
@@ -272,7 +358,10 @@ final class AppState: ObservableObject {
                 }
             }
 
-            if let clRes, Self.detectClaudeDesktopRunning() {
+            if let clRes,
+               settings.allowOfficialQuotaFetch,
+               currentClaudeGeneration() == claudeGenAtStart,
+               Self.detectClaudeDesktopRunning() {
                 applyClaudeQuotaResult(clRes)
             }
         }
@@ -283,6 +372,29 @@ final class AppState: ObservableObject {
         async let trTask: Void = refreshTrafficOnly()
         async let crTask: Void = hasClaudeReadyWidget ? refreshClaudeReadyOnly(triggeredByNetworkChange: false) : ()
         _ = await (dsTask, trTask, crTask)
+    }
+
+    /// 依組織 ID 嚴格套用 Claude 本機桌面版快照（若已切換組織且新組織尚無紀錄，清除舊組織百分比避免誤導）
+    private func applyClaudeLocalQuota(_ localQuota: ProviderQuotaSnapshot?, activeOrgId: String?) {
+        if let localQuota {
+            let orgSwitched = activeOrgId != nil && claudeQuota.organizationId != activeOrgId
+            if !settings.allowOfficialQuotaFetch || claudeQuota.windows.isEmpty || claudeQuota.isStale || orgSwitched {
+                self.claudeQuota = localQuota
+            }
+        } else if let activeOrgId, !activeOrgId.isEmpty,
+                  !settings.allowOfficialQuotaFetch,
+                  claudeQuota.organizationId != activeOrgId {
+            // 使用者切換到尚無紀錄的新組織：清除舊組織數字，改顯示等待新組織資料
+            self.claudeQuota = ProviderQuotaSnapshot(
+                provider: .claude,
+                planLabel: "Desktop",
+                organizationId: activeOrgId,
+                windows: [],
+                updatedAt: nil,
+                isStale: false,
+                staleReason: L("等待此組織產生 Claude 額度紀錄", "等待此组织产生 Claude 额度记录", "Awaiting quota history for current org")
+            )
+        }
     }
 
     // MARK: - Claude Ready Local Network Safety Check
@@ -351,18 +463,28 @@ final class AppState: ObservableObject {
         guard !isDemoDataMode else { return }
         guard Self.detectClaudeDesktopRunning() else {
             isClaudeDesktopRunning = false
+            invalidateClaudeWork()
             return
         }
         isClaudeDesktopRunning = true
+        let gen = currentClaudeGeneration()
 
         let scannerRef = self.scanner
+        let shouldContinue: @Sendable () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.currentClaudeGeneration() == gen
+                && !Task.isCancelled
+                && Self.detectClaudeDesktopRunning()
+        }
         let clLocal = await Task.detached(priority: .utility) {
-            scannerRef.scanClaudeOnly()
+            scannerRef.scanClaudeOnly(shouldContinue: shouldContinue)
         }.value
 
-        // 再次確認 Claude 沒在掃描途中關閉
-        guard Self.detectClaudeDesktopRunning() else {
-            isClaudeDesktopRunning = false
+        // 再次確認 Claude 沒在掃描途中關閉或切換代號
+        guard clLocal.completed, currentClaudeGeneration() == gen, Self.detectClaudeDesktopRunning() else {
+            if !Self.detectClaudeDesktopRunning() {
+                isClaudeDesktopRunning = false
+            }
             return
         }
 
@@ -370,13 +492,11 @@ final class AppState: ObservableObject {
         let otherSessions = self.sessions.filter { $0.provider != .claude }
         self.events = otherEvents + clLocal.events
         self.sessions = (otherSessions + clLocal.sessions).sorted { $0.lastActivityAt > $1.lastActivityAt }
-        if let localQ = clLocal.localQuota, (!settings.allowOfficialQuotaFetch || claudeQuota.windows.isEmpty || claudeQuota.isStale) {
-            self.claudeQuota = localQ
-        }
+        applyClaudeLocalQuota(clLocal.localQuota, activeOrgId: clLocal.activeOrgId)
 
-        if settings.allowOfficialQuotaFetch {
-            let res = await quotaFetcher.fetchClaudeQuota()
-            if Self.detectClaudeDesktopRunning() {
+        if settings.allowOfficialQuotaFetch, currentClaudeGeneration() == gen, Self.detectClaudeDesktopRunning() {
+            let res = await quotaFetcher.fetchClaudeQuota(shouldContinue: shouldContinue)
+            if settings.allowOfficialQuotaFetch && currentClaudeGeneration() == gen && Self.detectClaudeDesktopRunning() {
                 applyClaudeQuotaResult(res)
             }
         }
@@ -409,6 +529,9 @@ final class AppState: ObservableObject {
 
     func refreshTrafficOnly() async {
         guard !isDemoDataMode else { return }
+        trafficRequestSeq &+= 1
+        let mySeq = trafficRequestSeq
+
         guard settings.allowTrafficFetch, let active = settings.activeTrafficLink, !active.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             var snap = TrafficSnapshot()
             snap.isConfigured = false
@@ -419,6 +542,12 @@ final class AppState: ObservableObject {
         }
 
         let fetched = await trafficFetcher.fetch(config: active)
+        // 丟棄已過時、被刪除、被切換或同 ID 已修改網址的晚到回應
+        guard mySeq == trafficRequestSeq,
+              settings.allowTrafficFetch,
+              settings.activeTrafficLink == active else {
+            return
+        }
         if fetched.errorMessage != nil && self.trafficSnapshot.updatedAt != nil && self.trafficSnapshot.url == active.url {
             // 保留上次成功數值並標註非最新
             var prev = self.trafficSnapshot
@@ -480,20 +609,25 @@ final class AppState: ObservableObject {
         onEditModeChanged?(enabled)
     }
 
-    func upsertTrafficLink(_ config: TrafficLinkConfig, select: Bool = true) {
-        if let idx = settings.trafficLinks.firstIndex(where: { $0.id == config.id }) {
-            settings.trafficLinks[idx] = config
+    func upsertTrafficLink(_ config: TrafficLinkConfig, select: Bool = true, autoRefresh: Bool = true) {
+        var clean = config
+        clean.totalLimitGB = AppSettings.sanitizeOptionalPositive(config.totalLimitGB)
+        if let idx = settings.trafficLinks.firstIndex(where: { $0.id == clean.id }) {
+            settings.trafficLinks[idx] = clean
         } else {
-            settings.trafficLinks.append(config)
+            settings.trafficLinks.append(clean)
         }
         if select {
-            settings.selectedTrafficLinkId = config.id
+            settings.selectedTrafficLinkId = clean.id
         }
         saveSettings()
-        Task { await refreshTrafficOnly() }
+        if autoRefresh {
+            Task { await refreshTrafficOnly() }
+        }
     }
 
     func deleteTrafficLink(id: UUID) {
+        trafficRequestSeq &+= 1
         settings.trafficLinks.removeAll { $0.id == id }
         if settings.selectedTrafficLinkId == id {
             settings.selectedTrafficLinkId = settings.trafficLinks.first?.id
@@ -502,8 +636,17 @@ final class AppState: ObservableObject {
         Task { await refreshTrafficOnly() }
     }
 
+    private func nextDeepSeekSeq() -> UInt64 {
+        deepSeekSeqCounter.increment()
+    }
+
+    nonisolated private func currentDeepSeekSeq() -> UInt64 {
+        deepSeekSeqCounter.get()
+    }
+
     func refreshDeepSeekOnly() async {
         guard !isDemoDataMode else { return }
+        let mySeq = nextDeepSeekSeq()
         guard let active = settings.activeDeepSeekAccount else {
             var empty = DeepSeekSnapshot()
             empty.isConfigured = false
@@ -511,8 +654,11 @@ final class AppState: ObservableObject {
             return
         }
 
-        let fetched = await deepSeekService.fetchBalance(account: active)
-        guard settings.activeDeepSeekAccount == active else { return }
+        let fetched = await deepSeekService.fetchBalance(account: active) { [weak self] in
+            guard let self else { return false }
+            return self.currentDeepSeekSeq() == mySeq
+        }
+        guard currentDeepSeekSeq() == mySeq, settings.activeDeepSeekAccount == active else { return }
         if fetched.errorMessage != nil && deepSeekSnapshot.updatedAt != nil && deepSeekSnapshot.accountID == active.id {
             var prev = self.deepSeekSnapshot
             prev.accountName = active.name.isEmpty ? "DeepSeek" : active.name
@@ -525,25 +671,42 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// 儲存或更新 DeepSeek 帳號；若寫入鑰匙圈失敗，絕不改動現有設定、遮罩或發出查詢
+    @discardableResult
     func upsertDeepSeekAccount(
         id: UUID = UUID(),
         name: String,
         rawAPIKey: String?,
         referenceTank: Double?,
         lowAlert: Double,
-        select: Bool = true
-    ) {
+        select: Bool = true,
+        autoRefresh: Bool = true
+    ) -> Result<DeepSeekAccountConfig, Error> {
         var masked = settings.deepSeekAccounts.first(where: { $0.id == id })?.maskedKey ?? "sk-••••"
         if let raw = rawAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            _ = DeepSeekService.saveAPIKey(raw, for: id)
+            let status = DeepSeekService.saveAPIKeyWithStatus(raw, for: id)
+            guard status == errSecSuccess else {
+                let err = NSError(
+                    domain: "AIQuota.Keychain",
+                    code: Int(status),
+                    userInfo: [NSLocalizedDescriptionKey: L(
+                        "寫入 macOS 系統鑰匙圈失敗（錯誤碼 \(status)），原金鑰與設定保持不變",
+                        "写入 macOS 系统钥匙串失败（错误码 \(status)），原密钥与设置保持不变",
+                        "Failed to save API key to macOS Keychain (OSStatus \(status)). Existing key and settings were left unchanged."
+                    )]
+                )
+                return .failure(err)
+            }
             masked = DeepSeekService.maskKey(raw)
         }
+        let cleanRef = AppSettings.sanitizeOptionalPositive(referenceTank)
+        let cleanAlert = AppSettings.sanitizeNonNegative(lowAlert, fallback: 10.0)
         let cfg = DeepSeekAccountConfig(
             id: id,
             name: name.trimmingCharacters(in: .whitespaces),
             maskedKey: masked,
-            referenceTankAmount: (referenceTank ?? 0) > 0 ? referenceTank : nil,
-            lowBalanceAlert: max(0, lowAlert)
+            referenceTankAmount: cleanRef,
+            lowBalanceAlert: cleanAlert
         )
         if let idx = settings.deepSeekAccounts.firstIndex(where: { $0.id == id }) {
             settings.deepSeekAccounts[idx] = cfg
@@ -554,10 +717,14 @@ final class AppState: ObservableObject {
             settings.selectedDeepSeekAccountId = id
         }
         saveSettings()
-        Task { await refreshDeepSeekOnly() }
+        if autoRefresh {
+            Task { await refreshDeepSeekOnly() }
+        }
+        return .success(cfg)
     }
 
     func deleteDeepSeekAccount(id: UUID) {
+        _ = nextDeepSeekSeq()
         DeepSeekService.deleteAPIKey(for: id)
         settings.deepSeekAccounts.removeAll { $0.id == id }
         if settings.selectedDeepSeekAccountId == id {

@@ -160,26 +160,28 @@ final class TrafficFetcher {
                 return snap
             }
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if let used = (json["used_gb"] as? NSNumber)?.doubleValue ?? (json["usedGB"] as? NSNumber)?.doubleValue {
-                    snap.totalUsedGB = used
-                } else if let usedStr = json["used"] as? String ?? json["usage"] as? String {
-                    snap.totalUsedGB = Formatters.parseUsageGB(usedStr)
+                switch Self.parseGenericJSON(json) {
+                case .success(let usedGB, let limitGB, let statusLabel):
+                    snap.totalUsedGB = usedGB
+                    if snap.totalLimitGB == nil, let lim = limitGB {
+                        snap.totalLimitGB = lim
+                    }
+                    snap.eSimStatusLabel = statusLabel
+                    snap.updatedAt = Date()
+                    snap.errorMessage = nil
+                    return snap
+                case .failure(let errMsg):
+                    snap.errorMessage = errMsg
+                    return snap
                 }
-                if snap.totalLimitGB == nil,
-                   let lim = (json["total_gb"] as? NSNumber)?.doubleValue ?? (json["limit_gb"] as? NSNumber)?.doubleValue {
-                    snap.totalLimitGB = lim
-                }
-                snap.eSimStatusLabel = (json["status"] as? String) ?? "已連線"
-                snap.updatedAt = Date()
-                return snap
             }
             if let html = String(data: data, encoding: .utf8) {
                 let pattern = #"([0-9]+(?:\.[0-9]+)?)\s*(GB|MB|TB)"#
                 if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
                    let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
-                   let r = Range(match.range, in: html) {
-                    let matched = String(html[r])
-                    snap.totalUsedGB = Formatters.parseUsageGB(matched)
+                   let r = Range(match.range, in: html),
+                   let parsedGB = Formatters.parseUsageGBStrict(String(html[r])) {
+                    snap.totalUsedGB = parsedGB
                     snap.eSimStatusLabel = "已擷取"
                     snap.updatedAt = Date()
                     return snap
@@ -191,6 +193,46 @@ final class TrafficFetcher {
             snap.errorMessage = L("無法連線至連結", "无法连接至链接", "Could not connect to URL")
             return snap
         }
+    }
+
+    enum GenericJSONParseResult: Equatable {
+        case success(usedGB: Double, limitGB: Double?, statusLabel: String)
+        case failure(String)
+    }
+
+    /// 嚴格解析自訂 JSON 流量回應：必須含至少一個有效非負用量欄位（明確允許 used_gb: 0），業務錯誤或空物件一律回報失敗
+    static func parseGenericJSON(_ json: [String: Any]) -> GenericJSONParseResult {
+        func numericDouble(_ any: Any?) -> Double? {
+            if let n = any as? NSNumber {
+                if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+                let v = n.doubleValue
+                return (v.isFinite && v >= 0) ? v : nil
+            }
+            if let s = any as? String, let v = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)), v.isFinite, v >= 0 {
+                return v
+            }
+            return nil
+        }
+
+        let usedGB: Double?
+        if let n = numericDouble(json["used_gb"]) ?? numericDouble(json["usedGB"]) {
+            usedGB = n
+        } else if let usedStr = (json["used"] as? String) ?? (json["usage"] as? String) {
+            usedGB = Formatters.parseUsageGBStrict(usedStr)
+        } else {
+            usedGB = nil
+        }
+
+        guard let validUsed = usedGB else {
+            if let errText = (json["error"] as? String) ?? (json["err"] as? String) ?? (json["message"] as? String), !errText.isEmpty {
+                return .failure(L("自訂連結回傳錯誤：\(errText)", "自定义链接返回错误：\(errText)", "Custom URL error: \(errText)"))
+            }
+            return .failure(L("JSON 回傳缺少有效流量數值欄位（需含 used_gb / used / usage）", "JSON 返回缺少有效流量数值字段（需含 used_gb / used / usage）", "JSON response missing valid usage field (expected used_gb / used / usage)"))
+        }
+
+        let lim = AppSettings.sanitizeOptionalPositive(numericDouble(json["total_gb"]) ?? numericDouble(json["limit_gb"]))
+        let status = (json["status"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "已連線"
+        return .success(usedGB: validUsed, limitGB: lim, statusLabel: status)
     }
 
     private static func eSimStatusText(_ code: Int?) -> String {

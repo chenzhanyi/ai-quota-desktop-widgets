@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="AI 額度"
 EXEC_NAME="AIQuota"
 BUNDLE_ID="com.local.aiquota"
-APP_VERSION="1.5.0"
+APP_VERSION="1.5.1"
 DEFAULT_REPO_URL="https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
 GIT_SHA_FULL="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo "")"
 BUILD_DIR="$ROOT_DIR/build"
@@ -72,7 +72,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>7</string>
+    <string>8</string>
     <key>GitCommitSHA</key>
     <string>${GIT_SHA_FULL}</string>
     <key>GitRepoURL</key>
@@ -184,19 +184,52 @@ icns.append(body)
 try! icns.write(to: URL(fileURLWithPath: outFile))
 SWIFT_ICON
 
-echo "==> Ad-hoc 簽章..."
-codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+echo "==> Ad-hoc 簽章與驗證..."
+codesign --force --deep --sign - "$APP_BUNDLE"
+codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "✅ 編譯完成：$APP_BUNDLE"
 
 if [[ "$INSTALL" -eq 1 ]]; then
   TARGET="/Applications/${APP_NAME}.app"
-  echo "==> 安裝至 $TARGET ..."
+  STAGING="/Applications/.${APP_NAME}.staging.$$.app"
+  BACKUP="/Applications/.${APP_NAME}.backup.$$.app"
+  echo "==> 安全暫存並安裝至 $TARGET ..."
+  rm -rf "$STAGING" "$BACKUP"
+  if ! cp -R "$APP_BUNDLE" "$STAGING"; then
+    rm -rf "$STAGING"
+    echo "❌ 複製新版至暫存目錄失敗，已保留現有版本：$TARGET" >&2
+    exit 1
+  fi
+  if [[ ! -x "$STAGING/Contents/MacOS/$EXEC_NAME" ]] || ! codesign --verify --deep --strict "$STAGING" >/dev/null 2>&1; then
+    rm -rf "$STAGING"
+    echo "❌ 新版執行檔或簽章驗證失敗，已保留現有版本：$TARGET" >&2
+    exit 1
+  fi
   pkill -x "$EXEC_NAME" 2>/dev/null || true
-  sleep 0.4
-  rm -rf "$TARGET"
-  cp -R "$APP_BUNDLE" "$TARGET"
+  for _ in $(seq 1 30); do
+    if ! pgrep -x "$EXEC_NAME" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.15
+  done
+  if [[ -d "$TARGET" ]]; then
+    mv "$TARGET" "$BACKUP"
+  fi
+  if ! mv "$STAGING" "$TARGET"; then
+    echo "❌ 替換失敗，正在回復舊版..." >&2
+    rm -rf "$STAGING"
+    [[ -d "$BACKUP" ]] && mv "$BACKUP" "$TARGET"
+    [[ -d "$TARGET" ]] && open "$TARGET" >/dev/null 2>&1 || true
+    exit 1
+  fi
   echo "==> 重新啟動「${APP_NAME}」..."
-  open "$TARGET"
+  if ! open "$TARGET"; then
+    echo "❌ 新版啟動失敗，正在自動回復舊版..." >&2
+    rm -rf "$TARGET"
+    [[ -d "$BACKUP" ]] && mv "$BACKUP" "$TARGET" && open "$TARGET" >/dev/null 2>&1 || true
+    exit 1
+  fi
+  rm -rf "$BACKUP"
   echo "✅ 已安裝並啟動：$TARGET"
 fi

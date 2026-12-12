@@ -1,7 +1,7 @@
 import Foundation
 
 // From the repository root:
-// CLANG_MODULE_CACHE_PATH=/tmp/aiquota-swift-module-cache swiftc -parse-as-library -module-cache-path /tmp/aiquota-swift-module-cache -framework Network Sources/Models/*.swift Sources/Services/{ClaudeReadyService,Formatters,Localization}.swift Tests/ClaudeReadyTests.swift -o /tmp/check-claudeready && /tmp/check-claudeready
+// CLANG_MODULE_CACHE_PATH=/tmp/aiquota-swift-module-cache swiftc -parse-as-library -module-cache-path /tmp/aiquota-swift-module-cache -framework Network Sources/Models/*.swift Sources/Services/{ClaudeReadyService,SubprocessRunner,Formatters,Localization}.swift Tests/ClaudeReadyTests.swift -o /tmp/check-claudeready && /tmp/check-claudeready
 @main
 enum ClaudeReadyTests {
     static func main() throws {
@@ -71,6 +71,20 @@ enum ClaudeReadyTests {
         let splitSnap = ClaudeReadyEvaluator.evaluate(input: split, history: [baseline], pinnedBaseline: baseline, now: now)
         precondition(!splitSnap.routingConsistent)
         precondition(splitSnap.grade == .caution)
+
+        // 5b. Review #11: Missing generalEgressIP must NOT report routingConsistent == true or pass
+        var missingGen = clean
+        missingGen.generalEgressIP = nil
+        let missingGenSnap = ClaudeReadyEvaluator.evaluate(input: missingGen, history: [baseline], pinnedBaseline: baseline, now: now)
+        precondition(!missingGenSnap.routingConsistent, "Nil generalEgressIP must not claim routing consistent")
+        precondition(missingGenSnap.checks.first(where: { $0.id == "routing" })?.status == .info)
+
+        // 5c. Review #12: Failed check (empty egressIP) must set hasFailedCheck == true & isAvailable == false
+        var failedInp = ClaudeReadyProbeInput()
+        failedInp.claudeTraceError = "The request timed out."
+        let failedSnap = ClaudeReadyEvaluator.evaluate(input: failedInp, history: [], pinnedBaseline: nil, now: now)
+        precondition(!failedSnap.isAvailable && failedSnap.hasFailedCheck && failedSnap.grade == .blocked)
+        precondition(failedSnap.errorMessage == "The request timed out.")
 
         // 6. Spamhaus public resolver error code 127.255.255.254 & PBL 127.0.0.11 must be ignored; SBL 127.0.0.2 must hit
         precondition(!ClaudeReadyKnowledgeBase.isValidDNSBLHit(ipAnswer: "127.255.255.254", zone: "zen.spamhaus.org"))

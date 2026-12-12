@@ -15,6 +15,7 @@ struct ProviderDetailPopover: View {
     @State private var dsKey: String = ""
     @State private var dsRefTank: String = ""
     @State private var dsAlert: String = "10"
+    @State private var dsSaveError: String? = nil
     @State private var showDeepSeekEditor: Bool = false
 
     var body: some View {
@@ -95,14 +96,14 @@ struct ProviderDetailPopover: View {
             if let active = state.settings.activeTrafficLink {
                 editName = active.name
                 editURL = active.url
-                editLimitText = active.totalLimitGB.map { String(format: "%.0f", $0) } ?? ""
+                editLimitText = active.totalLimitGB.map { Formatters.editableDecimal($0) } ?? ""
             } else {
                 showTrafficEditor = true
             }
             if let dsAcct = state.settings.activeDeepSeekAccount {
                 dsName = dsAcct.name
-                dsRefTank = dsAcct.referenceTankAmount.map { String(format: "%.0f", $0) } ?? ""
-                dsAlert = String(format: "%.0f", dsAcct.lowBalanceAlert)
+                dsRefTank = dsAcct.referenceTankAmount.map { Formatters.editableDecimal($0) } ?? ""
+                dsAlert = Formatters.editableDecimal(dsAcct.lowBalanceAlert)
             } else {
                 showDeepSeekEditor = true
             }
@@ -201,6 +202,37 @@ struct ProviderDetailPopover: View {
                 .controlSize(.small)
                 .disabled(cr.isChecking)
             }
+        } else if cr.hasFailedCheck {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "xmark.octagon.fill")
+                        .foregroundColor(HUDTheme.dangerRed)
+                    Text(L("Claude Ready 檢測失敗", "Claude Ready 检测失败", "Claude Ready Check Failed"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(HUDTheme.dangerRed)
+                    Spacer()
+                    if let t = cr.checkedAt {
+                        Text(Formatters.relativeTime(t))
+                            .font(.system(size: 9.5))
+                            .foregroundColor(HUDTheme.textMuted)
+                    }
+                }
+                Text(cr.errorMessage ?? L("無法連線至 claude.ai 或請求逾時，請確認網路與代理節點後重試。", "无法连接至 claude.ai 或请求超时，请确认网络与代理节点后重试。", "Could not reach claude.ai or request timed out. Check your network/proxy and retry."))
+                    .font(.system(size: 10.5))
+                    .foregroundColor(HUDTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(cr.isChecking ? L("重試中…", "重试中…", "Retrying…") : L("立即重試檢測", "立即重试检测", "Retry Check")) {
+                    Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(HUDTheme.dangerRed)
+                .controlSize(.small)
+                .disabled(cr.isChecking)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HUDTheme.elevatedBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 Text(L("尚未執行 Claude Ready 安全體檢", "尚未执行 Claude Ready 安全体检", "No Claude Ready Check Run Yet"))
@@ -275,9 +307,9 @@ struct ProviderDetailPopover: View {
                         .font(.system(size: 11))
                     Button(L("儲存並查詢", "保存并查询", "Save & Fetch")) {
                         let id = state.settings.activeDeepSeekAccount?.id ?? UUID()
-                        let ref = Double(dsRefTank.trimmingCharacters(in: .whitespaces))
-                        let alert = Double(dsAlert.trimmingCharacters(in: .whitespaces)) ?? 10.0
-                        state.upsertDeepSeekAccount(
+                        let ref = AppSettings.sanitizeOptionalPositive(Double(dsRefTank.trimmingCharacters(in: .whitespaces)))
+                        let alert = AppSettings.sanitizeNonNegative(Double(dsAlert.trimmingCharacters(in: .whitespaces)), fallback: 10.0)
+                        let res = state.upsertDeepSeekAccount(
                             id: id,
                             name: dsName,
                             rawAPIKey: dsKey.isEmpty ? nil : dsKey,
@@ -285,13 +317,24 @@ struct ProviderDetailPopover: View {
                             lowAlert: alert,
                             select: true
                         )
-                        dsKey = ""
-                        showDeepSeekEditor = false
+                        switch res {
+                        case .success:
+                            dsSaveError = nil
+                            dsKey = ""
+                            showDeepSeekEditor = false
+                        case .failure(let err):
+                            dsSaveError = err.localizedDescription
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(ProviderKind.deepseek.brandColor)
                     .controlSize(.small)
                     .disabled(dsKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && state.settings.activeDeepSeekAccount == nil)
+                }
+                if let dsSaveError {
+                    Text(dsSaveError)
+                        .font(.system(size: 10))
+                        .foregroundColor(HUDTheme.dangerRed)
                 }
             }
         }

@@ -222,7 +222,7 @@ final class WindowCoordinator: NSObject {
             let origin: CGPoint
             if let saved = inst.savedPoint {
                 if inst.usesGlobalCoords {
-                    let scrFrame = SnapEngine.screenForSavedPoint(saved, height: win.frame.height, screens: screens)
+                    let scrFrame = SnapEngine.screenForSavedPoint(saved, size: win.frame.size, screens: screens)
                     let raw = CGPoint(x: saved.x, y: saved.y - win.frame.height)
                     origin = SnapEngine.clampToScreen(raw, size: win.frame.size, screen: scrFrame)
                 } else {

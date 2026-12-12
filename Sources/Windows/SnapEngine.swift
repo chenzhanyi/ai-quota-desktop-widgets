@@ -121,14 +121,47 @@ enum SnapEngine {
         return dx * dx + dy * dy
     }
 
-    /// 尋找指定座標對應的螢幕（用於恢復已儲存位置）
-    static func screenForSavedPoint(_ point: CGPoint, height: CGFloat, screens: [NSScreen]) -> CGRect {
-        let origin = CGPoint(x: point.x, y: point.y - height)
-        let center = CGPoint(x: origin.x + 82, y: origin.y + height / 2)
-        if let found = screens.first(where: { $0.frame.contains(center) }) {
-            return found.visibleFrame
+    /// 尋找指定座標與實際尺寸對應的螢幕（以最大交集面積判定，中／大號跨螢幕重啟不再誤判至另一側）
+    static func screenForSavedPoint(_ point: CGPoint, size: CGSize, screens: [NSScreen]) -> CGRect {
+        let frames = screens.map(\.frame)
+        let visibles = screens.map(\.visibleFrame)
+        let fallback = (screens.first ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        return targetVisibleFrame(forSavedTopLeft: point, size: size, screenFrames: frames, visibleFrames: visibles, fallback: fallback)
+    }
+
+    static func targetVisibleFrame(
+        forSavedTopLeft point: CGPoint,
+        size: CGSize,
+        screenFrames: [CGRect],
+        visibleFrames: [CGRect],
+        fallback: CGRect
+    ) -> CGRect {
+        guard !screenFrames.isEmpty, screenFrames.count == visibleFrames.count else { return fallback }
+        let widgetRect = CGRect(x: point.x, y: point.y - size.height, width: size.width, height: size.height)
+
+        // 1. 優先選擇與實際小工具矩形交集面積最大的螢幕
+        var bestIdx: Int? = nil
+        var bestArea: CGFloat = 0
+        for (idx, sf) in screenFrames.enumerated() {
+            let inter = widgetRect.intersection(sf)
+            if !inter.isNull && !inter.isEmpty {
+                let area = inter.width * inter.height
+                if area > bestArea {
+                    bestArea = area
+                    bestIdx = idx
+                }
+            }
         }
-        return (screens.first ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        if let bestIdx {
+            return visibleFrames[bestIdx]
+        }
+
+        // 2. 拔除副螢幕導致完全不在任一螢幕內時，選距離實際中心點最近的螢幕
+        let center = CGPoint(x: widgetRect.midX, y: widgetRect.midY)
+        if let nearestIdx = screenFrames.indices.min(by: { distanceSquared(from: center, to: screenFrames[$0]) < distanceSquared(from: center, to: screenFrames[$1]) }) {
+            return visibleFrames[nearestIdx]
+        }
+        return fallback
     }
 
     /// 自動擺放：從左上角開始找空位，避開既有小工具與系統原生桌面小工具

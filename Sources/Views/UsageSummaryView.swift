@@ -146,9 +146,12 @@ struct UsageSummaryView: View {
         let provTotals = state.providerTotals(since: range.start, until: range.end, includeCacheRead: includeCache)
         let grandTotal = provTotals.reduce(Int64(0)) { $0 + $1.1 }
         let models = state.modelBreakdown(since: range.start, until: range.end, includeCacheRead: includeCache)
-        let matchingSessions = state.sessions.filter {
-            $0.lastActivityAt >= range.start && $0.lastActivityAt < range.end
-        }
+        let matchingSessions = SessionRangeAggregator.sessionsInRange(
+            events: state.events,
+            allSessions: state.sessions,
+            since: range.start,
+            until: range.end
+        )
         let divisor = selectedHeatmapDay != nil ? 1 : max(1, timeRange.dayCount)
         let dailyAvg = grandTotal / Int64(divisor)
         let topModel = models.first?.model ?? "—"
@@ -431,8 +434,13 @@ struct UsageSummaryView: View {
     private var filteredSessions: [SessionRecord] {
         let range = effectiveRangeDates
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let base = state.sessions.filter { s in
-            guard s.lastActivityAt >= range.start && s.lastActivityAt < range.end else { return false }
+        let ranged = SessionRangeAggregator.sessionsInRange(
+            events: state.events,
+            allSessions: state.sessions,
+            since: range.start,
+            until: range.end
+        )
+        let base = ranged.filter { s in
             if let pf = sessionProviderFilter, s.provider != pf { return false }
             if !q.isEmpty {
                 let hay = "\(s.title) \(s.workspace) \(s.primaryModel) \(s.provider.displayName)".lowercased()

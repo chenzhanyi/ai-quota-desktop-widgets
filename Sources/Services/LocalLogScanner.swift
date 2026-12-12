@@ -5,6 +5,8 @@ struct LocalScanResult {
     var events: [TokenEventRecord] = []
     var sessions: [SessionRecord] = []
     var claudeLocalQuota: ProviderQuotaSnapshot?
+    var claudeActiveOrgId: String?
+    var claudeScanCompleted: Bool = false
     var codexLocalQuota: ProviderQuotaSnapshot?
     var grokBotSnapshot: GrokBotSnapshot = GrokBotSnapshot()
 }
@@ -15,18 +17,22 @@ final class LocalLogScanner {
     private let deepSeek = DeepSeekHarnessScanner()
     private let grokBot = GrokBotScanner()
 
-    func scanAll(includeClaude: Bool) -> LocalScanResult {
+    func scanAll(includeClaude: Bool, shouldContinueClaude: () -> Bool = { true }) -> LocalScanResult {
         var result = LocalScanResult()
 
         let ag = scanAntigravity()
         result.events.append(contentsOf: ag.events)
         result.sessions.append(contentsOf: ag.sessions)
 
-        if includeClaude {
-            let cl = scanClaude()
-            result.events.append(contentsOf: cl.events)
-            result.sessions.append(contentsOf: cl.sessions)
-            result.claudeLocalQuota = cl.localQuota
+        if includeClaude && shouldContinueClaude() {
+            let cl = scanClaude(shouldContinue: shouldContinueClaude)
+            if cl.completed && shouldContinueClaude() {
+                result.events.append(contentsOf: cl.events)
+                result.sessions.append(contentsOf: cl.sessions)
+                result.claudeLocalQuota = cl.localQuota
+                result.claudeActiveOrgId = cl.activeOrgId
+                result.claudeScanCompleted = true
+            }
         }
 
         let cx = scanCodex()
@@ -199,11 +205,12 @@ final class LocalLogScanner {
 
     // MARK: - 2. Claude (~/.claude/projects & ~/Library/Application Support/Claude/plan-usage-history.json)
 
-    func scanClaudeOnly() -> (events: [TokenEventRecord], sessions: [SessionRecord], localQuota: ProviderQuotaSnapshot?) {
-        scanClaude()
+    func scanClaudeOnly(shouldContinue: () -> Bool = { true }) -> (events: [TokenEventRecord], sessions: [SessionRecord], localQuota: ProviderQuotaSnapshot?, activeOrgId: String?, completed: Bool) {
+        scanClaude(shouldContinue: shouldContinue)
     }
 
-    private func scanClaude() -> (events: [TokenEventRecord], sessions: [SessionRecord], localQuota: ProviderQuotaSnapshot?) {
+    private func scanClaude(shouldContinue: () -> Bool) -> (events: [TokenEventRecord], sessions: [SessionRecord], localQuota: ProviderQuotaSnapshot?, activeOrgId: String?, completed: Bool) {
+        guard shouldContinue() else { return ([], [], nil, nil, false) }
         var events: [TokenEventRecord] = []
         var sessionsMap: [String: SessionRecord] = [:]
         var sessionModelTotals: [String: [String: Int64]] = [:]
@@ -212,6 +219,7 @@ final class LocalLogScanner {
         let jsonlFiles = findFiles(under: projectsRoot, ext: "jsonl")
 
         for filePath in jsonlFiles {
+            guard shouldContinue() else { return ([], [], nil, nil, false) }
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: filePath)),
                   let content = String(data: data, encoding: .utf8) else {
                 continue
@@ -347,33 +355,50 @@ final class LocalLogScanner {
             }
             sessions.append(sess)
         }
-        let localQuota = scanClaudeDesktopUsageHistory()
-        return (events, sessions, localQuota)
+        guard shouldContinue() else { return ([], [], nil, nil, false) }
+        let (localQuota, activeOrg) = scanClaudeDesktopUsageHistory(shouldContinue: shouldContinue)
+        guard shouldContinue() else { return ([], [], nil, nil, false) }
+        return (events, sessions, localQuota, activeOrg, true)
     }
 
     /// 讀取 Claude 桌面版寫在本機的 5 小時 (fh) 與每週 (sd) 額度快照（唯讀，僅在 Claude 桌面版執行時呼叫）
-    private func scanClaudeDesktopUsageHistory() -> ProviderQuotaSnapshot? {
+    private func scanClaudeDesktopUsageHistory(shouldContinue: () -> Bool) -> (ProviderQuotaSnapshot?, String?) {
+        guard shouldContinue() else { return (nil, nil) }
         let supportDir = "\(home)/Library/Application Support/Claude"
         let histPath = "\(supportDir)/plan-usage-history.json"
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: histPath)),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+
+        // 優先對應目前啟用的組織 ID（已知組織時嚴格隔離，不回退到其他組織樣本）
+        var activeOrg: String?
+        let cfgPath = "\(supportDir)/config.json"
+        if let cfgData = try? Data(contentsOf: URL(fileURLWithPath: cfgPath)),
+           let cfg = try? JSONSerialization.jsonObject(with: cfgData) as? [String: Any],
+           let rawOrg = cfg["lastActiveOrgUuid"] as? String, !rawOrg.isEmpty {
+            activeOrg = rawOrg
+        }
+
+        guard shouldContinue(),
+              let data = try? Data(contentsOf: URL(fileURLWithPath: histPath)) else {
+            return (nil, activeOrg)
+        }
+        return (Self.parseClaudeDesktopUsageHistory(data: data, activeOrg: activeOrg), activeOrg)
+    }
+
+    /// 嚴格依組織 ID 解析 Claude Desktop plan-usage-history.json（獨立純函式，便於單元測試）
+    static func parseClaudeDesktopUsageHistory(data: Data, activeOrg: String?, now: Date = Date()) -> ProviderQuotaSnapshot? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let samples = root["samples"] as? [[String: Any]],
               !samples.isEmpty else {
             return nil
         }
 
-        // 優先對應目前啟用的組織 ID
-        var activeOrg: String?
-        let cfgPath = "\(supportDir)/config.json"
-        if let cfgData = try? Data(contentsOf: URL(fileURLWithPath: cfgPath)),
-           let cfg = try? JSONSerialization.jsonObject(with: cfgData) as? [String: Any] {
-            activeOrg = cfg["lastActiveOrgUuid"] as? String
+        let matching: [[String: Any]]
+        if let org = activeOrg, !org.isEmpty {
+            // 已知目前組織 ID 時嚴格只讀該組織，絕不退回其他組織的舊數值
+            matching = samples.filter { ($0["org"] as? String) == org }
+            guard !matching.isEmpty else { return nil }
+        } else {
+            matching = samples
         }
-
-        let matching = activeOrg.flatMap { org in
-            let filtered = samples.filter { ($0["org"] as? String) == org }
-            return filtered.isEmpty ? nil : filtered
-        } ?? samples
 
         guard let latest = matching.max(by: { Self.int64Value($0["t"]) < Self.int64Value($1["t"]) }),
               let u = latest["u"] as? [String: Any] else {
@@ -381,7 +406,8 @@ final class LocalLogScanner {
         }
 
         let tsMs = Self.int64Value(latest["t"])
-        let observedAt = tsMs > 0 ? Date(timeIntervalSince1970: Double(tsMs) / 1000.0) : Date()
+        let observedAt = tsMs > 0 ? Date(timeIntervalSince1970: Double(tsMs) / 1000.0) : now
+        let resolvedOrg = (latest["org"] as? String) ?? activeOrg
 
         var windows: [QuotaWindow] = []
         if let fh = (u["fh"] as? NSNumber)?.doubleValue {
@@ -404,13 +430,14 @@ final class LocalLogScanner {
         }
         guard !windows.isEmpty else { return nil }
 
-        let ageSec = Date().timeIntervalSince(observedAt)
+        let ageSec = now.timeIntervalSince(observedAt)
         let isStale = ageSec > 3 * 3600
         let reason = isStale ? L("桌面版紀錄（\(Formatters.relativeTime(observedAt))）", "桌面版记录（\(Formatters.relativeTime(observedAt))）", "Desktop cache (\(Formatters.relativeTime(observedAt)))") : nil
 
         return ProviderQuotaSnapshot(
             provider: .claude,
             planLabel: "Desktop",
+            organizationId: resolvedOrg,
             windows: windows,
             updatedAt: observedAt,
             isStale: isStale,
@@ -637,11 +664,20 @@ final class LocalLogScanner {
         windows.sort { $0.windowMinutes < $1.windowMinutes }
         guard !windows.isEmpty else { return nil }
 
+        let now = Date()
         let plan = (rl["plan_type"] as? String)?.uppercased()
-        // 若最晚觀察時間超過 6 小時前，標註為上次會話紀錄
-        let ageSec = Date().timeIntervalSince(observedAt)
-        let isStale = ageSec > 6 * 3600
-        let reason = isStale ? L("讀取自上次 Codex 會話紀錄（\(Formatters.relativeTime(observedAt))）", "读取自上次 Codex 会话记录（\(Formatters.relativeTime(observedAt))）", "From last Codex session (\(Formatters.relativeTime(observedAt)))") : nil
+        // 若最晚觀察時間超過 6 小時前，或任一時間窗已超過重置時刻且無新會話，皆標記為過期
+        let ageSec = now.timeIntervalSince(observedAt)
+        let anyExpired = windows.contains { $0.isExpired(at: now) }
+        let isStale = ageSec > 6 * 3600 || anyExpired
+        let reason: String?
+        if anyExpired {
+            reason = L("部分額度視窗已過重置時間，等待新會話同步", "部分额度窗口已过重置时间，等待新会话同步", "Window reset passed; awaiting new session")
+        } else if isStale {
+            reason = L("讀取自上次 Codex 會話紀錄（\(Formatters.relativeTime(observedAt))）", "读取自上次 Codex 会话记录（\(Formatters.relativeTime(observedAt))）", "From last Codex session (\(Formatters.relativeTime(observedAt)))")
+        } else {
+            reason = nil
+        }
 
         return ProviderQuotaSnapshot(
             provider: .codex,
