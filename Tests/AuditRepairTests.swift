@@ -155,6 +155,10 @@ enum AuditRepairTests {
         precondition(!scanner.scanClaudeOnly(shouldContinue: { false }).completed)
         precondition(scanner.scanAll(includeClaude: false).events.allSatisfy { $0.provider != .claude })
         precondition(scanner.scanClaudeOnly().events.count == 1)
+        _ = try fixture(".claude/projects/project/subagent.jsonl", #"{"sessionId":"c","timestamp":"2026-01-03T12:00:00Z","requestId":"sub","message":{"model":"second-model","usage":{"output_tokens":31}}}"#)
+        let merged = scanner.scanClaudeOnly()
+        precondition(merged.sessions.count == 1 && merged.sessions[0].primaryModel == "second-model")
+        precondition(merged.sessions[0].outputTokens == 50 && merged.sessions[0].messageCount == 2)
     }
 
     private static func ranges(in tmp: URL) throws {

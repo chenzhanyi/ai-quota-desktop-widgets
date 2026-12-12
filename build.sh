@@ -220,6 +220,10 @@ if [[ "$INSTALL" -eq 1 ]]; then
     echo "❌ 等待舊版程序結束逾時，已中止安裝並保留現有版本：$TARGET" >&2
     exit 1
   fi
+  # LaunchServices can still refer to the exited process immediately after the swap (-600).
+  launch_replacement() {
+    /usr/bin/open "$TARGET" || /usr/bin/open -n "$TARGET"
+  }
   if [[ -d "$TARGET" ]]; then
     mv "$TARGET" "$BACKUP"
   fi
@@ -227,14 +231,14 @@ if [[ "$INSTALL" -eq 1 ]]; then
     echo "❌ 替換失敗，正在回復舊版..." >&2
     rm -rf "$STAGING"
     [[ -d "$BACKUP" ]] && mv "$BACKUP" "$TARGET"
-    [[ -d "$TARGET" ]] && open "$TARGET" >/dev/null 2>&1 || true
+    [[ -d "$TARGET" ]] && launch_replacement >/dev/null 2>&1 || true
     exit 1
   fi
   echo "==> 重新啟動「${APP_NAME}」..."
-  if ! open "$TARGET"; then
+  if ! launch_replacement; then
     echo "❌ 新版啟動失敗，正在自動回復舊版..." >&2
     rm -rf "$TARGET"
-    [[ -d "$BACKUP" ]] && mv "$BACKUP" "$TARGET" && open "$TARGET" >/dev/null 2>&1 || true
+    [[ -d "$BACKUP" ]] && mv "$BACKUP" "$TARGET" && launch_replacement >/dev/null 2>&1 || true
     exit 1
   fi
   rm -rf "$BACKUP"

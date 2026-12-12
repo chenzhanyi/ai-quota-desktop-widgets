@@ -186,21 +186,20 @@ final class LocalLogScanner: @unchecked Sendable {
         var requestIndices: [String: Int] = [:]
         var titles: [String: String] = [:]
 
-        var sessions: [String: SessionRecord] = [:]
+        var sessions: [String: SessionRangeAggregator.Totals] = [:]
 
         mutating func finish(workspace: String) {
             sessions.removeAll(keepingCapacity: true)
             for event in events {
                 let id = event.sessionId
-                var record = sessions[id] ?? SessionRecord(id: "claude-\(id)", provider: .claude,
-                    title: titles[id] ?? (workspace.isEmpty ? "Claude 會話 \(id.prefix(8))" : workspace),
-                    workspace: workspace, primaryModel: event.model, startedAt: event.timestamp, lastActivityAt: event.timestamp,
-                    messageCount: 0, inputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, outputTokens: 0)
-                record.addTokens(from: event)
-                record.messageCount += 1
-                record.startedAt = min(record.startedAt, event.timestamp)
-                record.lastActivityAt = max(record.lastActivityAt, event.timestamp)
-                sessions[id] = record
+                if sessions[id] == nil {
+                    var totals = SessionRangeAggregator.Totals(event: event, metadata: nil)
+                    totals.record.id = "claude-\(id)"
+                    totals.record.title = titles[id] ?? (workspace.isEmpty ? "Claude 會話 \(id.prefix(8))" : workspace)
+                    totals.record.workspace = workspace
+                    sessions[id] = totals
+                }
+                sessions[id]?.add(event)
             }
         }
 
@@ -240,7 +239,7 @@ final class LocalLogScanner: @unchecked Sendable {
         let paths = findFiles(under: "\(home)/.claude/projects", ext: "jsonl").sorted()
         claudeLogs.retain(Set(paths))
         var events: [TokenEventRecord] = []
-        var sessions: [String: SessionRecord] = [:]
+        var sessions: [String: SessionRangeAggregator.Totals] = [:]
         for path in paths {
             guard shouldContinue() else { return ([], [], nil, nil, false) }
             let url = URL(fileURLWithPath: path)
@@ -252,11 +251,8 @@ final class LocalLogScanner: @unchecked Sendable {
                 }) else { continue }
             for (id, session) in log.sessions {
                 if var existing = sessions[id] {
-                    existing.addTokens(from: session)
-                    existing.messageCount += session.messageCount
-                    existing.startedAt = min(existing.startedAt, session.startedAt)
-                    existing.lastActivityAt = max(existing.lastActivityAt, session.lastActivityAt)
-                    if existing.title.hasPrefix("Claude 會話"), let title = log.titles[id] { existing.title = title }
+                    existing.merge(session)
+                    if existing.record.title.hasPrefix("Claude 會話"), let title = log.titles[id] { existing.record.title = title }
                     sessions[id] = existing
                 } else {
                     sessions[id] = session
@@ -266,7 +262,7 @@ final class LocalLogScanner: @unchecked Sendable {
         }
         let (quota, org) = scanClaudeDesktopUsageHistory(shouldContinue: shouldContinue)
         guard shouldContinue() else { return ([], [], nil, nil, false) }
-        return (events, Array(sessions.values), quota, org, true)
+        return (events, sessions.values.map { $0.finish() }, quota, org, true)
     }
 
     /// 讀取 Claude 桌面版寫在本機的 5 小時 (fh) 與每週 (sd) 額度快照（唯讀，僅在 Claude 桌面版執行時呼叫）

@@ -140,6 +140,14 @@ enum SessionRangeAggregator {
             models[event.model, default: 0] += event.tokens(includeCacheRead: true)
         }
 
+        mutating func merge(_ other: Totals) {
+            record.addTokens(from: other.record)
+            record.messageCount += other.record.messageCount
+            record.startedAt = min(record.startedAt, other.record.startedAt)
+            record.lastActivityAt = max(record.lastActivityAt, other.record.lastActivityAt)
+            for (model, tokens) in other.models { models[model, default: 0] += tokens }
+        }
+
         func finish() -> SessionRecord {
             var result = record
             result.primaryModel = models.max { a, b in

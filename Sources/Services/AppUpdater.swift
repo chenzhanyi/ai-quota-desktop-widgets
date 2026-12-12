@@ -385,11 +385,14 @@ final class AppUpdater: ObservableObject {
             rm -rf "$STAGING" 2>/dev/null || true
             exit 1
           fi
+          launch_replacement() {
+            /usr/bin/open "$TARGET" || /usr/bin/open -n "$TARGET"
+          }
           if [ -e "$TARGET" ]; then
             if ! /bin/mv "$TARGET" "$BACKUP" 2>/dev/null; then
               log_err "Could not back up existing app bundle; update aborted."
               rm -rf "$STAGING" 2>/dev/null || true
-              /usr/bin/open "$TARGET" >/dev/null 2>&1 || true
+              launch_replacement >/dev/null 2>&1 || true
               exit 1
             fi
           fi
@@ -397,15 +400,15 @@ final class AppUpdater: ObservableObject {
             log_err "Atomic swap failed; restored previous version."
             rm -rf "$STAGING" 2>/dev/null || true
             [ -e "$BACKUP" ] && /bin/mv "$BACKUP" "$TARGET" 2>/dev/null || true
-            /usr/bin/open "$TARGET" >/dev/null 2>&1 || true
+            launch_replacement >/dev/null 2>&1 || true
             exit 1
           fi
           /usr/bin/xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
-          if ! /usr/bin/open "$TARGET" >/dev/null 2>&1; then
+          if ! launch_replacement >/dev/null 2>&1; then
             log_err "New version failed to launch; rolled back to previous version."
             rm -rf "$TARGET" 2>/dev/null || true
             [ -e "$BACKUP" ] && /bin/mv "$BACKUP" "$TARGET" 2>/dev/null || true
-            /usr/bin/open "$TARGET" >/dev/null 2>&1 || true
+            launch_replacement >/dev/null 2>&1 || true
             exit 1
           fi
           rm -rf "$BACKUP" 2>/dev/null || true
