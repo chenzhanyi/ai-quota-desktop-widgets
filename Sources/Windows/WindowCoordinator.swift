@@ -31,7 +31,7 @@ final class WindowCoordinator: NSObject {
 
         // 當資料更新時，讓大號自適應高度的小工具重新量測高度
         state.$events.combineLatest(state.$trafficSnapshot, state.$claudeQuota, state.$codexQuota)
-            .combineLatest(state.$antigravityQuota, state.$deepSeekSnapshot)
+            .combineLatest(state.$antigravityQuota, state.$deepSeekSnapshot, state.$claudeReadySnapshot)
             .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
             .sink { [weak self] _ in
                 self?.refreshLargeWidgetHeights()
@@ -90,6 +90,25 @@ final class WindowCoordinator: NSObject {
             menu.addItem(cl)
         }
 
+        if state.claudeReadySnapshot.isAvailable {
+            let cr = state.claudeReadySnapshot
+            let dot: String = {
+                switch cr.grade {
+                case .ready: return "🟢"
+                case .caution: return "🟡"
+                case .blocked: return "🔴"
+                case .unknown: return "⚪️"
+                }
+            }()
+            let crLine = NSMenuItem(
+                title: "\(dot) Claude Ready: \(cr.score) · \(cr.countryCode) (\(cr.ipCategory.shortLabel))",
+                action: #selector(menuCheckClaudeReady),
+                keyEquivalent: ""
+            )
+            crLine.target = self
+            menu.addItem(crLine)
+        }
+
         menu.addItem(.separator())
 
         let addItem = NSMenuItem(title: L("添加小工具…", "添加小组件…", "Add Widget…"), action: #selector(menuOpenGallery), keyEquivalent: "n")
@@ -121,6 +140,10 @@ final class WindowCoordinator: NSObject {
         refreshItem.target = self
         menu.addItem(refreshItem)
 
+        let crCheckItem = NSMenuItem(title: L("立即檢測 Claude Ready 環境", "立即检测 Claude Ready 环境", "Run Claude Ready Check"), action: #selector(menuCheckClaudeReady), keyEquivalent: "")
+        crCheckItem.target = self
+        menu.addItem(crCheckItem)
+
         let settingsItem = NSMenuItem(title: L("偏好設定與資料來源…", "偏好设置与数据来源…", "Settings & Data Sources…"), action: #selector(menuOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -145,6 +168,7 @@ final class WindowCoordinator: NSObject {
     @objc private func menuOpenDeepSeekSettings() { openSettings(tab: .deepseek) }
     @objc private func menuOpenTrafficSettings() { openSettings(tab: .traffic) }
     @objc private func menuRefreshAll() { Task { await state.refreshAll() } }
+    @objc private func menuCheckClaudeReady() { Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) } }
     @objc private func menuOpenSettings() { openSettings(tab: .general) }
     @objc private func menuOpenUpdate() {
         openSettings(tab: .update)

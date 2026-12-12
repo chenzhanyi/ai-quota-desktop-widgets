@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-No%20Xcode%20Required-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.4.1-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.5.0-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -38,6 +38,7 @@
 |---|---|---|
 | **Antigravity** | **Gemini / Claude & GPT** 4-way Weekly & 5h remaining quotas, reset countdowns, plus local 7-day / today tokens, active sessions & model share | Local logs + official `agy usage --json` |
 | **Claude** | **5h Limit**, **Weekly Limit**, per-model weekly limits (Opus / Sonnet / Fable), reset countdown, depletion pace & 7-day tokens.<br>**Safety rule**: pauses all reads & dims/freezes immediately when Claude Desktop quits | Local cache + optional read-only OAuth sync |
+| **Claude Ready** | **Local Network Safety Guard (Zero Third-Party Websites)**: 0–100 safety score, egress region compliance, Residential vs Datacenter ASN classification, Cloudflare shield probe, Web/API split-tunnel check, local IPv6/DNS leak check, egress drift sentinel & `NWPathMonitor` auto-check on network change | Direct `claude.ai` probes + standard DNS (Team Cymru / DNSBL) / RIR RDAP + local OS diagnostics |
 | **Codex** | **Plan-adaptive layout**: Plus shows **5h + Weekly** dual quota rows (matching Claude); Pro single-window mode adds a 7-day sparkline and three-part footer automatically | Local `~/.codex/sessions` + optional official sync |
 | **DeepSeek** | Total available balance (`CNY ¥` / `USD $`), **Top-up / Granted dual-color segmented gauge**, customizable low-balance alert, and a local **30-day daily spend chart** (tap any bar on Large for daily breakdown); also indexes **DeepSeek Harness** local sessions & tokens | Keychain key → `/user/balance` + local ledger & Harness logs |
 | **Grok Bot** | Shared Cursor **Premium Weekly Limit**, reset countdown, depletion estimate, **7-day daily activity chart**, and **Top Active Bots**; **adaptive Bonus Trial Credits** (auto-shown while active, auto-hidden once expired, depleted, or absent) | **100% Local Offline** read-only `sand-client-persistence` |
@@ -47,6 +48,14 @@
 ---
 
 ## Screenshots
+
+### Claude Ready Network Safety Guard (Local Standards · Zero Third-Party Websites)
+
+Probes `claude.ai/cdn-cgi/trace` and Cloudflare challenge headers directly, combined with standard DNS (Team Cymru ASN / DNSBL), local `getifaddrs` IPv6/TUN inspection, system DNS checks, and pinned egress drift detection with automatic `NWPathMonitor` re-checks on network switch.
+
+<p align="center">
+  <img src="docs/images/en/claude-ready-sizes.png" alt="Claude Ready Widget Sizes" width="88%" />
+</p>
 
 ### DeepSeek Balance & 30-Day Spend Trend
 
@@ -67,7 +76,7 @@ Reads local Grok Bot persistence blobs with zero network calls to show shared we
 ### Full Widget Matrix (Small `164×164` · Medium `344×164` · Large `344×Auto`)
 
 <details>
-<summary>Expand to view all 7 widgets × 3 sizes (21 cards)</summary>
+<summary>Expand to view all 8 widgets × 3 sizes (24 cards)</summary>
 <br/>
 <p align="center">
   <img src="docs/images/en/all-sizes.png" alt="All Widget Sizes" width="92%" />
@@ -135,6 +144,7 @@ Every source and network behavior is transparently documented inside **Settings 
 
 - **Antigravity**: Read-only `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` & `conversation_summaries.db`; runs `agy usage --json` only when enabled and installed.
 - **Claude**: Read-only `~/.claude/projects/**/*.jsonl` & `~/Library/Application Support/Claude/plan-usage-history.json`; queries official OAuth usage read-only only when enabled **and** Claude Desktop is running. **Immediately halts all reads when Claude closes.**
+- **Claude Ready**: Inspects local IPv6, DNS, proxy/TUN, shell env & timezone on-device with baseline history stored at `~/Library/Application Support/AIQuota/claude-ready-history.json`; zero third-party aggregator websites — probes only `claude.ai`, `api.anthropic.com`, `1.1.1.1`, `status.anthropic.com`, plus standard DNS & RIR RDAP.
 - **Codex**: Read-only `~/.codex/sessions/**/*.jsonl` (tokens & `rate_limits`); optional read-only official sync.
 - **DeepSeek**: Harness sessions & tokens read-only from `~/.dsh/sessions/` (supports `DSH_HOME`); API key stored in macOS Keychain (`com.local.aiquota.deepseek`) for read-only `GET https://api.deepseek.com/user/balance`; daily delta ledger stored locally at `~/Library/Application Support/AIQuota/deepseek-ledger.json`.
 - **Grok Bot**: 100% local read-only `~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob` (weekly cache, bot roster & transcripts). **Zero network requests; never reads credentials or cookies.**
@@ -145,7 +155,8 @@ Every source and network behavior is transparently documented inside **Settings 
 ## Developer Tests & Offscreen Screenshot Self-Check
 
 ```bash
-# Run local scanner & localization unit tests
+# Run local scanner, Claude Ready & localization unit tests
+swiftc -parse-as-library -framework Network Sources/Models/*.swift Sources/Services/{ClaudeReadyService,Formatters,Localization}.swift Tests/ClaudeReadyTests.swift -o /tmp/check-claudeready && /tmp/check-claudeready
 swiftc -parse-as-library Sources/Models/*.swift Sources/Services/{GrokBotScanner,Formatters,Localization}.swift Tests/GrokBotScannerTests.swift -o /tmp/check-grokbot && /tmp/check-grokbot
 swiftc -parse-as-library -lsqlite3 Sources/Models/*.swift Sources/Services/{DeepSeekHarnessScanner,GrokBotScanner,LocalLogScanner,Formatters,Localization}.swift Tests/DeepSeekHarnessScannerTests.swift -o /tmp/check-harness && /tmp/check-harness
 

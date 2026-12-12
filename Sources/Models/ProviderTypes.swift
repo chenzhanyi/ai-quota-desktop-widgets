@@ -4,6 +4,7 @@ import SwiftUI
 enum ProviderKind: String, CaseIterable, Codable, Identifiable {
     case antigravity
     case claude
+    case claudeReady = "claudeready"
     case codex
     case deepseek
     case grokbot
@@ -16,6 +17,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .antigravity: return "Antigravity"
         case .claude: return "Claude"
+        case .claudeReady: return "Claude Ready"
         case .codex: return "Codex"
         case .deepseek: return "DeepSeek"
         case .grokbot: return "Grok Bot"
@@ -28,6 +30,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .antigravity: return L("反重力", "反重力", "AGY")
         case .claude: return "Claude"
+        case .claudeReady: return "Ready"
         case .codex: return "Codex"
         case .deepseek: return "DeepSeek"
         case .grokbot: return "Grok Bot"
@@ -40,6 +43,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .antigravity: return L("四項模型剩餘額度與本機對話 Token", "四项模型剩余额度与本地对话 Token", "4 model quotas & local conversation tokens")
         case .claude: return L("5 小時／每週額度與近 7 天 Token", "5 小时／每周额度与近 7 天 Token", "5h & weekly limits with 7-day tokens")
+        case .claudeReady: return L("本地網路安全體檢、IP 純淨度與分流哨兵", "本地网络安全体检、IP 纯净度与分流哨兵", "Local network safety, IP purity & routing guard")
         case .codex: return L("額度視窗、消耗速度與近 7 天 Token", "额度窗口、消耗速度与近 7 天 Token", "Quota windows, pace & 7-day tokens")
         case .deepseek: return L("帳戶餘額、充值／贈送明細與近 30 天花費趨勢", "账户余额、充值／赠送明细与近 30 天花费趋势", "Account balance, top-up/granted & 30d spend")
         case .grokbot: return L("每週共用額度、加贈餘額與近 7 天互動趨勢（純本機）", "每周共用额度、赠送余额与近 7 天互动趋势（纯本地）", "Shared weekly quota & 7d bot activity (local)")
@@ -53,6 +57,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .antigravity: return Color(hex: 0x4285F4)
         case .claude: return Color(hex: 0xD97757)
+        case .claudeReady: return Color(hex: 0x10B981)
         case .codex: return Color(hex: 0x10A37F)
         case .deepseek: return Color(hex: 0x4D6BFE)
         case .grokbot: return Color(hex: 0xE2E8F0)
@@ -64,7 +69,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
     var isAIProvider: Bool {
         switch self {
         case .antigravity, .claude, .codex, .deepseek: return true
-        case .grokbot, .traffic, .overview: return false
+        case .claudeReady, .grokbot, .traffic, .overview: return false
         }
     }
 
@@ -238,6 +243,10 @@ struct AppSettings: Codable, Equatable {
     var updateRepoURL: String = "https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
     /// 啟動時自動檢查線上倉庫是否有新版本
     var autoCheckUpdatesOnLaunch: Bool = true
+    /// 網路切換時自動執行 Claude Ready 安全體檢
+    var claudeReadyAutoCheckOnNetworkChange: Bool = true
+    /// Claude Ready 偵測到高危地區或出口漂移時發送 macOS 通知
+    var claudeReadyNotifyOnRisk: Bool = true
     /// 流量查詢連結清單
     var trafficLinks: [TrafficLinkConfig] = []
     /// 目前預設選用的流量連結 ID
@@ -250,7 +259,7 @@ struct AppSettings: Codable, Equatable {
     var widgets: [WidgetInstance] = []
 
     enum CodingKeys: String, CodingKey {
-        case language, allowOfficialQuotaFetch, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, trafficLinks, selectedTrafficLinkId, deepSeekAccounts, selectedDeepSeekAccountId, widgets
+        case language, allowOfficialQuotaFetch, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, claudeReadyAutoCheckOnNetworkChange, claudeReadyNotifyOnRisk, trafficLinks, selectedTrafficLinkId, deepSeekAccounts, selectedDeepSeekAccountId, widgets
     }
 
     init() {}
@@ -266,6 +275,8 @@ struct AppSettings: Codable, Equatable {
         widgetMaterial = try c.decodeIfPresent(WidgetMaterialStyle.self, forKey: .widgetMaterial) ?? .liquidGlass
         updateRepoURL = try c.decodeIfPresent(String.self, forKey: .updateRepoURL) ?? "https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
         autoCheckUpdatesOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoCheckUpdatesOnLaunch) ?? true
+        claudeReadyAutoCheckOnNetworkChange = try c.decodeIfPresent(Bool.self, forKey: .claudeReadyAutoCheckOnNetworkChange) ?? true
+        claudeReadyNotifyOnRisk = try c.decodeIfPresent(Bool.self, forKey: .claudeReadyNotifyOnRisk) ?? true
         trafficLinks = try c.decodeIfPresent([TrafficLinkConfig].self, forKey: .trafficLinks) ?? []
         selectedTrafficLinkId = try c.decodeIfPresent(UUID.self, forKey: .selectedTrafficLinkId)
         deepSeekAccounts = try c.decodeIfPresent([DeepSeekAccountConfig].self, forKey: .deepSeekAccounts) ?? []

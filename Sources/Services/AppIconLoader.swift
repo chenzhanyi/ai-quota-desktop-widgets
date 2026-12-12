@@ -40,7 +40,7 @@ final class AppIconLoader {
                 "/Applications/Grok Bot.app",
                 "\(NSHomeDirectory())/Applications/Grok Bot.app"
             ])
-        case .traffic, .overview:
+        case .claudeReady, .traffic, .overview:
             img = nil
         }
         if let img {
@@ -167,6 +167,7 @@ struct ProviderIconView: View {
         switch provider {
         case .antigravity: return "sparkles"
         case .claude: return "sun.max.fill"
+        case .claudeReady: return "checkmark.shield.fill"
         case .codex: return "terminal.fill"
         case .deepseek: return "water.waves"
         case .grokbot: return "bubble.left.and.text.bubble.right.fill"

@@ -419,6 +419,53 @@ struct SettingsView: View {
                 }
             }
 
+            settingsCard(title: L("Claude Ready 安全哨兵", "Claude Ready 安全哨兵", "Claude Ready Guard")) {
+                Toggle(isOn: Binding(
+                    get: { state.settings.claudeReadyAutoCheckOnNetworkChange },
+                    set: { newVal in
+                        state.settings.claudeReadyAutoCheckOnNetworkChange = newVal
+                        state.saveSettings()
+                        state.updateClaudeReadyNetworkMonitor()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("切換網路或代理節點時自動重新檢測", "切换网络或代理节点时自动重新检测", "Auto-check when network or proxy changes"))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Text(L("透過系統 NWPathMonitor 監聽網路異動，僅於切網時輕量自檢，平時不額外發送請求。", "通过系统 NWPathMonitor 监听网络变动，仅在切网时轻量自检，平时不额外发送请求。", "Uses native NWPathMonitor to run a lightweight check only after network switches."))
+                            .font(.system(size: 11))
+                            .foregroundColor(HUDTheme.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 12)
+                }
+                .toggleStyle(.switch)
+
+                Divider().background(HUDTheme.subtleDivider)
+
+                Toggle(isOn: Binding(
+                    get: { state.settings.claudeReadyNotifyOnRisk },
+                    set: { newVal in
+                        state.settings.claudeReadyNotifyOnRisk = newVal
+                        state.saveSettings()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("出口漂移或落入受限地區時發送系統通知", "出口漂移或落入受限地区时发送系统通知", "Notify on restricted egress or country drift"))
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Text(L("偵測到受限國家、Cloudflare 攔截或跨國出口漂移時，第一時間透過 macOS 通知提醒。", "检测到受限国家、Cloudflare 拦截或跨国出口漂移时，第一时间通过 macOS 通知提醒。", "Sends a macOS alert when egress hits a blocked region, CF shield, or country drift."))
+                            .font(.system(size: 11))
+                            .foregroundColor(HUDTheme.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 12)
+                }
+                .toggleStyle(.switch)
+            }
+
             settingsCard(title: L("桌面互動說明", "桌面交互说明", "Desktop Tips")) {
                 VStack(alignment: .leading, spacing: 6) {
                     bullet(L("直接按住桌面小工具即可拖曳；靠近其他小工具（保留 16 pt 縫隙）或螢幕邊緣時自動磁吸對齊並輕震觸控板。", "直接按住桌面小组件即可拖拽；靠近其他小组件（保留 16 pt 缝隙）或屏幕边缘时自动磁吸对齐并轻震触控板。", "Drag any desktop widget directly; it snaps cleanly to edges and neighbors (16 pt gap) with haptic feedback."))
@@ -1013,6 +1060,18 @@ struct SettingsView: View {
                 localNote: L("本機統計對話 Token，並於離線或 OAuth 過期時自動讀取桌面版 plan-usage-history.json 作為 5 小時與每週限額備援。", "本地统计对话 Token，并在离线或 OAuth 过期时自动读取桌面版 plan-usage-history.json 作为 5 小时与每周限额备用。", "Counts local tokens and reads desktop plan-usage-history.json as an offline fallback for 5h/weekly quotas."),
                 networkNote: L("僅在開啟官方額度授權且 Claude 桌面版執行中時，唯讀讀取鑰匙圈憑證查詢官方 OAuth 用量介面，取得精確重置倒數與各模型週限額。", "仅在开启官方额度授权且 Claude 桌面版运行中时，只读读取钥匙串凭证查询官方 OAuth 用量接口，获取精确重置倒计时与各模型周限额。", "When opted-in and Claude Desktop is open, reads Keychain OAuth token to fetch reset times & per-model limits."),
                 privacyNote: L("特別安全規矩：Claude 桌面版一關閉即刻停止一切檔案與網路讀取，畫面凍結變暗，重開後才自動恢復。", "特别安全规则：Claude 桌面版一关闭立刻停止一切文件与网络读取，画面冻结变暗，重开后才自动恢复。", "Safety rule: Immediately halts all reads and freezes/dims the card the moment Claude Desktop quits.")
+            )
+        case .claudeReady:
+            return SourceDetailSpec(
+                modeBadge: L("標準協議", "标准协议", "Standards"),
+                modeColor: Color(hex: 0x10B981),
+                localPaths: [
+                    "~/Library/Application Support/AIQuota/claude-ready-history.json",
+                    L("本機系統介面（getifaddrs / CFNetwork / scutil --dns / TimeZone）", "本机系统接口（getifaddrs / CFNetwork / scutil --dns / TimeZone）", "Local OS probes (getifaddrs / CFNetwork / scutil / TimeZone)")
+                ],
+                localNote: L("本機直接檢查公網 IPv6、系統 DNS、代理／TUN、終端環境變數與系統時區，並於本機內嵌受限地區與機房 ASN 規則庫及歷史出口基準。", "本地直接检查公网 IPv6、系统 DNS、代理／TUN、终端环境变量与系统时区，并在本地内嵌受限地区与机房 ASN 规则库及历史出口基准。", "Locally inspects IPv6, system DNS, proxy/TUN, shell env & timezone against a built-in region/datacenter ASN ruleset and local egress baseline."),
+                networkNote: L("不依賴任何第三方商業檢測站：僅直測 claude.ai/cdn-cgi/trace、1.1.1.1/cdn-cgi/trace、api.anthropic.com、status.anthropic.com，並以標準 DNS（Team Cymru ASN / DNSBL）與官方 RIR RDAP 辨識歸屬。", "不依赖任何第三方商业检测站：仅直测 claude.ai/cdn-cgi/trace、1.1.1.1/cdn-cgi/trace、api.anthropic.com、status.anthropic.com，并以标准 DNS（Team Cymru ASN / DNSBL）与官方 RIR RDAP 识别归属。", "Zero third-party aggregator websites: probes claude.ai/cdn-cgi/trace, 1.1.1.1/cdn-cgi/trace, api.anthropic.com, status.anthropic.com, plus standard DNS (Team Cymru / DNSBL) & RIR RDAP."),
+                privacyNote: L("完全不讀取也不上傳任何 Claude 帳號憑證或 Cookie；出口歷史僅儲存在本機 Application Support。", "完全不读取也不上传任何 Claude 账号凭证或 Cookie；出口历史仅存储在本地 Application Support。", "Never reads or sends Claude credentials or cookies; egress history stays strictly local.")
             )
         case .codex:
             return SourceDetailSpec(

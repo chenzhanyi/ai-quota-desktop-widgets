@@ -15,6 +15,7 @@ final class AppState: ObservableObject {
     @Published var sessions: [SessionRecord] = []
     @Published var antigravityQuota: AntigravityQuotaSnapshot = AntigravityQuotaSnapshot()
     @Published var claudeQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .claude)
+    @Published var claudeReadySnapshot: ClaudeReadySnapshot = ClaudeReadySnapshot()
     @Published var codexQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .codex)
     @Published var deepSeekSnapshot: DeepSeekSnapshot = DeepSeekSnapshot()
     @Published var grokBotSnapshot: GrokBotSnapshot = GrokBotSnapshot()
@@ -35,6 +36,7 @@ final class AppState: ObservableObject {
     private let quotaFetcher = QuotaFetcher()
     private let trafficFetcher = TrafficFetcher()
     private let deepSeekService: DeepSeekService
+    private let claudeReadyService = ClaudeReadyService()
     private var refreshTimer: Timer?
     private var workspaceObservers: [NSObjectProtocol] = []
 
@@ -64,6 +66,7 @@ final class AppState: ObservableObject {
         }
         if !ephemeralShotMode {
             setupClaudeWorkspaceMonitor()
+            updateClaudeReadyNetworkMonitor()
             restartTimer()
             if settings.autoCheckUpdatesOnLaunch {
                 let repo = settings.updateRepoURL
@@ -76,6 +79,7 @@ final class AppState: ObservableObject {
 
     deinit {
         refreshTimer?.invalidate()
+        claudeReadyService.stopNetworkMonitor()
         for obs in workspaceObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
         }
@@ -177,6 +181,7 @@ final class AppState: ObservableObject {
         sessions = demo.sessions
         antigravityQuota = demo.antigravityQuota
         claudeQuota = demo.claudeQuota
+        claudeReadySnapshot = demo.claudeReady
         codexQuota = demo.codexQuota
         deepSeekSnapshot = demo.deepSeek
         grokBotSnapshot = demo.grokBot
@@ -272,10 +277,74 @@ final class AppState: ObservableObject {
             }
         }
 
-        // 3. DeepSeek 餘額與流量查詢
+        // 3. DeepSeek 餘額、流量與 Claude Ready（僅在已擺放小工具時隨自動刷新同步）
+        let hasClaudeReadyWidget = settings.widgets.contains(where: { $0.provider == .claudeReady })
         async let dsTask: Void = refreshDeepSeekOnly()
         async let trTask: Void = refreshTrafficOnly()
-        _ = await (dsTask, trTask)
+        async let crTask: Void = hasClaudeReadyWidget ? refreshClaudeReadyOnly(triggeredByNetworkChange: false) : ()
+        _ = await (dsTask, trTask, crTask)
+    }
+
+    // MARK: - Claude Ready Local Network Safety Check
+
+    func updateClaudeReadyNetworkMonitor() {
+        guard !isEphemeralShotMode else { return }
+        if settings.claudeReadyAutoCheckOnNetworkChange {
+            claudeReadyService.startNetworkMonitor { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isDemoDataMode else { return }
+                    let hasWidget = self.settings.widgets.contains(where: { $0.provider == .claudeReady })
+                    guard hasWidget || self.claudeReadySnapshot.isAvailable else { return }
+                    await self.refreshClaudeReadyOnly(triggeredByNetworkChange: true)
+                }
+            }
+        } else {
+            claudeReadyService.stopNetworkMonitor()
+        }
+    }
+
+    func refreshClaudeReadyOnly(triggeredByNetworkChange: Bool = false) async {
+        guard !isDemoDataMode else { return }
+        guard !claudeReadySnapshot.isChecking else { return }
+        let prevGrade = claudeReadySnapshot.grade
+        let prevCountry = claudeReadySnapshot.countryCode
+        claudeReadySnapshot.isChecking = true
+
+        let result = await claudeReadyService.runCheck()
+        claudeReadySnapshot = result
+
+        // 若開啟高危提醒，且切網後進入高危或發生跨國出口漂移，發送 macOS 系統通知
+        if settings.claudeReadyNotifyOnRisk && !isEphemeralShotMode {
+            let becameBlocked = result.grade == .blocked && prevGrade != .blocked
+            let countryDrifted = triggeredByNetworkChange && result.driftDetected && !prevCountry.isEmpty && prevCountry != result.countryCode
+            if becameBlocked {
+                ClaudeReadyService.sendRiskNotification(
+                    title: L("Claude Ready · 高危網路警示", "Claude Ready · 高危网络预警", "Claude Ready · High-Risk Network"),
+                    body: L(
+                        "目前出口（\(result.countryCode.isEmpty ? "無法連線" : result.countryCode)）不適合執行 Claude，請先檢查節點再開啟。",
+                        "当前出口（\(result.countryCode.isEmpty ? "无法连接" : result.countryCode)）不适合运行 Claude，请先检查节点再打开。",
+                        "Current egress (\(result.countryCode.isEmpty ? "unreachable" : result.countryCode)) is unsafe for Claude. Check your proxy before opening."
+                    )
+                )
+            } else if countryDrifted {
+                ClaudeReadyService.sendRiskNotification(
+                    title: L("Claude Ready · 出口已漂移", "Claude Ready · 出口已漂移", "Claude Ready · Egress Drifted"),
+                    body: L(
+                        "出口國家已由 \(prevCountry) 切換為 \(result.countryCode)（\(result.ipCategory.shortLabel)），評分 \(result.score)。",
+                        "出口国家已由 \(prevCountry) 切换为 \(result.countryCode)（\(result.ipCategory.shortLabel)），评分 \(result.score)。",
+                        "Egress switched from \(prevCountry) to \(result.countryCode) (\(result.ipCategory.shortLabel)), score \(result.score)."
+                    )
+                )
+            }
+        }
+    }
+
+    func pinClaudeReadyBaseline() {
+        claudeReadySnapshot = claudeReadyService.pinBaseline(from: claudeReadySnapshot)
+    }
+
+    func clearClaudeReadyBaseline() {
+        claudeReadySnapshot = claudeReadyService.clearPinnedBaseline(from: claudeReadySnapshot)
     }
 
     func refreshClaudeOnly() async {
@@ -372,6 +441,9 @@ final class AppState: ObservableObject {
         // 非同步排程更新桌面視窗，避免在 SwiftUI 按鈕點擊 transaction 內重入建立 NSHostingView 導致點擊鎖死
         DispatchQueue.main.async { [weak self] in
             self?.onWidgetsChanged?(targetScreenIndex)
+        }
+        if provider == .claudeReady && !claudeReadySnapshot.isAvailable && !isDemoDataMode && !isEphemeralShotMode {
+            Task { await refreshClaudeReadyOnly(triggeredByNetworkChange: false) }
         }
     }
 

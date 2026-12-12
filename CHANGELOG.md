@@ -1,5 +1,17 @@
 # 更新日誌 (Changelog)
 
+## v1.5.0 (2026-12-12)
+
+### 新增功能
+- **全新第 8 款獨立桌面小工具「Claude Ready」（小／中／大三尺寸 + 詳情彈窗，不依賴第三方檢測網站）**：
+  - **純標準協議＋本機系統診斷**：直接探測 `claude.ai/cdn-cgi/trace`（實測 Claude 分流後真實出口）、`claude.ai/`（檢驗 `cf-mitigated` Cloudflare 驗證盾）、`api.anthropic.com`、`1.1.1.1/cdn-cgi/trace`（分流一致性對比）、`status.anthropic.com`（官方服務狀態），並透過標準 DNS（Team Cymru `origin.asn.cymru.com` + Spamhaus/DroneBL DNSBL，自動過濾 `127.255.255.*` 解析器錯誤碼防誤報）與官方 RIR RDAP 辨識 ASN 與機房／住宅屬性。
+  - **100% 本機系統檢查**：透過原生 `getifaddrs()`、`CFNetworkCopySystemProxySettings()`、`scutil --dns` 與 `TimeZone` 檢查公網 IPv6 洩漏、國內直連 DNS、系統代理／TUN／終端代理變數一致性與系統時區。
+  - **出口漂移哨兵＆安全基準鎖定**：本機記錄最近 30 筆出口歷史（`claude-ready-history.json`），支援一鍵「設為安全基準」，偵測跨國漂移、高頻跳轉或住宅降級至機房。
+  - **`NWPathMonitor` 切網自動巡檢＋高危系統通知**：切換 Wi-Fi 或代理節點後自動輕量體檢，落入受限地區、觸發 Cloudflare 盾或跨國漂移時第一時間透過 macOS 通知提醒（可於偏好設定開關）。
+  - 內建三語即時渲染與完整單元測試（`Tests/ClaudeReadyTests.swift`），`QUOTA_SHOT` 新增 `sizes=claudeready` 與 `do=claudereadyrisk`／`claudereadycaution` 情境模擬。
+
+---
+
 ## v1.4.1 (2026-12-12)
 
 ### 新增功能

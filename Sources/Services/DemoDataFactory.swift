@@ -6,6 +6,7 @@ enum DemoDataFactory {
         var sessions: [SessionRecord]
         var antigravityQuota: AntigravityQuotaSnapshot
         var claudeQuota: ProviderQuotaSnapshot
+        var claudeReady: ClaudeReadySnapshot
         var codexQuota: ProviderQuotaSnapshot
         var deepSeek: DeepSeekSnapshot
         var grokBot: GrokBotSnapshot
@@ -333,11 +334,57 @@ enum DemoDataFactory {
             statusNote: nil
         )
 
+        let crHistory: [ClaudeReadyEgressRecord] = [
+            ClaudeReadyEgressRecord(
+                timestamp: now.addingTimeInterval(-300),
+                ip: "73.162.48.109",
+                countryCode: "US",
+                colo: "SJC",
+                asn: "AS7922",
+                orgName: "Comcast Cable Communications",
+                category: .residentialISP
+            ),
+            ClaudeReadyEgressRecord(
+                timestamp: now.addingTimeInterval(-6 * 3600),
+                ip: "73.162.48.109",
+                countryCode: "US",
+                colo: "SJC",
+                asn: "AS7922",
+                orgName: "Comcast Cable Communications",
+                category: .residentialISP
+            ),
+        ]
+        var crInput = ClaudeReadyProbeInput()
+        crInput.egressIP = "73.162.48.109"
+        crInput.countryCode = "US"
+        crInput.colo = "SJC"
+        crInput.claudeLatencyMs = 82
+        crInput.claudeHTTPStatus = 200
+        crInput.cfChallenged = false
+        crInput.apiReachable = true
+        crInput.apiLatencyMs = 76
+        crInput.generalEgressIP = "73.162.48.109"
+        crInput.generalCountryCode = "US"
+        crInput.asn = "AS7922"
+        crInput.orgName = "Comcast Cable"
+        crInput.tunActive = true
+        crInput.proxySummary = "TUN"
+        crInput.systemTimeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        crInput.anthropicStatusIndicator = "none"
+        crInput.anthropicStatusDescription = "All Systems Operational"
+        let claudeReady = ClaudeReadyEvaluator.evaluate(
+            input: crInput,
+            history: crHistory,
+            pinnedBaseline: crHistory.first,
+            now: now
+        )
+
         return Bundle(
             events: events,
             sessions: sessions,
             antigravityQuota: agyQuota,
             claudeQuota: claudeQuota,
+            claudeReady: claudeReady,
             codexQuota: codexQuota,
             deepSeek: deepSeek,
             grokBot: grokBot,

@@ -140,6 +140,70 @@ enum ShotRunner {
                 state.grokBotSnapshot.trialCreditsRemainingCents = nil
                 state.grokBotSnapshot.trialCreditsTotalCents = nil
                 state.grokBotSnapshot.trialCreditsExpiresAt = nil
+            case "claudereadyrisk":
+                // 模擬高危情境：出口漂移至受限地區 HK + 機房 ASN + 觸發 Cloudflare 盾
+                let now = Date()
+                let base = ClaudeReadyEgressRecord(
+                    timestamp: now.addingTimeInterval(-3600),
+                    ip: "73.162.48.109",
+                    countryCode: "US",
+                    colo: "SJC",
+                    asn: "AS7922",
+                    orgName: "Comcast Cable",
+                    category: .residentialISP
+                )
+                var inp = ClaudeReadyProbeInput()
+                inp.egressIP = "47.242.88.14"
+                inp.countryCode = "HK"
+                inp.colo = "HKG"
+                inp.claudeLatencyMs = 46
+                inp.claudeHTTPStatus = 403
+                inp.cfChallenged = true
+                inp.apiReachable = true
+                inp.apiLatencyMs = 52
+                inp.generalEgressIP = "1.1.1.1"
+                inp.generalCountryCode = "SG"
+                inp.asn = "AS45102"
+                inp.orgName = "Alibaba Cloud"
+                inp.ipv6Addresses = ["2408:8207:1234::1"]
+                inp.systemDNSServers = ["223.5.5.5"]
+                inp.systemProxyEnabled = true
+                inp.tunActive = false
+                inp.shellProxyConfigured = false
+                inp.proxySummary = "HTTP 127.0.0.1:7890"
+                inp.anthropicStatusIndicator = "none"
+                state.claudeReadySnapshot = ClaudeReadyEvaluator.evaluate(
+                    input: inp,
+                    history: [base],
+                    pinnedBaseline: base,
+                    now: now
+                )
+            case "claudereadycaution":
+                // 模擬謹慎情境：US 機房 VPS + IPv6 開啟
+                let now = Date()
+                var inp = ClaudeReadyProbeInput()
+                inp.egressIP = "142.93.120.44"
+                inp.countryCode = "US"
+                inp.colo = "SJC"
+                inp.claudeLatencyMs = 118
+                inp.claudeHTTPStatus = 200
+                inp.cfChallenged = false
+                inp.apiReachable = true
+                inp.apiLatencyMs = 112
+                inp.generalEgressIP = "142.93.120.44"
+                inp.generalCountryCode = "US"
+                inp.asn = "AS14061"
+                inp.orgName = "DigitalOcean, LLC"
+                inp.ipv6Addresses = ["240e:390::42"]
+                inp.tunActive = true
+                inp.proxySummary = "TUN"
+                inp.anthropicStatusIndicator = "none"
+                state.claudeReadySnapshot = ClaudeReadyEvaluator.evaluate(
+                    input: inp,
+                    history: [],
+                    pinnedBaseline: nil,
+                    now: now
+                )
             case "codexplus":
                 // 模擬 Codex Plus：同時回傳 5 小時與每週兩個限額視窗
                 let now = Date()

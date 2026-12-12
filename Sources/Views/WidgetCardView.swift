@@ -110,6 +110,8 @@ struct WidgetCardView: View {
             antigravityBody
         case .claude:
             claudeBody
+        case .claudeReady:
+            claudeReadyBody
         case .codex:
             codexBody
         case .deepseek:
@@ -170,7 +172,15 @@ struct WidgetCardView: View {
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundColor(HUDTheme.textMuted)
                 } else {
-                    Button(action: { Task { await state.refreshAll() } }) {
+                    Button(action: {
+                        Task {
+                            if instance.provider == .claudeReady {
+                                await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false)
+                            } else {
+                                await state.refreshAll()
+                            }
+                        }
+                    }) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundColor(HUDTheme.textMuted)
@@ -1968,6 +1978,335 @@ struct WidgetCardView: View {
                 Text(est)
                     .font(.system(size: 9.5))
                     .foregroundColor(HUDTheme.textSecondary)
+            }
+        }
+    }
+
+    // MARK: - 2B. Claude Ready (Local Network Safety Guard)
+
+    @ViewBuilder
+    private var claudeReadyBody: some View {
+        let cr = state.claudeReadySnapshot
+        let accent = cr.grade.tintColor
+
+        switch instance.size {
+        case .small:
+            VStack(alignment: .leading, spacing: 0) {
+                cardHeader(
+                    title: "Claude",
+                    badge: cr.isChecking ? L("檢測中", "检测中", "Scan") : cr.grade.badgeLabel,
+                    badgeColor: accent
+                )
+                if cr.isAvailable {
+                    Spacer(minLength: 6)
+                    Text(L("環境安全評分", "环境安全评分", "Safety Score"))
+                        .font(.system(size: 10))
+                        .foregroundColor(HUDTheme.textSecondary)
+                        .lineLimit(1)
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text("\(cr.score)")
+                            .font(.system(size: 25, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundColor(cr.grade == .ready ? HUDTheme.textPrimary : accent)
+                        Text("/100")
+                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                            .foregroundColor(HUDTheme.textMuted)
+                    }
+                    .padding(.top, 1)
+                    .padding(.bottom, 5)
+
+                    claudeReadyHealthBar(score: cr.score, color: accent, segments: 12, height: 6)
+
+                    Spacer(minLength: 6)
+
+                    HStack(spacing: 4) {
+                        Text("\(cr.countryCode) · \(cr.ipCategory.shortLabel)")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Spacer(minLength: 2)
+                        if let ms = cr.claudeLatencyMs {
+                            Text("\(ms)ms")
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .foregroundColor(HUDTheme.textPrimary)
+                        }
+                    }
+
+                    Spacer(minLength: 6)
+                    let leftFoot = cr.colo.isEmpty ? cr.maskedEgressIP : "CF \(cr.colo)"
+                    let rightFoot: String = {
+                        if cr.grade == .blocked {
+                            return cr.cfChallenged ? L("命中驗證盾", "命中验证盾", "CF Shield") : L("受限地區", "受限地区", "Blocked")
+                        }
+                        return cr.driftDetected ? L("出口漂移", "出口漂移", "Drifted") : L("出口穩定", "出口稳定", "Stable")
+                    }()
+                    cardFooter(left: leftFoot, right: rightFoot)
+                } else {
+                    Spacer(minLength: 8)
+                    Text(cr.isChecking ? L("檢測中…", "检测中…", "Checking…") : L("尚未檢測", "尚未检测", "Not Checked"))
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundColor(HUDTheme.textPrimary)
+                    Text(L("本機標準協議檢測 Claude 安全環境", "本地标准协议检测 Claude 安全环境", "Local standard probes for Claude safety"))
+                        .font(.system(size: 9.5))
+                        .foregroundColor(HUDTheme.textMuted)
+                        .padding(.top, 3)
+                    Spacer(minLength: 8)
+                    if !isPreview {
+                        Button(L("立即檢測", "立即检测", "Run Check")) {
+                            Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(ProviderKind.claudeReady.brandColor)
+                        .controlSize(.mini)
+                    } else {
+                        cardFooter(left: L("本機檢測", "本地检测", "Local"), right: "—")
+                    }
+                }
+            }
+            .padding(14)
+
+        case .medium:
+            VStack(alignment: .leading, spacing: 0) {
+                cardHeader(
+                    title: "Claude Ready",
+                    badge: cr.isChecking ? L("檢測中", "检测中", "Scanning") : cr.grade.badgeLabel,
+                    badgeColor: accent,
+                    trailingText: headerTimeString(cr.checkedAt),
+                    showRefresh: true
+                )
+                if cr.isAvailable {
+                    Spacer(minLength: 8)
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                                Text("\(cr.score)")
+                                    .font(.system(size: 27, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundColor(cr.grade == .ready ? HUDTheme.textPrimary : accent)
+                                Text("/100")
+                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                    .foregroundColor(HUDTheme.textMuted)
+                            }
+                            Text("\(cr.countryCode) · \(cr.ipCategory.shortLabel)")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(HUDTheme.textPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            HStack(spacing: 4) {
+                                if !cr.colo.isEmpty {
+                                    Text("CF \(cr.colo)")
+                                }
+                                if let ms = cr.claudeLatencyMs {
+                                    Text("· \(ms)ms")
+                                }
+                            }
+                            .font(.system(size: 9.5).monospacedDigit())
+                            .foregroundColor(HUDTheme.textMuted)
+                            .lineLimit(1)
+                        }
+                        .frame(width: 108, alignment: .leading)
+
+                        // 2×3 核心檢項狀態膠囊網格
+                        let gridCols = [
+                            GridItem(.flexible(), spacing: 5),
+                            GridItem(.flexible(), spacing: 5)
+                        ]
+                        LazyVGrid(columns: gridCols, spacing: 5) {
+                            ForEach(cr.coreChecks6) { item in
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(item.status.tintColor)
+                                        .frame(width: 6, height: 6)
+                                    Text(item.shortTitle)
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundColor(item.status == .fail ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 5)
+                                .background(innerBlockFill)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .stroke(
+                                            item.status == .fail
+                                                ? HUDTheme.dangerRed.opacity(0.4)
+                                                : (item.status == .warn ? Color(hex: 0xF59E0B).opacity(0.35) : Color.white.opacity(0.06)),
+                                            lineWidth: 0.6
+                                        )
+                                )
+                            }
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    let leftFoot = "\(cr.maskedEgressIP) · \(cr.compactOrgLine)"
+                    let rightFoot: String = {
+                        if cr.anthropicStatusIndicator == "none" {
+                            return L("官方正常", "官方正常", "Anthropic OK")
+                        }
+                        return cr.grade.fullLabel
+                    }()
+                    cardFooter(left: leftFoot, right: rightFoot)
+                } else {
+                    Spacer(minLength: 8)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(cr.isChecking ? L("正在進行 Claude 安全環境體檢…", "正在进行 Claude 安全环境体检…", "Running Claude Ready Check…") : L("點擊開始 Claude 網路安全體檢", "点击开始 Claude 网络安全体检", "Ready to Check Claude Network Safety"))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(HUDTheme.textPrimary)
+                            Text(L("直測 claude.ai 出口地區、CF 驗證盾、分流一致性、標準 DNS 歸屬與本機 IPv6/DNS 防洩漏。", "直测 claude.ai 出口地区、CF 验证盾、分流一致性、标准 DNS 归属与本机 IPv6/DNS 防泄露。", "Probes claude.ai egress, CF shield, split routing, DNS ASN/DNSBL & local IPv6/DNS."))
+                                .font(.system(size: 10))
+                                .foregroundColor(HUDTheme.textSecondary)
+                        }
+                        Spacer(minLength: 4)
+                        if !isPreview {
+                            Button(L("立即檢測", "立即检测", "Check")) {
+                                Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(ProviderKind.claudeReady.brandColor)
+                            .controlSize(.small)
+                            .disabled(cr.isChecking)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                }
+            }
+            .padding(14)
+
+        case .large:
+            VStack(alignment: .leading, spacing: 10) {
+                cardHeader(
+                    title: "Claude Ready",
+                    badge: cr.isChecking ? L("檢測中", "检测中", "Scanning") : cr.grade.badgeLabel,
+                    badgeColor: accent,
+                    trailingText: headerTimeString(cr.checkedAt),
+                    showRefresh: true
+                )
+
+                if cr.isAvailable {
+                    // Hero 評分列
+                    HStack(alignment: .bottom, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(cr.grade.fullLabel)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(accent)
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text("\(cr.score)")
+                                    .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundColor(cr.grade == .ready ? HUDTheme.textPrimary : accent)
+                                Text("/ 100")
+                                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                    .foregroundColor(HUDTheme.textMuted)
+                            }
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("\(cr.maskedEgressIP)")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundColor(HUDTheme.textPrimary)
+                            Text(cr.compactOrgLine)
+                                .font(.system(size: 10))
+                                .foregroundColor(HUDTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    claudeReadyHealthBar(score: cr.score, color: accent, segments: 28, height: 7)
+
+                    // 三聯摘要卡
+                    HStack(spacing: 8) {
+                        statMiniBlock(
+                            label: L("出口地區", "出口地区", "Egress"),
+                            value: cr.colo.isEmpty ? cr.countryCode : "\(cr.countryCode) · \(cr.colo)"
+                        )
+                        statMiniBlock(
+                            label: L("網路屬性", "网络属性", "IP Type"),
+                            value: cr.ipCategory.shortLabel
+                        )
+                        statMiniBlock(
+                            label: L("連線延遲", "连接延迟", "Latency"),
+                            value: cr.claudeLatencyMs.map { "\($0)ms" } ?? "—"
+                        )
+                    }
+
+                    Divider().background(HUDTheme.subtleDivider)
+
+                    // 全項體檢清單
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(cr.checks) { item in
+                            HStack(spacing: 7) {
+                                Image(systemName: item.status.sfSymbol)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(item.status.tintColor)
+                                    .frame(width: 14)
+                                Text(item.shortTitle)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundColor(HUDTheme.textPrimary)
+                                    .frame(width: 68, alignment: .leading)
+                                    .lineLimit(1)
+                                Text(item.localizedSummary)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(item.status == .fail ? HUDTheme.dangerRed : HUDTheme.textSecondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+
+                    let leftFoot = cr.isBaselinePinned
+                        ? L("已鎖定安全基準（\(cr.baselineEgress?.countryCode ?? cr.countryCode)）", "已锁定安全基准（\(cr.baselineEgress?.countryCode ?? cr.countryCode)）", "Baseline pinned (\(cr.baselineEgress?.countryCode ?? cr.countryCode))")
+                        : L("本地標準協議檢測", "本地标准协议检测", "Local Standard Probes")
+                    cardFooter(left: leftFoot, right: cr.proxySummary.isEmpty ? "Direct" : cr.proxySummary)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("尚未執行網路環境體檢", "尚未执行网络环境体检", "No Safety Check Run Yet"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Text(L("不依賴第三方檢測站：透過 claude.ai 直測、標準 DNS ASN/DNSBL 與本機系統診斷評估 Claude 帳號執行安全性。", "不依赖第三方检测站：通过 claude.ai 直测、标准 DNS ASN/DNSBL 与本地系统诊断评估 Claude 账号运行安全性。", "Zero third-party websites: evaluates Claude safety via claude.ai probes, standard DNS ASN/DNSBL & local macOS checks."))
+                            .font(.system(size: 10.5))
+                            .foregroundColor(HUDTheme.textSecondary)
+                        if !isPreview {
+                            Button(L("立即開始體檢", "立即开始体检", "Run Safety Check")) {
+                                Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(ProviderKind.claudeReady.brandColor)
+                            .controlSize(.small)
+                            .disabled(cr.isChecking)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    private func claudeReadyHealthBar(score: Int, color: Color, segments: Int, height: CGFloat) -> some View {
+        let clamped = max(0.0, min(1.0, Double(score) / 100.0))
+        return Group {
+            if state.settings.quotaBarStyle == .continuous {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.08))
+                        Capsule()
+                            .fill(color)
+                            .frame(width: max(clamped > 0 ? height : 0, geo.size.width * clamped))
+                    }
+                }
+                .frame(height: height)
+            } else {
+                let filled = Int(round(clamped * Double(segments)))
+                HStack(spacing: 2.5) {
+                    ForEach(0..<segments, id: \.self) { idx in
+                        RoundedRectangle(cornerRadius: height * 0.3, style: .continuous)
+                            .fill(idx < filled ? color : Color.white.opacity(0.09))
+                            .frame(height: height)
+                    }
+                }
             }
         }
     }

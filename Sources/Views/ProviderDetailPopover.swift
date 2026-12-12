@@ -32,7 +32,13 @@ struct ProviderDetailPopover: View {
                 }
                 Spacer()
                 Button(action: {
-                    Task { await state.refreshAll() }
+                    Task {
+                        if provider == .claudeReady {
+                            await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false)
+                        } else {
+                            await state.refreshAll()
+                        }
+                    }
                 }) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 12, weight: .medium))
@@ -52,6 +58,8 @@ struct ProviderDetailPopover: View {
                 aiDetailContent(for: .antigravity, quota: nil)
             case .claude:
                 aiDetailContent(for: .claude, quota: state.claudeQuota)
+            case .claudeReady:
+                claudeReadyDetailContent
             case .codex:
                 aiDetailContent(for: .codex, quota: state.codexQuota)
             case .deepseek:
@@ -98,6 +106,122 @@ struct ProviderDetailPopover: View {
             } else {
                 showDeepSeekEditor = true
             }
+        }
+    }
+
+    @ViewBuilder
+    private var claudeReadyDetailContent: some View {
+        let cr = state.claudeReadySnapshot
+        let accent = cr.grade.tintColor
+
+        if cr.isAvailable {
+            HStack(spacing: 10) {
+                detailStatBox(L("安全評分", "安全评分", "Score"), "\(cr.score) / 100")
+                detailStatBox(L("出口地區", "出口地区", "Egress"), cr.colo.isEmpty ? cr.countryCode : "\(cr.countryCode) · \(cr.colo)")
+                detailStatBox(L("網路屬性", "网络属性", "IP Type"), cr.ipCategory.shortLabel)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(L("完整體檢明細", "完整体检明细", "Safety Checks"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(HUDTheme.textSecondary)
+                    Spacer()
+                    Text(cr.maskedEgressIP)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(HUDTheme.textMuted)
+                }
+
+                ForEach(cr.checks) { item in
+                    HStack(alignment: .top, spacing: 7) {
+                        Image(systemName: item.status.sfSymbol)
+                            .font(.system(size: 11))
+                            .foregroundColor(item.status.tintColor)
+                            .padding(.top, 1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.title)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(HUDTheme.textPrimary)
+                            Text(item.localizedSummary)
+                                .font(.system(size: 10))
+                                .foregroundColor(item.status == .fail ? HUDTheme.dangerRed : HUDTheme.textSecondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+
+            if !cr.recentHistory.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("近期出口紀錄", "近期出口记录", "Recent Egress History"))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(HUDTheme.textSecondary)
+                    ForEach(cr.recentHistory.prefix(3)) { rec in
+                        HStack(spacing: 6) {
+                            Text(rec.countryCode)
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .foregroundColor(HUDTheme.textPrimary)
+                                .frame(width: 24, alignment: .leading)
+                            Text(rec.maskedIP)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(HUDTheme.textSecondary)
+                            Text("· \(rec.category.shortLabel)")
+                                .font(.system(size: 10))
+                                .foregroundColor(HUDTheme.textMuted)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(Formatters.relativeTime(rec.timestamp))
+                                .font(.system(size: 9.5))
+                                .foregroundColor(HUDTheme.textMuted)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button(cr.isBaselinePinned
+                       ? L("解除基準鎖定", "解除基准锁定", "Unpin Baseline")
+                       : L("設為安全基準", "设为安全基准", "Pin as Baseline")) {
+                    if cr.isBaselinePinned {
+                        state.clearClaudeReadyBaseline()
+                    } else {
+                        state.pinClaudeReadyBaseline()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+
+                Button(cr.isChecking ? L("檢測中…", "检测中…", "Checking…") : L("立即重新檢測", "立即重新检测", "Re-check Now")) {
+                    Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent)
+                .controlSize(.small)
+                .disabled(cr.isChecking)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("尚未執行 Claude Ready 安全體檢", "尚未执行 Claude Ready 安全体检", "No Claude Ready Check Run Yet"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(HUDTheme.textPrimary)
+                Text(L("完全不依賴第三方檢測網站：直測 claude.ai 出口與 CF 盾、標準 DNS 查詢 ASN/黑名單，並檢查本機 IPv6／DNS／代理與時區一致性。", "完全不依赖第三方检测网站：直测 claude.ai 出口与 CF 盾、标准 DNS 查询 ASN/黑名单，并检查本机 IPv6／DNS／代理与时区一致性。", "Zero third-party websites: checks claude.ai egress & CF shield, standard DNS ASN/DNSBL, and local IPv6/DNS/proxy/timezone."))
+                    .font(.system(size: 10.5))
+                    .foregroundColor(HUDTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(cr.isChecking ? L("檢測中…", "检测中…", "Checking…") : L("立即開始體檢", "立即开始体检", "Run Check Now")) {
+                    Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ProviderKind.claudeReady.brandColor)
+                .controlSize(.small)
+                .disabled(cr.isChecking)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HUDTheme.elevatedBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
         }
     }
 

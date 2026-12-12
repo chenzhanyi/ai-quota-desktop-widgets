@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20編譯-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.4.1-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.5.0-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -38,6 +38,7 @@
 |---|---|---|
 | **Antigravity（反重力）** | **Gemini / Claude & GPT** 四項每週與 5 小時剩餘額度、重置時間，以及本機近 7 天／今日 Token、活躍會話與模型分布 | 本機日誌 + 官方 `agy usage --json` |
 | **Claude** | **5 小時限額**、**每週限額**與模型專屬週限額（Opus / Sonnet / Fable）、重置倒數、消耗速度推估與近 7 天 Token。<br>**安全規矩**：Claude 桌面版一關閉即停止一切讀取並凍結變暗，重開自動恢復 | 本機紀錄 + 可選官方 OAuth 同步 |
+| **Claude Ready** | **本地網路安全體檢（不依賴第三方檢測站）**：0–100 安全評分、出口地區合規、住宅／機房 ASN 辨識、Cloudflare 盾預檢、Web/API 分流一致性、本機 IPv6/DNS 防洩漏、出口漂移哨兵與 `NWPathMonitor` 切網自動自檢 | 直測 `claude.ai` + 標準 DNS (Team Cymru / DNSBL) / RDAP + 本機系統診斷 |
 | **Codex** | **依方案自動切換版面**：Plus 顯示 **5 小時＋每週**雙列限額（與 Claude 一致）；Pro 單列每週限額時自動補齊近 7 天迷你趨勢圖與三段式底欄 | 本機 `~/.codex/sessions` + 可選官方同步 |
 | **DeepSeek** | 帳戶可用總餘額（`CNY ¥` / `USD $`）、**充值／贈送雙色分段水位**、自訂低餘額警示，並於本機自動記錄每日餘額差值繪製**近 30 天花費趨勢圖**（大號可點擊單日明細）；同時收錄 **DeepSeek Harness** 本機會話與 Token | Keychain 金鑰查官方 `/user/balance` + 本機帳本與 Harness 日誌 |
 | **Grok Bot** | 顯示與 Cursor 共用的 **Premium 每週限額**、重置倒數、消耗速度推估，以及**近 7 天每日互動趨勢與活躍 Bot 排行**；**加贈試用餘額自動偵測**（有有效餘額時顯示進度與到期日，過期／用完／無加贈時自動切回常態指標） | **純本機免聯網**唯讀解析 `sand-client-persistence` |
@@ -47,6 +48,14 @@
 ---
 
 ## 效果截圖
+
+### Claude Ready 網路安全體檢（本地標準協議・免第三方檢測站）
+
+直測 `claude.ai/cdn-cgi/trace` 與 Cloudflare 盾標頭，結合標準 DNS（Team Cymru ASN / DNSBL）、本機 `getifaddrs` IPv6/TUN、系統 DNS 與歷史出口漂移基準，提供三檔安全分級（安全／謹慎／高危）與切網自動巡檢。
+
+<p align="center">
+  <img src="docs/images/claude-ready-sizes.png" alt="Claude Ready 三尺寸實樣" width="88%" />
+</p>
 
 ### DeepSeek 餘額與 30 天花費趨勢
 
@@ -67,7 +76,7 @@
 ### 全系列小工具三尺寸總覽（小 `164×164` · 中 `344×164` · 大 `344×自適應`）
 
 <details>
-<summary>展開查看 7 款小工具 × 3 種尺寸完整實樣</summary>
+<summary>展開查看 8 款小工具 × 3 種尺寸完整實樣</summary>
 <br/>
 <p align="center">
   <img src="docs/images/all-sizes.png" alt="全尺寸小工具實樣" width="92%" />
@@ -135,6 +144,7 @@ App 內建 **「偏好設定 → 資料從哪來」** 完整列出每項來源�
 
 - **Antigravity**：唯讀 `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`、`conversation_summaries.db`；開啟授權且已裝 `agy` 時呼叫 `agy usage --json`。
 - **Claude**：唯讀 `~/.claude/projects/**/*.jsonl` 與 `~/Library/Application Support/Claude/plan-usage-history.json`；僅於開啟授權且 Claude 桌面版執行中時唯讀查官方 OAuth 用量。**Claude 關閉即立刻停止一切讀取**。
+- **Claude Ready**：本機系統檢查公網 IPv6、DNS、代理／TUN、終端變數與時區，歷史基準僅存於 `~/Library/Application Support/AIQuota/claude-ready-history.json`；網路層不依賴第三方商業檢測站，僅直測 `claude.ai`／`api.anthropic.com`／`1.1.1.1`／`status.anthropic.com` 與標準 DNS／RIR RDAP。
 - **Codex**：唯讀 `~/.codex/sessions/**/*.jsonl`（含 Token 與 `rate_limits`）；開啟授權時唯讀同步官方介面。
 - **DeepSeek**：會話與 Token 唯讀自 `~/.dsh/sessions/`（支援 `DSH_HOME`）；API Key 存於系統鑰匙圈（`com.local.aiquota.deepseek`），僅查 `GET https://api.deepseek.com/user/balance`；本機每日差值帳本存於 `~/Library/Application Support/AIQuota/deepseek-ledger.json`。
 - **Grok Bot**：純本機唯讀 `~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob`（週額度快取、Bot 名冊與對話副本）；**完全不聯網、不讀憑證或 Cookie**。
@@ -145,7 +155,8 @@ App 內建 **「偏好設定 → 資料從哪來」** 完整列出每項來源�
 ## 開發者測試與截圖自檢
 
 ```bash
-# 執行本機掃描器與多語單元測試
+# 執行本機掃描器、Claude Ready 與多語單元測試
+swiftc -parse-as-library -framework Network Sources/Models/*.swift Sources/Services/{ClaudeReadyService,Formatters,Localization}.swift Tests/ClaudeReadyTests.swift -o /tmp/check-claudeready && /tmp/check-claudeready
 swiftc -parse-as-library Sources/Models/*.swift Sources/Services/{GrokBotScanner,Formatters,Localization}.swift Tests/GrokBotScannerTests.swift -o /tmp/check-grokbot && /tmp/check-grokbot
 swiftc -parse-as-library -lsqlite3 Sources/Models/*.swift Sources/Services/{DeepSeekHarnessScanner,GrokBotScanner,LocalLogScanner,Formatters,Localization}.swift Tests/DeepSeekHarnessScannerTests.swift -o /tmp/check-harness && /tmp/check-harness
 
