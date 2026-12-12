@@ -90,6 +90,7 @@ struct SettingsView: View {
     @State private var dsDraftLowAlert: String = "10"
     @State private var dsTestStatus: String? = nil
     @State private var isTestingDeepSeek: Bool = false
+    @State private var selectedSourceProvider: ProviderKind = .antigravity
 
     private let headerBarHeight: CGFloat = 52
 
@@ -939,69 +940,245 @@ struct SettingsView: View {
 
     // MARK: - Data Sources Transparency ("資料從哪來")
 
-    private var sourcesTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sourceItem(
-                provider: .antigravity,
-                localPath: "~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl 與 conversation_summaries.db（唯讀）",
-                network: "Token 與會話完全本機計算；若本機已安裝官方 Antigravity CLI（agy）並開啟官方額度查詢，則透過官方指令 agy usage --json 讀取 Gemini 與 Claude/GPT 的每週與 5 小時剩餘額度。"
-            )
-            sourceItem(
-                provider: .claude,
-                localPath: "~/.claude/projects/**/*.jsonl（本機對話 Token）與 ~/Library/Application Support/Claude/plan-usage-history.json（桌面版 5 小時與每週限額本機紀錄）",
-                network: "僅在開啟「允許連線官方伺服器查詢」且 Claude 桌面版正在執行時，唯讀讀取鑰匙圈憑證向官方 OAuth 用量介面查詢即時重置時間與各模型週限額；若 Claude Code OAuth 過期則自動回退顯示本機桌面版紀錄。Claude 桌面版一關閉即立刻停止一切檔案與網路讀取。"
-            )
-            sourceItem(
-                provider: .codex,
-                localPath: "~/.codex/sessions/**/*.jsonl 與 archived_sessions（本機 Token 與最新 rate_limits 額度快照）",
-                network: "預設完全不聯網即可讀取最近一次會話的額度百分比與重置時間；若開啟官方額度授權，則唯讀使用 ~/.codex/auth.json 向官方用量介面同步最新額度。"
-            )
-            sourceItem(
-                provider: .deepseek,
-                localPath: "會話和 Token 從 DeepSeek Harness 的 ~/.dsh/sessions 唯讀取得（支援 DSH_HOME）。餘額金鑰存於系統鑰匙圈，每日估算花費存於 ~/Library/Application Support/AIQuota/deepseek-ledger.json。",
-                network: "僅向 DeepSeek 官方介面 https://api.deepseek.com/user/balance 發送唯讀餘額查詢請求。"
-            )
-            sourceItem(
-                provider: .grokbot,
-                localPath: "~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob（唯讀解析每週共用額度快取 weekly-usage.cache、Bot 名冊與對話副本）",
-                network: "完全不聯網，也不讀取任何登入憑證或 Cookie。"
-            )
-            sourceItem(
-                provider: .traffic,
-                localPath: "連結設定僅儲存在本機 ~/Library/Application Support/AIQuota/settings.json",
-                network: "僅向使用者手動填寫的流量查詢頁面對應官方介面（例如 BillionConnect /api/buyer/usage/new/trip）發出唯讀查詢請求。"
-            )
-            sourceItem(
-                provider: .overview,
-                localPath: "彙總 Antigravity、Claude、Codex 與 DeepSeek Harness 的本機會話用量",
-                network: "完全不聯網。"
-            )
-        }
-        .padding(20)
+    private struct SourceDetailSpec {
+        var modeBadge: String
+        var modeColor: Color
+        var localPaths: [String]
+        var localNote: String
+        var networkNote: String
+        var privacyNote: String
     }
 
-    private func sourceItem(provider: ProviderKind, localPath: String, network: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                ProviderIconView(provider: provider, size: 20)
-                Text(provider.displayName)
-                    .font(.system(size: 13.5, weight: .bold))
-                    .foregroundColor(HUDTheme.textPrimary)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("本機資料：\(localPath)")
-                    .font(.system(size: 11.5))
-                    .foregroundColor(HUDTheme.textSecondary)
-                Text("網路行為：\(network)")
-                    .font(.system(size: 11.5))
-                    .foregroundColor(HUDTheme.textSecondary)
-            }
+    private func sourceSpec(for provider: ProviderKind) -> SourceDetailSpec {
+        switch provider {
+        case .antigravity:
+            return SourceDetailSpec(
+                modeBadge: "可選 CLI",
+                modeColor: Color(hex: 0x4285F4),
+                localPaths: [
+                    "~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl",
+                    "~/.gemini/antigravity/conversation_summaries.db"
+                ],
+                localNote: "唯讀解析本機對話紀錄與摘要資料庫，計算近 7 天／今日 Token、活躍會話與模型分布。",
+                networkNote: "Token 統計完全離線；僅於開啟「官方額度查詢」且本機已安裝官方 CLI 時，執行 agy usage --json 讀取 Gemini 與 Claude / GPT 四項剩餘額度。",
+                privacyNote: "嚴格唯讀，不修改對話檔案，亦不儲存任何登入憑證。"
+            )
+        case .claude:
+            return SourceDetailSpec(
+                modeBadge: "可選聯網",
+                modeColor: Color(hex: 0xD97757),
+                localPaths: [
+                    "~/.claude/projects/**/*.jsonl",
+                    "~/Library/Application Support/Claude/plan-usage-history.json"
+                ],
+                localNote: "本機統計對話 Token，並於離線或 OAuth 過期時自動讀取桌面版 plan-usage-history.json 作為 5 小時與每週限額備援。",
+                networkNote: "僅在開啟官方額度授權且 Claude 桌面版執行中時，唯讀讀取鑰匙圈憑證查詢官方 OAuth 用量介面，取得精確重置倒數與各模型週限額。",
+                privacyNote: "特別安全規矩：Claude 桌面版一關閉即刻停止一切檔案與網路讀取，畫面凍結變暗，重開後才自動恢復。"
+            )
+        case .codex:
+            return SourceDetailSpec(
+                modeBadge: "可選聯網",
+                modeColor: Color(hex: 0x10A37F),
+                localPaths: [
+                    "~/.codex/sessions/**/*.jsonl",
+                    "~/.codex/archived_sessions/**/*.jsonl"
+                ],
+                localNote: "免聯網即可從本機會話紀錄讀取 Token 與最新 rate_limits 額度快照，並依方案自動切換 Plus（5h＋每週）或 Pro（每週）版面。",
+                networkNote: "開啟官方額度授權時，唯讀使用 ~/.codex/auth.json 向官方用量介面同步即時額度與重置時間。",
+                privacyNote: "只讀不改、不幫第三方工具續登，也不保存或外傳任何憑證。"
+            )
+        case .deepseek:
+            return SourceDetailSpec(
+                modeBadge: "唯讀查詢",
+                modeColor: Color(hex: 0x4D6BFE),
+                localPaths: [
+                    "~/.dsh/sessions/（支援 DSH_HOME）",
+                    "~/Library/Application Support/AIQuota/deepseek-ledger.json"
+                ],
+                localNote: "會話與 Token 唯讀自本機 DeepSeek Harness；每日花費趨勢由每次查詢的餘額差值自動記帳（自動排除充值增加）。",
+                networkNote: "僅向 DeepSeek 官方介面 GET https://api.deepseek.com/user/balance 發出唯讀餘額查詢請求。",
+                privacyNote: "API Key 直接加密存於 macOS 系統鑰匙圈（com.local.aiquota.deepseek），絕不以明文寫入設定檔。"
+            )
+        case .grokbot:
+            return SourceDetailSpec(
+                modeBadge: "純本機",
+                modeColor: Color(hex: 0x10A37F),
+                localPaths: [
+                    "~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob"
+                ],
+                localNote: "唯讀解碼 Base32 檔名之本機 JSON 快取（weekly-usage.cache、roster.last-roster 與 transcript.replicas.*），顯示每週共用額度、加贈餘額與近 7 天互動趨勢。",
+                networkNote: "完全不發送任何網路請求，隨 Grok Bot 桌面版自動更新快取。",
+                privacyNote: "零聯網、零風險，不觸碰任何登入憑證、密鑰或瀏覽器 Cookie。"
+            )
+        case .traffic:
+            return SourceDetailSpec(
+                modeBadge: "自訂網址",
+                modeColor: Color(hex: 0x06B6D4),
+                localPaths: [
+                    "~/Library/Application Support/AIQuota/settings.json"
+                ],
+                localNote: "查詢網址與套餐上限僅儲存在本機設定檔，不會同步至任何外部伺服器。",
+                networkNote: "僅向使用者自行填入的流量查詢連結對應介面（如 BillionConnect /api/buyer/usage/new/trip）發送唯讀查詢。",
+                privacyNote: "只查詢使用者主動設定的網址，不附帶任何額外追蹤標頭或裝置識別碼。"
+            )
+        case .overview:
+            return SourceDetailSpec(
+                modeBadge: "純本機",
+                modeColor: Color(hex: 0x10A37F),
+                localPaths: [
+                    "彙總 Antigravity、Claude、Codex、DeepSeek Harness 本機會話資料"
+                ],
+                localNote: "即時聚合各家本機 Token 與會話統計，產生近 7 天圓環占比與年度熱力圖。",
+                networkNote: "完全不聯網。",
+                privacyNote: "所有彙總計算皆於記憶體內即時完成，絕不上傳任何使用紀錄。"
+            )
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(HUDTheme.cardBackground)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var sourcesTab: some View {
+        let spec = sourceSpec(for: selectedSourceProvider)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
+                // 左側可捲動精簡清單：支援軟體再多也不撐高視窗
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 4) {
+                        ForEach(ProviderKind.allCases) { prov in
+                            let isSelected = prov == selectedSourceProvider
+                            let itemSpec = sourceSpec(for: prov)
+                            Button(action: {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    selectedSourceProvider = prov
+                                }
+                            }) {
+                                HStack(spacing: 8) {
+                                    ProviderIconView(provider: prov, size: 19)
+                                    Text(prov.displayName)
+                                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                        .foregroundColor(isSelected ? HUDTheme.textPrimary : HUDTheme.textSecondary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text(itemSpec.modeBadge)
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundColor(isSelected ? itemSpec.modeColor : HUDTheme.textMuted)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(isSelected ? itemSpec.modeColor.opacity(0.16) : Color.white.opacity(0.05))
+                                        .clipShape(Capsule())
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(isSelected ? HUDTheme.elevatedBackground : Color.clear)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(isSelected ? Color.white.opacity(0.12) : Color.clear, lineWidth: 0.8)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(6)
+                }
+                .frame(width: 222, height: 344)
+                .background(HUDTheme.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                // 右側結構化詳情卡
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 10) {
+                        ProviderIconView(provider: selectedSourceProvider, size: 26)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 7) {
+                                Text(selectedSourceProvider.displayName)
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundColor(HUDTheme.textPrimary)
+                                HUDPlanBadge(text: spec.modeBadge, color: spec.modeColor)
+                            }
+                            Text(selectedSourceProvider.subtitle)
+                                .font(.system(size: 10.5))
+                                .foregroundColor(HUDTheme.textMuted)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+
+                    Divider().background(HUDTheme.subtleDivider)
+
+                    // 1. 本機資料路徑
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label("本機資料來源", systemImage: "folder")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(HUDTheme.textSecondary)
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(spec.localPaths, id: \.self) { path in
+                                Text(path)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundColor(HUDTheme.textPrimary.opacity(0.88))
+                                    .textSelection(.enabled)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Color.white.opacity(0.05))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                        }
+                        Text(spec.localNote)
+                            .font(.system(size: 11))
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    // 2. 網路行為
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("網路行為", systemImage: "network")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(HUDTheme.textSecondary)
+                        Text(spec.networkNote)
+                            .font(.system(size: 11))
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    // 3. 隱私與安全保障底條
+                    HStack(alignment: .top, spacing: 7) {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(Color(hex: 0x10A37F))
+                            .padding(.top, 1)
+                        Text(spec.privacyNote)
+                            .font(.system(size: 10.5))
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(hex: 0x10A37F, opacity: 0.09))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color(hex: 0x10A37F, opacity: 0.22), lineWidth: 0.8))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, minHeight: 344, maxHeight: 344, alignment: .topLeading)
+                .background(HUDTheme.cardBackground)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(HUDTheme.textMuted)
+                Text("共支援 \(ProviderKind.allCases.count) 項小工具 · 所有本機檔案皆採嚴格唯讀模式，絕不修改原軟體設定或外傳資料。")
+                    .font(.system(size: 10.5))
+                    .foregroundColor(HUDTheme.textMuted)
+            }
+            .padding(.horizontal, 4)
+        }
+        .padding(18)
     }
 
     private func settingsCard<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
