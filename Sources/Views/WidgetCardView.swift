@@ -141,7 +141,7 @@ struct WidgetCardView: View {
                     ProviderIconView(provider: instance.provider, size: 20)
                 }
                 .buttonStyle(.plain)
-                .help(instance.provider == .overview ? "開啟用量匯總視窗" : "檢視詳細資訊")
+                .help(instance.provider == .overview ? L("開啟用量匯總視窗", "打开用量汇总窗口", "Open Usage Summary") : L("檢視詳細資訊", "查看详细信息", "View Details"))
             }
 
             Text(title)
@@ -176,7 +176,7 @@ struct WidgetCardView: View {
                             .foregroundColor(HUDTheme.textMuted)
                     }
                     .buttonStyle(.plain)
-                    .help("立即重新整理")
+                    .help(L("立即重新整理", "立即刷新", "Refresh Now"))
                 }
             }
         }
@@ -233,7 +233,7 @@ struct WidgetCardView: View {
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundColor(HUDTheme.textSecondary)
                                     .frame(width: 38, alignment: .leading)
-                                Text(item.windowKind == "weekly" ? "週" : "5h")
+                                Text(item.windowKind == "weekly" ? L("週", "周", "7d") : "5h")
                                     .font(.system(size: 9.5))
                                     .foregroundColor(HUDTheme.textMuted)
                                     .frame(width: 15, alignment: .leading)
@@ -253,10 +253,10 @@ struct WidgetCardView: View {
                         }
                     }
                     Spacer(minLength: 4)
-                    cardFooter(left: "今日 \(Formatters.tokens(tokToday))", right: "7d \(Formatters.tokens(tok7d))")
+                    cardFooter(left: L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))"), right: "7d \(Formatters.tokens(tok7d))")
                 } else {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("近 7 天 Token")
+                        Text(L("近 7 天 Token", "近 7 天 Token", "7d Tokens"))
                             .font(.system(size: 10))
                             .foregroundColor(HUDTheme.textMuted)
                         Text(Formatters.tokens(tok7d))
@@ -266,7 +266,7 @@ struct WidgetCardView: View {
                     Spacer(minLength: 6)
                     HUDMiniBarChart(values: vals, labels: labels, color: brand, height: 26)
                     Spacer(minLength: 6)
-                    cardFooter(left: "今日 \(Formatters.tokens(tokToday))", right: "\(sessCount) 會話")
+                    cardFooter(left: L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))"), right: L("\(sessCount) 會話", "\(sessCount) 会话", "\(sessCount) chats"))
                 }
             }
             .padding(cardPadding)
@@ -275,7 +275,7 @@ struct WidgetCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 cardHeader(
                     title: "Antigravity",
-                    badge: hasQuotas ? "剩餘額度" : "本機",
+                    badge: hasQuotas ? L("剩餘額度", "剩余额度", "Quotas") : L("本機", "本地", "Local"),
                     trailingText: headerTimeString(agQuota.updatedAt),
                     showRefresh: true
                 )
@@ -299,19 +299,19 @@ struct WidgetCardView: View {
                     }
                     Spacer(minLength: 8)
                     cardFooter(
-                        left: "近 7 天 \(Formatters.tokens(tok7d)) · 今日 \(Formatters.tokens(tokToday))",
-                        right: "\(sessCount) 會話"
+                        left: L("近 7 天 \(Formatters.tokens(tok7d)) · 今日 \(Formatters.tokens(tokToday))", "近 7 天 \(Formatters.tokens(tok7d)) · 今日 \(Formatters.tokens(tokToday))", "7d \(Formatters.tokens(tok7d)) · Today \(Formatters.tokens(tokToday))"),
+                        right: L("\(sessCount) 會話", "\(sessCount) 会话", "\(sessCount) chats")
                     )
                 } else {
                     HStack(alignment: .bottom, spacing: 14) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("近 7 天 Token")
+                            Text(L("近 7 天 Token", "近 7 天 Token", "7d Tokens"))
                                 .font(.system(size: 10))
                                 .foregroundColor(HUDTheme.textMuted)
                             Text(Formatters.tokens(tok7d))
                                 .font(.system(size: 25, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundColor(HUDTheme.textPrimary)
-                            Text("今日 \(Formatters.tokens(tokToday))")
+                            Text(L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "Today \(Formatters.tokens(tokToday))"))
                                 .font(.system(size: 10).monospacedDigit())
                                 .foregroundColor(HUDTheme.textSecondary)
                         }
@@ -321,7 +321,7 @@ struct WidgetCardView: View {
                     }
                     Spacer(minLength: 8)
                     let topName = models.first?.model ?? "—"
-                    cardFooter(left: "主力 \(topName)", right: "\(sessCount) 會話")
+                    cardFooter(left: L("主力 \(topName)", "主力 \(topName)", "Top \(topName)"), right: L("\(sessCount) 會話", "\(sessCount) 会话", "\(sessCount) chats"))
                 }
             }
             .padding(cardPadding)
@@ -330,7 +330,7 @@ struct WidgetCardView: View {
             VStack(alignment: .leading, spacing: 11) {
                 cardHeader(
                     title: "Antigravity",
-                    badge: hasQuotas ? "剩餘額度" : "本機統計",
+                    badge: hasQuotas ? L("剩餘額度", "剩余额度", "Quotas") : L("本機統計", "本地统计", "Local"),
                     trailingText: headerTimeString(agQuota.updatedAt),
                     showRefresh: true
                 )
@@ -348,8 +348,8 @@ struct WidgetCardView: View {
                             .font(.system(size: 10.5))
                             .foregroundColor(brand)
                         Text(agQuota.isCliInstalled
-                             ? (agQuota.statusMessage ?? "於設定開啟官方額度授權即可顯示四項剩餘限額")
-                             : "點左上角圖示安裝官方 agy CLI，即可顯示 Gemini / Claude・GPT 四項剩餘額度")
+                             ? (agQuota.statusMessage ?? L("於設定開啟官方額度授權即可顯示四項剩餘限額", "在设置开启官方额度授权即可显示四项剩余限额", "Enable official sync in Settings to display 4 quotas"))
+                             : L("點左上角圖示安裝官方 agy CLI，即可顯示 Gemini / Claude・GPT 四項剩餘額度", "点左上角图标安装官方 agy CLI，即可显示 Gemini / Claude・GPT 四项剩余额度", "Click the top-left icon to install agy CLI for 4 model quotas"))
                             .font(.system(size: 10))
                             .foregroundColor(HUDTheme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -362,13 +362,13 @@ struct WidgetCardView: View {
                 }
 
                 HStack(spacing: 10) {
-                    statMiniBlock(label: "近 7 天 Token", value: Formatters.tokens(tok7d))
-                    statMiniBlock(label: "今日 Token", value: Formatters.tokens(tokToday))
-                    statMiniBlock(label: "活躍會話", value: "\(sessCount)")
+                    statMiniBlock(label: L("近 7 天 Token", "近 7 天 Token", "7d Tokens"), value: Formatters.tokens(tok7d))
+                    statMiniBlock(label: L("今日 Token", "今日 Token", "Today"), value: Formatters.tokens(tokToday))
+                    statMiniBlock(label: L("活躍會話", "活跃会话", "Sessions"), value: "\(sessCount)")
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("每日 Token 趨勢")
+                    Text(L("每日 Token 趨勢", "每日 Token 趋势", "Daily Token Trend"))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundColor(HUDTheme.textSecondary)
                     HUDMiniBarChart(values: vals, labels: labels, color: brand, height: 54, showLabels: true)
@@ -377,7 +377,7 @@ struct WidgetCardView: View {
                 if !models.isEmpty {
                     Divider().background(HUDTheme.subtleDivider)
                     VStack(alignment: .leading, spacing: 7) {
-                        Text("模型分布（近 7 天）")
+                        Text(L("模型分布（近 7 天）", "模型分布（近 7 天）", "Model Distribution (7d)"))
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundColor(HUDTheme.textSecondary)
                         ForEach(models.prefix(4)) { m in
@@ -407,23 +407,23 @@ struct WidgetCardView: View {
     private func antigravityResetShort(_ item: AntigravityQuotaItem) -> String {
         if let reset = item.resetsAt {
             let delta = reset.timeIntervalSinceNow
-            if delta <= 0 { return "即將重置" }
+            if delta <= 0 { return L("即將重置", "即将重置", "Soon") }
             let hours = Int(delta / 3600)
             if hours < 24 {
                 let mins = max(1, Int(delta / 60))
                 return hours >= 1 ? "\(hours)h \(mins % 60)m" : "\(mins)m"
             } else {
-                return Formatters.monthDayChineseFormatter.string(from: reset)
+                return Formatters.localizedMonthDay(reset)
             }
         }
         if let hint = item.resetHint, !hint.isEmpty {
             return hint
         }
-        return item.remainingPercent >= 99.5 ? "未消耗" : ""
+        return item.remainingPercent >= 99.5 ? L("未消耗", "未消耗", "Full") : ""
     }
 
     private func antigravityCompactQuotaCell(prefix: String, item: AntigravityQuotaItem, brand: Color) -> some View {
-        let shortWin = item.windowKind == "weekly" ? "週" : "5h"
+        let shortWin = item.windowKind == "weekly" ? L("週", "周", "7d") : "5h"
         let resetTxt = antigravityResetShort(item)
         let barColor = item.isDanger ? HUDTheme.dangerRed : brand
 
@@ -462,10 +462,10 @@ struct WidgetCardView: View {
 
     private func antigravityFullQuotaRow(item: AntigravityQuotaItem, brand: Color) -> some View {
         let barColor = item.isDanger ? HUDTheme.dangerRed : brand
-        let resetStr = item.resetsAt.map { Formatters.quotaResetPhrase($0) } ?? (item.resetHint ?? (item.remainingPercent >= 99.5 ? "未消耗" : ""))
+        let resetStr = item.resetsAt.map { Formatters.quotaResetPhrase($0) } ?? (item.resetHint ?? (item.remainingPercent >= 99.5 ? L("未消耗", "未消耗", "Full") : ""))
         return VStack(alignment: .leading, spacing: 4.5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("\(item.group) · \(item.label)")
+                Text("\(item.group) · \(L10n.localizedWindowLabel(item.label))")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(HUDTheme.textPrimary)
                     .lineLimit(1)
@@ -500,7 +500,7 @@ struct WidgetCardView: View {
     @ViewBuilder
     private var claudeBody: some View {
         let quota = state.claudeQuota
-        let badge = isClaudePaused ? "已暫停" : quota.planLabel
+        let badge = isClaudePaused ? L("已暫停", "已暂停", "Paused") : quota.planLabel
         let badgeCol = isClaudePaused ? HUDTheme.textSecondary : ProviderKind.claude.brandColor
         aiQuotaProviderBody(
             kind: .claude,
@@ -508,7 +508,7 @@ struct WidgetCardView: View {
             quota: quota,
             badge: badge,
             badgeColor: badgeCol,
-            pausedMessage: isClaudePaused ? "Claude 桌面版已關閉，暫停更新" : nil
+            pausedMessage: isClaudePaused ? L("Claude 桌面版已關閉，暫停更新", "Claude 桌面版已关闭，暂停更新", "Claude Desktop closed · paused") : nil
         )
     }
 
@@ -548,7 +548,7 @@ struct WidgetCardView: View {
                 if let first = quota.windows.first {
                     Spacer(minLength: 5)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(first.label)
+                        Text(L10n.localizedWindowLabel(first.label))
                             .font(.system(size: 10))
                             .foregroundColor(HUDTheme.textMuted)
                             .lineLimit(1)
@@ -556,7 +556,7 @@ struct WidgetCardView: View {
                             Text(Formatters.percent(first.usedPercent))
                                 .font(.system(size: 23, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundColor(first.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
-                            Text("已用")
+                            Text(L("已用", "已用", "used"))
                                 .font(.system(size: 9.5))
                                 .foregroundColor(HUDTheme.textMuted)
                         }
@@ -566,7 +566,7 @@ struct WidgetCardView: View {
                     Spacer(minLength: 6)
                     if let second = quota.windows.dropFirst().first {
                         HStack {
-                            Text(second.label)
+                            Text(L10n.localizedWindowLabel(second.label))
                                 .font(.system(size: 10))
                                 .foregroundColor(HUDTheme.textSecondary)
                                 .lineLimit(1)
@@ -579,13 +579,13 @@ struct WidgetCardView: View {
                         Spacer(minLength: 3)
                     }
                     cardFooter(
-                        left: pausedMessage != nil ? "已凍結" : (first.resetsAt != nil ? Formatters.shortReset(first.resetsAt) : "今日 \(Formatters.tokens(tokToday))"),
+                        left: pausedMessage != nil ? L("已凍結", "已冻结", "Frozen") : (first.resetsAt != nil ? Formatters.shortReset(first.resetsAt) : L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))")),
                         right: "7d \(Formatters.tokens(tok7d))"
                     )
                 } else {
                     Spacer(minLength: 4)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("近 7 天 Token")
+                        Text(L("近 7 天 Token", "近 7 天 Token", "7d Tokens"))
                             .font(.system(size: 10))
                             .foregroundColor(HUDTheme.textMuted)
                         Text(Formatters.tokens(tok7d))
@@ -595,7 +595,7 @@ struct WidgetCardView: View {
                     Spacer(minLength: 6)
                     HUDMiniBarChart(values: vals, labels: labels, color: brand, height: 26)
                     Spacer(minLength: 6)
-                    cardFooter(left: pausedMessage ?? "今日 \(Formatters.tokens(tokToday))", right: "\(state.recentSessionCount(for: kind, days: 7)) 會話")
+                    cardFooter(left: pausedMessage ?? L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))"), right: L("\(state.recentSessionCount(for: kind, days: 7)) 會話", "\(state.recentSessionCount(for: kind, days: 7)) 会话", "\(state.recentSessionCount(for: kind, days: 7)) chats"))
                 }
             }
             .padding(cardPadding)
@@ -606,7 +606,7 @@ struct WidgetCardView: View {
                     title: title,
                     badge: badge,
                     badgeColor: badgeColor,
-                    trailingText: pausedMessage != nil ? "已暫停" : headerTimeString(quota.updatedAt),
+                    trailingText: pausedMessage != nil ? L("已暫停", "已暂停", "Paused") : headerTimeString(quota.updatedAt),
                     showRefresh: true
                 )
 
@@ -628,9 +628,9 @@ struct WidgetCardView: View {
                     }
                     Spacer(minLength: 9)
                     let leftFoot = pausedMessage
-                        ?? quota.windows.first?.depletionEstimate
-                        ?? (quota.isStale ? (quota.staleReason ?? "本機上次紀錄") : "今日 \(Formatters.tokens(tokToday))")
-                    cardFooter(left: leftFoot, right: "近 7 天 \(Formatters.tokens(tok7d))")
+                        ?? quota.windows.first.flatMap { L10n.localizedDepletion($0) }
+                        ?? (quota.isStale ? (quota.staleReason ?? L("本機上次紀錄", "本地上次记录", "Last local record")) : L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "Today \(Formatters.tokens(tokToday))"))
+                    cardFooter(left: leftFoot, right: L("近 7 天 \(Formatters.tokens(tok7d))", "近 7 天 \(Formatters.tokens(tok7d))", "7d \(Formatters.tokens(tok7d))"))
                 } else if let only = quota.windows.first {
                     // 單一限額（如 Codex 僅回傳每週限額）：維持與雙列中號卡片完全一致的三段式結構（Header -> 中段兩列 -> 統一底欄 cardFooter）
                     Spacer(minLength: 8)
@@ -638,11 +638,11 @@ struct WidgetCardView: View {
                     Spacer(minLength: 9)
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 1.5) {
-                            Text("近 7 天 Token 趨勢")
+                            Text(L("近 7 天 Token 趨勢", "近 7 天 Token 趋势", "7d Token Trend"))
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(HUDTheme.textSecondary)
                                 .lineLimit(1)
-                            Text("今日 \(Formatters.tokens(tokToday)) · \(state.recentSessionCount(for: kind, days: 7)) 會話")
+                            Text(L("今日 \(Formatters.tokens(tokToday)) · \(state.recentSessionCount(for: kind, days: 7)) 會話", "今日 \(Formatters.tokens(tokToday)) · \(state.recentSessionCount(for: kind, days: 7)) 会话", "Today \(Formatters.tokens(tokToday)) · \(state.recentSessionCount(for: kind, days: 7)) chats"))
                                 .font(.system(size: 9.5).monospacedDigit())
                                 .foregroundColor(HUDTheme.textMuted)
                                 .lineLimit(1)
@@ -653,20 +653,20 @@ struct WidgetCardView: View {
                     }
                     Spacer(minLength: 8)
                     let leftFoot = pausedMessage
-                        ?? only.depletionEstimate
-                        ?? (quota.isStale ? (quota.staleReason ?? "本機上次紀錄") : "今日 \(Formatters.tokens(tokToday))")
-                    cardFooter(left: leftFoot, right: "近 7 天 \(Formatters.tokens(tok7d))")
+                        ?? L10n.localizedDepletion(only)
+                        ?? (quota.isStale ? (quota.staleReason ?? L("本機上次紀錄", "本地上次记录", "Last local record")) : L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "Today \(Formatters.tokens(tokToday))"))
+                    cardFooter(left: leftFoot, right: L("近 7 天 \(Formatters.tokens(tok7d))", "近 7 天 \(Formatters.tokens(tok7d))", "7d \(Formatters.tokens(tok7d))"))
                 } else {
                     Spacer(minLength: 8)
                     HStack(alignment: .bottom, spacing: 14) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("近 7 天 Token")
+                            Text(L("近 7 天 Token", "近 7 天 Token", "7d Tokens"))
                                 .font(.system(size: 10))
                                 .foregroundColor(HUDTheme.textMuted)
                             Text(Formatters.tokens(tok7d))
                                 .font(.system(size: 25, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundColor(HUDTheme.textPrimary)
-                            Text("今日 \(Formatters.tokens(tokToday))")
+                            Text(L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "Today \(Formatters.tokens(tokToday))"))
                                 .font(.system(size: 10).monospacedDigit())
                                 .foregroundColor(HUDTheme.textSecondary)
                         }
@@ -674,8 +674,8 @@ struct WidgetCardView: View {
                         HUDMiniBarChart(values: vals, labels: labels, color: brand, height: 52, showLabels: true)
                     }
                     Spacer(minLength: 8)
-                    let hint = pausedMessage ?? (state.settings.allowOfficialQuotaFetch ? (quota.staleReason ?? "尚無額度資料") : "於設定開啟官方額度可顯示 5h／週限額")
-                    cardFooter(left: hint, right: "\(state.recentSessionCount(for: kind, days: 7)) 會話")
+                    let hint = pausedMessage ?? (state.settings.allowOfficialQuotaFetch ? (quota.staleReason ?? L("尚無額度資料", "暂无额度数据", "No quota data")) : L("於設定開啟官方額度可顯示 5h／週限額", "在设置开启官方额度可显示 5h／周限额", "Enable official sync in Settings for 5h/weekly limits"))
+                    cardFooter(left: hint, right: L("\(state.recentSessionCount(for: kind, days: 7)) 會話", "\(state.recentSessionCount(for: kind, days: 7)) 会话", "\(state.recentSessionCount(for: kind, days: 7)) chats"))
                 }
             }
             .padding(cardPadding)
@@ -686,7 +686,7 @@ struct WidgetCardView: View {
                     title: title,
                     badge: badge,
                     badgeColor: badgeColor,
-                    trailingText: pausedMessage != nil ? "已凍結" : headerTimeString(quota.updatedAt),
+                    trailingText: pausedMessage != nil ? L("已凍結", "已冻结", "Frozen") : headerTimeString(quota.updatedAt),
                     showRefresh: true
                 )
 
@@ -713,7 +713,7 @@ struct WidgetCardView: View {
                         }
                     }
                 } else {
-                    Text(state.settings.allowOfficialQuotaFetch ? (quota.staleReason ?? "尚無官方額度資料") : "官方額度查詢尚未開啟，僅統計本機 Token（可於設定開啟）")
+                    Text(state.settings.allowOfficialQuotaFetch ? (quota.staleReason ?? L("尚無官方額度資料", "暂无官方额度数据", "No official quota data")) : L("官方額度查詢尚未開啟，僅統計本機 Token（可於設定開啟）", "官方额度查询尚未开启，仅统计本地 Token（可在设置开启）", "Official sync is off; showing local tokens only (enable in Settings)"))
                         .font(.system(size: 10.5))
                         .foregroundColor(HUDTheme.textSecondary)
                         .padding(10)
@@ -726,7 +726,7 @@ struct WidgetCardView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("近 7 天 Token")
+                        Text(L("近 7 天 Token", "近 7 天 Token", "7d Tokens"))
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundColor(HUDTheme.textSecondary)
                         Spacer()
@@ -752,21 +752,21 @@ struct WidgetCardView: View {
 
     private func deepSeekStatusText(_ ds: DeepSeekSnapshot, compact: Bool) -> String {
         if let err = ds.errorMessage, !err.isEmpty {
-            return compact ? "連線異常" : err
+            return compact ? L("連線異常", "连接异常", "Error") : err
         }
         if !ds.isAvailable || ds.totalBalance <= 0.001 {
-            return compact ? "請充值" : "已耗盡 · 請充值"
+            return compact ? L("請充值", "请充值", "Top up") : L("已耗盡 · 請充值", "已耗尽 · 请充值", "Empty · Top up")
         }
         if ds.isDanger {
             if let days = ds.estimatedDaysLeft {
-                return compact ? "約 \(days) 天" : "偏低 · 約可用 \(days) 天"
+                return compact ? L("約 \(days) 天", "约 \(days) 天", "~\(days)d") : L("偏低 · 約可用 \(days) 天", "偏低 · 约可用 \(days) 天", "Low · ~\(days)d left")
             }
-            return compact ? "建議充值" : "餘額偏低 · 建議充值"
+            return compact ? L("建議充值", "建议充值", "Top up") : L("餘額偏低 · 建議充值", "余额偏低 · 建议充值", "Low · Top up")
         }
         if let days = ds.estimatedDaysLeft {
-            return compact ? "約 \(days) 天" : "預估可用 \(days) 天"
+            return compact ? L("約 \(days) 天", "约 \(days) 天", "~\(days)d") : L("預估可用 \(days) 天", "预估可用 \(days) 天", "~\(days)d left")
         }
-        return compact ? "餘額正常" : "餘額充足"
+        return compact ? L("餘額正常", "余额正常", "Healthy") : L("餘額充足", "余额充足", "Healthy")
     }
 
     @ViewBuilder
@@ -778,17 +778,17 @@ struct WidgetCardView: View {
         let hasRecordedSpend = ds.spend30d > 0.001 || ds.dailySpends30d.contains(where: { $0.spend > 0.001 })
         let thresholdStr = cleanThresholdString(ds.lowBalanceThreshold, symbol: sym)
 
-        // 小號卡片使用精簡 2~3 字徽章，確保「DeepSeek」完整顯示絕不截斷為 Deep...
+        // 小號卡片使用精簡徽章，確保「DeepSeek」完整顯示絕不截斷
         let smallBadgeText: String? = {
             guard ds.isConfigured else { return nil }
-            if !ds.isAvailable || ds.totalBalance <= 0.001 { return "耗盡" }
-            if ds.isDanger { return "偏低" }
+            if !ds.isAvailable || ds.totalBalance <= 0.001 { return L("耗盡", "耗尽", "Empty") }
+            if ds.isDanger { return L("偏低", "偏低", "Low") }
             return ds.currency.uppercased()
         }()
         let fullBadgeText: String? = {
             guard ds.isConfigured else { return nil }
-            if !ds.isAvailable || ds.totalBalance <= 0.001 { return "已耗盡" }
-            if ds.isDanger { return "餘額偏低" }
+            if !ds.isAvailable || ds.totalBalance <= 0.001 { return L("已耗盡", "已耗尽", "Empty") }
+            if ds.isDanger { return L("餘額偏低", "余额偏低", "Low Balance") }
             return ds.currency.uppercased()
         }()
         let badgeCol = ds.isDanger ? HUDTheme.dangerRed : brand
@@ -805,8 +805,8 @@ struct WidgetCardView: View {
                     Spacer(minLength: 5)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ds.todaySpend > 0.001
-                             ? "餘額 · 今日 \(Formatters.currency(ds.todaySpend, symbol: sym))"
-                             : "帳戶可用餘額")
+                             ? L("餘額 · 今日 \(Formatters.currency(ds.todaySpend, symbol: sym))", "余额 · 今日 \(Formatters.currency(ds.todaySpend, symbol: sym))", "Bal · 1d \(Formatters.currency(ds.todaySpend, symbol: sym))")
+                             : L("帳戶可用餘額", "账户可用余额", "Available Balance"))
                             .font(.system(size: 10).monospacedDigit())
                             .foregroundColor(HUDTheme.textMuted)
                             .lineLimit(1)
@@ -830,13 +830,13 @@ struct WidgetCardView: View {
                     if ds.grantedBalance > 0.001 {
                         HStack(spacing: 3) {
                             Circle().fill(brand).frame(width: 5, height: 5)
-                            Text("充 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))")
+                            Text(L("充 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))", "充 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))", "Top \(Formatters.currency(ds.toppedUpBalance, symbol: sym))"))
                                 .font(.system(size: 9.5).monospacedDigit())
                                 .foregroundColor(HUDTheme.textSecondary)
                                 .lineLimit(1)
                             Spacer(minLength: 2)
                             Circle().fill(grantedAccent).frame(width: 5, height: 5)
-                            Text("贈 \(Formatters.currency(ds.grantedBalance, symbol: sym))")
+                            Text(L("贈 \(Formatters.currency(ds.grantedBalance, symbol: sym))", "赠 \(Formatters.currency(ds.grantedBalance, symbol: sym))", "Gift \(Formatters.currency(ds.grantedBalance, symbol: sym))"))
                                 .font(.system(size: 9.5).monospacedDigit())
                                 .foregroundColor(HUDTheme.textSecondary)
                                 .lineLimit(1)
@@ -845,7 +845,7 @@ struct WidgetCardView: View {
                         .frame(height: 13)
                     } else {
                         HStack {
-                            Text("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))")
+                            Text(L("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))", "充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))", "Top \(Formatters.currency(ds.toppedUpBalance, symbol: sym))"))
                                 .font(.system(size: 10).monospacedDigit())
                                 .foregroundColor(HUDTheme.textSecondary)
                                 .lineLimit(1)
@@ -855,7 +855,7 @@ struct WidgetCardView: View {
                                     .font(.system(size: 10, weight: .bold).monospacedDigit())
                                     .foregroundColor(ds.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
                             } else {
-                                Text("警示 ≤\(thresholdStr)")
+                                Text(L("警示 ≤\(thresholdStr)", "预警 ≤\(thresholdStr)", "Alert ≤\(thresholdStr)"))
                                     .font(.system(size: 9.5, weight: .medium).monospacedDigit())
                                     .foregroundColor(ds.isDanger ? HUDTheme.dangerRed : HUDTheme.textMuted)
                             }
@@ -866,16 +866,16 @@ struct WidgetCardView: View {
                     cardFooter(
                         left: ds.spend7d > 0.001
                             ? "7d \(Formatters.currency(ds.spend7d, symbol: sym))"
-                            : "今日 \(Formatters.currency(ds.todaySpend, symbol: sym))",
+                            : L("今日 \(Formatters.currency(ds.todaySpend, symbol: sym))", "今日 \(Formatters.currency(ds.todaySpend, symbol: sym))", "1d \(Formatters.currency(ds.todaySpend, symbol: sym))"),
                         right: deepSeekStatusText(ds, compact: true)
                     )
                 } else {
                     Spacer(minLength: 8)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("尚未設定金鑰")
+                        Text(L("尚未設定金鑰", "尚未设置密钥", "No API Key"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(HUDTheme.textPrimary)
-                        Text("點左上角圖示填入 API Key 即可顯示餘額")
+                        Text(L("點左上角圖示填入 API Key 即可顯示餘額", "点左上角图标填入 API Key 即可显示余额", "Click the top-left icon to add your API Key"))
                             .font(.system(size: 10))
                             .foregroundColor(HUDTheme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -900,7 +900,7 @@ struct WidgetCardView: View {
                         Spacer(minLength: 8)
                         HStack(alignment: .bottom, spacing: 14) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("帳戶可用餘額")
+                                Text(L("帳戶可用餘額", "账户可用余额", "Available Balance"))
                                     .font(.system(size: 10))
                                     .foregroundColor(HUDTheme.textMuted)
                                 Text(Formatters.currency(ds.totalBalance, symbol: sym))
@@ -908,7 +908,7 @@ struct WidgetCardView: View {
                                     .foregroundColor(ds.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.72)
-                                Text("近 30 天 \(Formatters.currency(ds.spend30d, symbol: sym))")
+                                Text(L("近 30 天 \(Formatters.currency(ds.spend30d, symbol: sym))", "近 30 天 \(Formatters.currency(ds.spend30d, symbol: sym))", "30d \(Formatters.currency(ds.spend30d, symbol: sym))"))
                                     .font(.system(size: 10).monospacedDigit())
                                     .foregroundColor(HUDTheme.textSecondary)
                                     .lineLimit(1)
@@ -928,14 +928,14 @@ struct WidgetCardView: View {
                                 HStack(spacing: 8) {
                                     HStack(spacing: 4) {
                                         Circle().fill(ds.isDanger ? HUDTheme.dangerRed : brand).frame(width: 5, height: 5)
-                                        Text("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))")
+                                        Text(L("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))", "充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))", "Top-up \(Formatters.currency(ds.toppedUpBalance, symbol: sym))"))
                                             .font(.system(size: 9.5).monospacedDigit())
                                             .foregroundColor(HUDTheme.textSecondary)
                                     }
                                     if ds.grantedBalance > 0.001 {
                                         HStack(spacing: 4) {
                                             Circle().fill(grantedAccent).frame(width: 5, height: 5)
-                                            Text("贈送 \(Formatters.currency(ds.grantedBalance, symbol: sym))")
+                                            Text(L("贈送 \(Formatters.currency(ds.grantedBalance, symbol: sym))", "赠送 \(Formatters.currency(ds.grantedBalance, symbol: sym))", "Gift \(Formatters.currency(ds.grantedBalance, symbol: sym))"))
                                                 .font(.system(size: 9.5).monospacedDigit())
                                                 .foregroundColor(HUDTheme.textSecondary)
                                         }
@@ -946,7 +946,7 @@ struct WidgetCardView: View {
                         }
                         Spacer(minLength: 8)
                         cardFooter(
-                            left: "今日 \(Formatters.currency(ds.todaySpend, symbol: sym)) · 近 7 天 \(Formatters.currency(ds.spend7d, symbol: sym))",
+                            left: L("今日 \(Formatters.currency(ds.todaySpend, symbol: sym)) · 近 7 天 \(Formatters.currency(ds.spend7d, symbol: sym))", "今日 \(Formatters.currency(ds.todaySpend, symbol: sym)) · 近 7 天 \(Formatters.currency(ds.spend7d, symbol: sym))", "Today \(Formatters.currency(ds.todaySpend, symbol: sym)) · 7d \(Formatters.currency(ds.spend7d, symbol: sym))"),
                             right: deepSeekStatusText(ds, compact: false)
                         )
                     } else {
@@ -954,7 +954,7 @@ struct WidgetCardView: View {
                         Spacer(minLength: 8)
                         HStack(alignment: .center, spacing: 16) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("帳戶可用餘額")
+                                Text(L("帳戶可用餘額", "账户可用余额", "Available Balance"))
                                     .font(.system(size: 10))
                                     .foregroundColor(HUDTheme.textMuted)
                                 Text(Formatters.currency(ds.totalBalance, symbol: sym))
@@ -963,8 +963,8 @@ struct WidgetCardView: View {
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.72)
                                 Text(!ds.isAvailable || ds.totalBalance <= 0.001
-                                     ? "帳戶已無可用餘額"
-                                     : (ds.isDanger ? "低於警示線 \(thresholdStr)" : "API 可用 · 即時同步"))
+                                     ? L("帳戶已無可用餘額", "账户已无可用余额", "Balance depleted")
+                                     : (ds.isDanger ? L("低於警示線 \(thresholdStr)", "低于预警线 \(thresholdStr)", "Below alert \(thresholdStr)") : L("API 可用 · 即時同步", "API 可用 · 实时同步", "API active · Live")))
                                     .font(.system(size: 10))
                                     .foregroundColor(ds.isDanger ? HUDTheme.dangerRed.opacity(0.9) : HUDTheme.textSecondary)
                                     .lineLimit(1)
@@ -975,7 +975,7 @@ struct WidgetCardView: View {
                                 HStack {
                                     HStack(spacing: 5) {
                                         Circle().fill(ds.isDanger ? HUDTheme.dangerRed : brand).frame(width: 5.5, height: 5.5)
-                                        Text("充值餘額")
+                                        Text(L("充值餘額", "充值余额", "Topped-up"))
                                             .font(.system(size: 10))
                                             .foregroundColor(HUDTheme.textSecondary)
                                     }
@@ -998,7 +998,7 @@ struct WidgetCardView: View {
                                     if ds.grantedBalance > 0.001 {
                                         HStack(spacing: 5) {
                                             Circle().fill(grantedAccent).frame(width: 5.5, height: 5.5)
-                                            Text("贈送餘額")
+                                            Text(L("贈送餘額", "赠送余额", "Granted"))
                                                 .font(.system(size: 10))
                                                 .foregroundColor(HUDTheme.textSecondary)
                                         }
@@ -1007,7 +1007,7 @@ struct WidgetCardView: View {
                                             .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                                             .foregroundColor(HUDTheme.textSecondary)
                                     } else {
-                                        Text("低餘額警示門檻")
+                                        Text(L("低餘額警示門檻", "低余额预警门槛", "Low-balance alert"))
                                             .font(.system(size: 10))
                                             .foregroundColor(HUDTheme.textMuted)
                                         Spacer()
@@ -1020,17 +1020,17 @@ struct WidgetCardView: View {
                         }
                         Spacer(minLength: 8)
                         cardFooter(
-                            left: "餘額變動後自動繪製 30 天花費趨勢",
+                            left: L("餘額變動後自動繪製 30 天花費趨勢", "余额变动后自动绘制 30 天花费趋势", "30d spend chart starts once balance changes"),
                             right: deepSeekStatusText(ds, compact: false)
                         )
                     }
                 } else {
                     Spacer(minLength: 8)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("尚未設定 DeepSeek API Key")
+                        Text(L("尚未設定 DeepSeek API Key", "尚未设置 DeepSeek API Key", "DeepSeek API Key Not Set"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(HUDTheme.textPrimary)
-                        Text("點左上角圖示或到「偏好設定 → DeepSeek」貼上金鑰（安全儲存於系統鑰匙圈）")
+                        Text(L("點左上角圖示或到「偏好設定 → DeepSeek」貼上金鑰（安全儲存於系統鑰匙圈）", "点左上角图标或到「偏好设置 → DeepSeek」粘贴密钥（安全存储于系统钥匙串）", "Click the top-left icon or open Settings → DeepSeek to save your key in Keychain."))
                             .font(.system(size: 10.5))
                             .foregroundColor(HUDTheme.textSecondary)
                     }
@@ -1054,7 +1054,7 @@ struct WidgetCardView: View {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("帳戶可用總餘額")
+                                Text(L("帳戶可用總餘額", "账户可用总余额", "Total Available Balance"))
                                     .font(.system(size: 10))
                                     .foregroundColor(HUDTheme.textMuted)
                                 Text(Formatters.currency(ds.totalBalance, symbol: sym))
@@ -1065,19 +1065,19 @@ struct WidgetCardView: View {
                             VStack(alignment: .trailing, spacing: 3) {
                                 HStack(spacing: 5) {
                                     Circle().fill(ds.isDanger ? HUDTheme.dangerRed : brand).frame(width: 5.5, height: 5.5)
-                                    Text("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))")
+                                    Text(L("充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))", "充值 \(Formatters.currency(ds.toppedUpBalance, symbol: sym))", "Top-up \(Formatters.currency(ds.toppedUpBalance, symbol: sym))"))
                                         .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                                         .foregroundColor(HUDTheme.textPrimary)
                                 }
                                 if ds.grantedBalance > 0.001 {
                                     HStack(spacing: 5) {
                                         Circle().fill(grantedAccent).frame(width: 5.5, height: 5.5)
-                                        Text("贈送 \(Formatters.currency(ds.grantedBalance, symbol: sym))")
+                                        Text(L("贈送 \(Formatters.currency(ds.grantedBalance, symbol: sym))", "赠送 \(Formatters.currency(ds.grantedBalance, symbol: sym))", "Granted \(Formatters.currency(ds.grantedBalance, symbol: sym))"))
                                             .font(.system(size: 10.5).monospacedDigit())
                                             .foregroundColor(HUDTheme.textSecondary)
                                     }
                                 } else {
-                                    Text("警示門檻 ≤ \(thresholdStr)")
+                                    Text(L("警示門檻 ≤ \(thresholdStr)", "预警门槛 ≤ \(thresholdStr)", "Alert ≤ \(thresholdStr)"))
                                         .font(.system(size: 10).monospacedDigit())
                                         .foregroundColor(ds.isDanger ? HUDTheme.dangerRed.opacity(0.9) : HUDTheme.textMuted)
                                 }
@@ -1096,9 +1096,9 @@ struct WidgetCardView: View {
 
                     // 三欄花費統計卡：今日 / 近 7 天 / 近 30 天
                     HStack(spacing: 10) {
-                        statMiniBlock(label: "今日花費", value: Formatters.currency(ds.todaySpend, symbol: sym))
-                        statMiniBlock(label: "近 7 天", value: Formatters.currency(ds.spend7d, symbol: sym))
-                        statMiniBlock(label: "近 30 天", value: Formatters.currency(ds.spend30d, symbol: sym))
+                        statMiniBlock(label: L("今日花費", "今日花费", "Today"), value: Formatters.currency(ds.todaySpend, symbol: sym))
+                        statMiniBlock(label: L("近 7 天", "近 7 天", "7d Spend"), value: Formatters.currency(ds.spend7d, symbol: sym))
+                        statMiniBlock(label: L("近 30 天", "近 30 天", "30d Spend"), value: Formatters.currency(ds.spend30d, symbol: sym))
                     }
 
                     Divider().background(HUDTheme.subtleDivider)
@@ -1109,21 +1109,21 @@ struct WidgetCardView: View {
                             HStack {
                                 if let selKey = selectedDeepSeekDayKey,
                                    let pt = ds.dailySpends30d.first(where: { $0.dateKey == selKey }) {
-                                    Text("\(pt.dateKey) · 花費 \(Formatters.currency(pt.spend, symbol: sym))")
+                                    Text(L("\(pt.dateKey) · 花費 \(Formatters.currency(pt.spend, symbol: sym))", "\(pt.dateKey) · 花费 \(Formatters.currency(pt.spend, symbol: sym))", "\(pt.dateKey) · Spent \(Formatters.currency(pt.spend, symbol: sym))"))
                                         .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                                         .foregroundColor(HUDTheme.textPrimary)
                                     Spacer()
                                     if let closing = pt.closingBalance {
-                                        Text("結餘 \(Formatters.currency(closing, symbol: sym))")
+                                        Text(L("結餘 \(Formatters.currency(closing, symbol: sym))", "结余 \(Formatters.currency(closing, symbol: sym))", "End \(Formatters.currency(closing, symbol: sym))"))
                                             .font(.system(size: 10).monospacedDigit())
                                             .foregroundColor(HUDTheme.textSecondary)
                                     }
                                 } else {
-                                    Text("近 30 天每日花費趨勢")
+                                    Text(L("近 30 天每日花費趨勢", "近 30 天每日花费趋势", "Daily Spend Trend (30d)"))
                                         .font(.system(size: 10.5, weight: .medium))
                                         .foregroundColor(HUDTheme.textSecondary)
                                     Spacer()
-                                    Text("點柱子看單日")
+                                    Text(L("點柱子看單日", "点柱子看单日", "Click bar"))
                                         .font(.system(size: 9.5))
                                         .foregroundColor(HUDTheme.textMuted)
                                 }
@@ -1156,14 +1156,14 @@ struct WidgetCardView: View {
                     } else {
                         // 尚無扣費變動時不留高大空白區，改以精巧提示條呈現
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("近 30 天每日花費趨勢")
+                            Text(L("近 30 天每日花費趨勢", "近 30 天每日花费趋势", "Daily Spend Trend (30d)"))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundColor(HUDTheme.textSecondary)
                             HStack(spacing: 7) {
                                 Image(systemName: "chart.bar.xaxis")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundColor(brand)
-                                Text("尚無扣費紀錄 · 餘額減少時將自動累積並繪製每日柱狀圖")
+                                Text(L("尚無扣費紀錄 · 餘額減少時將自動累積並繪製每日柱狀圖", "暂无扣费记录 · 余额减少时将自动累计并绘制每日柱状图", "No spend yet · Bars appear once balance decreases"))
                                     .font(.system(size: 10))
                                     .foregroundColor(HUDTheme.textSecondary)
                                     .lineLimit(1)
@@ -1184,12 +1184,12 @@ struct WidgetCardView: View {
                     Divider().background(HUDTheme.subtleDivider)
                     cardFooter(
                         left: ds.spend7d > 0.001
-                            ? "近 7 日均消 \(Formatters.currency(ds.spend7d / 7.0, symbol: sym)) / 天"
-                            : "本機自動記錄每日餘額變化",
+                            ? L("近 7 日均消 \(Formatters.currency(ds.spend7d / 7.0, symbol: sym)) / 天", "近 7 日均消 \(Formatters.currency(ds.spend7d / 7.0, symbol: sym)) / 天", "7d Avg \(Formatters.currency(ds.spend7d / 7.0, symbol: sym))/d")
+                            : L("本機自動記錄每日餘額變化", "本地自动记录每日余额变化", "Auto-tracks local balance deltas"),
                         right: deepSeekStatusText(ds, compact: false)
                     )
                 } else {
-                    Text("點左上角圖示或前往「偏好設定 → DeepSeek」貼上 DeepSeek API Key（儲存於 macOS 鑰匙圈），即可即時追蹤帳戶餘額、充值／贈送構成與近 30 天每日消費趨勢。")
+                    Text(L("點左上角圖示或前往「偏好設定 → DeepSeek」貼上 DeepSeek API Key（儲存於 macOS 鑰匙圈），即可即時追蹤帳戶餘額、充值／贈送構成與近 30 天每日消費趨勢。", "点左上角图标或前往「偏好设置 → DeepSeek」粘贴 DeepSeek API Key（存储于 macOS 钥匙串），即可实时追踪账户余额、充值／赠送构成与近 30 天每日消费趋势。", "Click the top-left icon or open Settings → DeepSeek to store your API Key in macOS Keychain and track balance & 30-day spend."))
                         .font(.system(size: 11))
                         .foregroundColor(HUDTheme.textSecondary)
                         .padding(12)
@@ -1220,8 +1220,8 @@ struct WidgetCardView: View {
         case .small:
             let smallBadge: String? = {
                 guard g.isAvailable else { return nil }
-                if g.wouldRefuseSend { return "上限" }
-                if g.isDanger { return "偏高" }
+                if g.wouldRefuseSend { return L("上限", "上限", "Limit") }
+                if g.isDanger { return L("偏高", "偏高", "High") }
                 return nil
             }()
             VStack(alignment: .leading, spacing: 0) {
@@ -1233,7 +1233,7 @@ struct WidgetCardView: View {
                 if g.isAvailable {
                     Spacer(minLength: 5)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("每週限額 · \(g.planName)")
+                        Text(L("每週限額 · \(g.planName)", "每周限额 · \(g.planName)", "Weekly · \(g.planName)"))
                             .font(.system(size: 10))
                             .foregroundColor(HUDTheme.textMuted)
                             .lineLimit(1)
@@ -1241,7 +1241,7 @@ struct WidgetCardView: View {
                             Text(Formatters.percent(g.percentUsed))
                                 .font(.system(size: 23, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundColor(g.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
-                            Text("已用")
+                            Text(L("已用", "已用", "used"))
                                 .font(.system(size: 9.5))
                                 .foregroundColor(HUDTheme.textMuted)
                         }
@@ -1257,7 +1257,7 @@ struct WidgetCardView: View {
                     Spacer(minLength: 6)
                     HStack {
                         if g.hasActiveTrialCredits, let rem = g.trialCreditsRemainingCents {
-                            Text("加贈餘額")
+                            Text(L("加贈餘額", "赠送余额", "Bonus"))
                                 .font(.system(size: 10))
                                 .foregroundColor(HUDTheme.textSecondary)
                             Spacer()
@@ -1265,7 +1265,7 @@ struct WidgetCardView: View {
                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundColor(HUDTheme.textPrimary)
                         } else if g.prepaidBalanceCents > 0 {
-                            Text("預付餘額")
+                            Text(L("預付餘額", "预付余额", "Prepaid"))
                                 .font(.system(size: 10))
                                 .foregroundColor(HUDTheme.textSecondary)
                             Spacer()
@@ -1273,7 +1273,7 @@ struct WidgetCardView: View {
                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundColor(HUDTheme.textPrimary)
                         } else if g.totalAgentsCount > 0 {
-                            Text("活躍 Bot")
+                            Text(L("活躍 Bot", "活跃 Bot", "Active Bots"))
                                 .font(.system(size: 10))
                                 .foregroundColor(HUDTheme.textSecondary)
                             Spacer()
@@ -1281,11 +1281,11 @@ struct WidgetCardView: View {
                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundColor(HUDTheme.textPrimary)
                         } else {
-                            Text("今日互動")
+                            Text(L("今日互動", "今日互动", "Today"))
                                 .font(.system(size: 10))
                                 .foregroundColor(HUDTheme.textSecondary)
                             Spacer()
-                            Text("\(g.todayMessages) 則")
+                            Text(L("\(g.todayMessages) 則", "\(g.todayMessages) 条", "\(g.todayMessages)"))
                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundColor(HUDTheme.textPrimary)
                         }
@@ -1293,16 +1293,16 @@ struct WidgetCardView: View {
                     .frame(height: 13)
                     Spacer(minLength: 3)
                     cardFooter(
-                        left: g.nextResetAt != nil ? Formatters.shortReset(g.nextResetAt) : "本機快取",
-                        right: "7d \(g.messages7d) 則"
+                        left: g.nextResetAt != nil ? Formatters.shortReset(g.nextResetAt) : L("本機快取", "本地缓存", "Local"),
+                        right: L("7d \(g.messages7d) 則", "7d \(g.messages7d) 条", "7d \(g.messages7d)")
                     )
                 } else {
                     Spacer(minLength: 8)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("尚無額度快取")
+                        Text(L("尚無額度快取", "暂无额度缓存", "No Cache"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(HUDTheme.textPrimary)
-                        Text(g.statusNote ?? "開啟一次 Grok Bot 即可自動讀取本機週額度")
+                        Text(g.statusNote ?? L("開啟一次 Grok Bot 即可自動讀取本機週額度", "打开一次 Grok Bot 即可自动读取本地周额度", "Launch Grok Bot once to populate local quota cache"))
                             .font(.system(size: 10))
                             .foregroundColor(HUDTheme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1313,7 +1313,7 @@ struct WidgetCardView: View {
             .padding(cardPadding)
 
         case .medium:
-            let medBadge = g.isAvailable ? (g.wouldRefuseSend ? "已達上限" : g.planName) : nil
+            let medBadge = g.isAvailable ? (g.wouldRefuseSend ? L("已達上限", "已达上限", "Limit Hit") : g.planName) : nil
             VStack(alignment: .leading, spacing: 0) {
                 cardHeader(
                     title: "Grok Bot",
@@ -1324,41 +1324,42 @@ struct WidgetCardView: View {
                 )
                 if g.isAvailable {
                     Spacer(minLength: 8)
+                    let liveEst = Formatters.estimateDepletion(usedPercent: g.percentUsed, windowMinutes: 10080, resetsAt: g.nextResetAt) ?? g.depletionEstimate
                     let weeklyWin = QuotaWindow(
-                        label: "每週限額",
+                        label: L("每週限額", "每周限额", "Weekly Limit"),
                         usedPercent: g.percentUsed,
                         windowMinutes: 10080,
                         resetsAt: g.nextResetAt,
-                        depletionEstimate: g.depletionEstimate
+                        depletionEstimate: liveEst
                     )
                     quotaWindowRow(weeklyWin, brand: brand, compact: true)
                     Spacer(minLength: 9)
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 1.5) {
                             if g.hasActiveTrialCredits, let rem = g.trialCreditsRemainingCents, let tot = g.trialCreditsTotalCents {
-                                Text("加贈餘額 \(usdCents(rem)) / \(usdCents(tot))")
+                                Text(L("加贈餘額 \(usdCents(rem)) / \(usdCents(tot))", "赠送余额 \(usdCents(rem)) / \(usdCents(tot))", "Bonus \(usdCents(rem)) / \(usdCents(tot))"))
                                     .font(.system(size: 10, weight: .medium).monospacedDigit())
                                     .foregroundColor(HUDTheme.textSecondary)
                                     .lineLimit(1)
-                                Text("近 7 天 \(g.messages7d) 則 · \(g.activeAgents7dCount) 活躍 Bot")
+                                Text(L("近 7 天 \(g.messages7d) 則 · \(g.activeAgents7dCount) 活躍 Bot", "近 7 天 \(g.messages7d) 条 · \(g.activeAgents7dCount) 活跃 Bot", "7d \(g.messages7d) msgs · \(g.activeAgents7dCount) active bots"))
                                     .font(.system(size: 9.5).monospacedDigit())
                                     .foregroundColor(HUDTheme.textMuted)
                                     .lineLimit(1)
                             } else if g.prepaidBalanceCents > 0 {
-                                Text("預付餘額 \(usdCents(g.prepaidBalanceCents))")
+                                Text(L("預付餘額 \(usdCents(g.prepaidBalanceCents))", "预付余额 \(usdCents(g.prepaidBalanceCents))", "Prepaid \(usdCents(g.prepaidBalanceCents))"))
                                     .font(.system(size: 10, weight: .medium).monospacedDigit())
                                     .foregroundColor(HUDTheme.textSecondary)
                                     .lineLimit(1)
-                                Text("近 7 天 \(g.messages7d) 則 · \(g.activeAgents7dCount) 活躍 Bot")
+                                Text(L("近 7 天 \(g.messages7d) 則 · \(g.activeAgents7dCount) 活躍 Bot", "近 7 天 \(g.messages7d) 条 · \(g.activeAgents7dCount) 活跃 Bot", "7d \(g.messages7d) msgs · \(g.activeAgents7dCount) active bots"))
                                     .font(.system(size: 9.5).monospacedDigit())
                                     .foregroundColor(HUDTheme.textMuted)
                                     .lineLimit(1)
                             } else {
-                                Text("近 7 天互動趨勢")
+                                Text(L("近 7 天互動趨勢", "近 7 天互动趋势", "7d Activity Trend"))
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundColor(HUDTheme.textSecondary)
                                     .lineLimit(1)
-                                Text("今日 \(g.todayMessages) 則 · \(g.activeAgents7dCount) 活躍 Bot")
+                                Text(L("今日 \(g.todayMessages) 則 · \(g.activeAgents7dCount) 活躍 Bot", "今日 \(g.todayMessages) 条 · \(g.activeAgents7dCount) 活跃 Bot", "Today \(g.todayMessages) · \(g.activeAgents7dCount) active bots"))
                                     .font(.system(size: 9.5).monospacedDigit())
                                     .foregroundColor(HUDTheme.textMuted)
                                     .lineLimit(1)
@@ -1370,22 +1371,23 @@ struct WidgetCardView: View {
                     }
                     Spacer(minLength: 8)
                     let leftFoot = g.wouldRefuseSend
-                        ? "已達限額 · 暫停發送"
-                        : (g.depletionEstimate ?? "純本機唯讀快取")
+                        ? L("已達限額 · 暫停發送", "已达限额 · 暂停发送", "Limit hit · sending paused")
+                        : (liveEst ?? L("純本機唯讀快取", "纯本地只读缓存", "Local cache (offline)"))
                     let rightFoot: String = {
                         if g.hasActiveTrialCredits, let exp = g.trialCreditsExpiresAt {
-                            return "加贈 \(Formatters.monthDayChineseFormatter.string(from: exp)) 到期"
+                            let md = Formatters.localizedMonthDay(exp)
+                            return L("加贈 \(md) 到期", "赠送 \(md) 到期", "Bonus exp. \(md)")
                         }
-                        return "近 7 天 \(g.messages7d) 則"
+                        return L("近 7 天 \(g.messages7d) 則", "近 7 天 \(g.messages7d) 条", "7d \(g.messages7d) msgs")
                     }()
                     cardFooter(left: leftFoot, right: rightFoot)
                 } else {
                     Spacer(minLength: 8)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("尚未偵測到 Grok Bot 額度快取")
+                        Text(L("尚未偵測到 Grok Bot 額度快取", "尚未检测到 Grok Bot 额度缓存", "Grok Bot Cache Not Found"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(HUDTheme.textPrimary)
-                        Text(g.statusNote ?? "請先開啟 Grok Bot 桌面版登入一次，小工具將自動純本機唯讀顯示每週共用額度。")
+                        Text(g.statusNote ?? L("請先開啟 Grok Bot 桌面版登入一次，小工具將自動純本機唯讀顯示每週共用額度。", "请先打开 Grok Bot 桌面版登录一次，小组件将自动纯本地只读显示每周共用额度。", "Launch and sign into Grok Bot once; this widget reads your local cache offline."))
                             .font(.system(size: 10.5))
                             .foregroundColor(HUDTheme.textSecondary)
                     }
@@ -1395,7 +1397,7 @@ struct WidgetCardView: View {
             .padding(cardPadding)
 
         case .large:
-            let lgBadge = g.isAvailable ? (g.wouldRefuseSend ? "已達上限" : g.planName) : nil
+            let lgBadge = g.isAvailable ? (g.wouldRefuseSend ? L("已達上限", "已达上限", "Limit Hit") : g.planName) : nil
             VStack(alignment: .leading, spacing: 11) {
                 cardHeader(
                     title: "Grok Bot",
@@ -1406,32 +1408,36 @@ struct WidgetCardView: View {
                 )
 
                 if g.isAvailable {
+                    let liveEst = Formatters.estimateDepletion(usedPercent: g.percentUsed, windowMinutes: 10080, resetsAt: g.nextResetAt) ?? g.depletionEstimate
                     let weeklyWin = QuotaWindow(
-                        label: "每週共用限額",
+                        label: L("每週共用限額", "每周共用限额", "Weekly Shared Limit"),
                         usedPercent: g.percentUsed,
                         windowMinutes: 10080,
                         resetsAt: g.nextResetAt,
-                        depletionEstimate: g.depletionEstimate
+                        depletionEstimate: liveEst
                     )
                     quotaWindowRow(weeklyWin, brand: brand, compact: false)
 
                     HStack(spacing: 10) {
                         if g.hasActiveTrialCredits, let rem = g.trialCreditsRemainingCents {
-                            statMiniBlock(label: "加贈剩餘", value: usdCents(rem))
+                            statMiniBlock(label: L("加贈剩餘", "赠送剩余", "Bonus Left"), value: usdCents(rem))
                         } else if g.prepaidBalanceCents > 0 {
-                            statMiniBlock(label: "預付餘額", value: usdCents(g.prepaidBalanceCents))
+                            statMiniBlock(label: L("預付餘額", "预付余额", "Prepaid"), value: usdCents(g.prepaidBalanceCents))
                         } else {
-                            statMiniBlock(label: "今日互動", value: "\(g.todayMessages) 則")
+                            statMiniBlock(label: L("今日互動", "今日互动", "Today"), value: L("\(g.todayMessages) 則", "\(g.todayMessages) 条", "\(g.todayMessages)"))
                         }
-                        statMiniBlock(label: "近 7 天互動", value: "\(g.messages7d) 則")
-                        statMiniBlock(label: "活躍 Bot", value: "\(g.activeAgents7dCount) / \(g.totalAgentsCount)")
+                        statMiniBlock(label: L("近 7 天互動", "近 7 天互动", "7d Msgs"), value: L("\(g.messages7d) 則", "\(g.messages7d) 条", "\(g.messages7d)"))
+                        statMiniBlock(label: L("活躍 Bot", "活跃 Bot", "Active Bots"), value: "\(g.activeAgents7dCount) / \(g.totalAgentsCount)")
                     }
 
                     if g.hasActiveTrialCredits, let rem = g.trialCreditsRemainingCents, let tot = g.trialCreditsTotalCents {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                let expNote = g.trialCreditsExpiresAt.map { " · \(Formatters.monthDayChineseFormatter.string(from: $0)) 到期" } ?? ""
-                                Text("加贈試用額度\(expNote)")
+                                let expNote = g.trialCreditsExpiresAt.map {
+                                    let md = Formatters.localizedMonthDay($0)
+                                    return L(" · \(md) 到期", " · \(md) 到期", " · Exp. \(md)")
+                                } ?? ""
+                                Text("\(L("加贈試用額度", "赠送试用额度", "Bonus Credits"))\(expNote)")
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundColor(HUDTheme.textSecondary)
                                 Spacer()
@@ -1447,11 +1453,11 @@ struct WidgetCardView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text("近 7 天每日互動趨勢")
+                            Text(L("近 7 天每日互動趨勢", "近 7 天每日互动趋势", "Daily Activity (7d)"))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundColor(HUDTheme.textSecondary)
                             Spacer()
-                            Text("今日 \(g.todayMessages) 則")
+                            Text(L("今日 \(g.todayMessages) 則", "今日 \(g.todayMessages) 条", "Today \(g.todayMessages)"))
                                 .font(.system(size: 10.5).monospacedDigit())
                                 .foregroundColor(HUDTheme.textMuted)
                         }
@@ -1461,7 +1467,7 @@ struct WidgetCardView: View {
                     if !g.topAgents.isEmpty {
                         Divider().background(HUDTheme.subtleDivider)
                         VStack(alignment: .leading, spacing: 7) {
-                            Text("活躍 Bot 排行（近 7 天）")
+                            Text(L("活躍 Bot 排行（近 7 天）", "活跃 Bot 排行（近 7 天）", "Top Active Bots (7d)"))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundColor(HUDTheme.textSecondary)
                             let maxCount = max(g.topAgents.first?.recentMessages7d ?? 1, 1)
@@ -1474,7 +1480,7 @@ struct WidgetCardView: View {
                                             .foregroundColor(HUDTheme.textPrimary)
                                             .lineLimit(1)
                                         Spacer()
-                                        Text("\(bot.recentMessages7d) 則")
+                                        Text(L("\(bot.recentMessages7d) 則", "\(bot.recentMessages7d) 条", "\(bot.recentMessages7d)"))
                                             .font(.system(size: 10.5).monospacedDigit())
                                             .foregroundColor(HUDTheme.textSecondary)
                                     }
@@ -1486,11 +1492,11 @@ struct WidgetCardView: View {
 
                     Divider().background(HUDTheme.subtleDivider)
                     cardFooter(
-                        left: "Grok Bot 本機快取（免聯網）",
-                        right: g.isCacheExpired ? "等待 App 刷新" : "共用 \(g.planName) 額度"
+                        left: L("Grok Bot 本機快取（免聯網）", "Grok Bot 本地缓存（免联网）", "Grok Bot Local Cache (Offline)"),
+                        right: g.isCacheExpired ? L("等待 App 刷新", "等待 App 刷新", "Awaiting refresh") : L("共用 \(g.planName) 額度", "共用 \(g.planName) 额度", "Shared \(g.planName)")
                     )
                 } else {
-                    Text(g.statusNote ?? "請先開啟 Grok Bot 桌面版登入一次，系統寫入本機週額度快取後即可零風險顯示每週共用額度、加贈餘額與互動趨勢。")
+                    Text(g.statusNote ?? L("請先開啟 Grok Bot 桌面版登入一次，系統寫入本機週額度快取後即可零風險顯示每週共用額度、加贈餘額與互動趨勢。", "请先打开 Grok Bot 桌面版登录一次，系统写入本地周额度缓存后即可零风险显示每周共用额度、赠送余额与互动趋势。", "Launch Grok Bot and sign in once so its local weekly quota cache can be read offline."))
                         .font(.system(size: 11))
                         .foregroundColor(HUDTheme.textSecondary)
                         .padding(12)
@@ -1508,7 +1514,9 @@ struct WidgetCardView: View {
     @ViewBuilder
     private var trafficBody: some View {
         let t = state.trafficSnapshot
-        let statusBadge = !t.packageStatusLabel.isEmpty ? t.packageStatusLabel : t.eSimStatusLabel
+        let rawBadge = !t.packageStatusLabel.isEmpty ? t.packageStatusLabel : t.eSimStatusLabel
+        let statusBadge = L10n.localizedTrafficStatus(rawBadge)
+        let esimStatus = L10n.localizedTrafficStatus(t.eSimStatusLabel)
         let pct = t.usedPercent
         let isDanger = (pct ?? 0) >= 85.0
         let brand = ProviderKind.traffic.brandColor
@@ -1516,12 +1524,12 @@ struct WidgetCardView: View {
         switch instance.size {
         case .small:
             VStack(alignment: .leading, spacing: 0) {
-                cardHeader(title: t.isConfigured ? t.linkName : "流量使用", badge: t.isConfigured ? statusBadge : nil)
+                cardHeader(title: t.isConfigured ? t.linkName : L("流量使用", "流量使用", "Traffic"), badge: t.isConfigured ? statusBadge : nil)
                 if t.isConfigured {
                     Spacer(minLength: 5)
                     let regionNote = t.details.first.map { " · \($0.region)" } ?? ""
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("已用流量\(regionNote)")
+                        Text("\(L("已用流量", "已用流量", "Used"))\(regionNote)")
                             .font(.system(size: 10))
                             .foregroundColor(HUDTheme.textMuted)
                             .lineLimit(1)
@@ -1536,7 +1544,7 @@ struct WidgetCardView: View {
                         HUDQuotaBar(percent: pct, brandColor: brand, style: state.settings.quotaBarStyle, segments: 14, height: 6)
                         Spacer(minLength: 6)
                         HStack {
-                            Text("共 \(Formatters.dataGB(limit))")
+                            Text(L("共 \(Formatters.dataGB(limit))", "共 \(Formatters.dataGB(limit))", "of \(Formatters.dataGB(limit))"))
                                 .font(.system(size: 10).monospacedDigit())
                                 .foregroundColor(HUDTheme.textSecondary)
                             Spacer()
@@ -1550,16 +1558,16 @@ struct WidgetCardView: View {
                         Spacer(minLength: 6)
                     }
                     cardFooter(
-                        left: t.remainingDays.map { "剩餘 \($0) 天" } ?? (t.errorMessage ?? "有效"),
-                        right: t.eSimStatusLabel
+                        left: t.remainingDays.map { L("剩餘 \($0) 天", "剩余 \($0) 天", "\($0)d left") } ?? (t.errorMessage ?? L("有效", "有效", "Active")),
+                        right: esimStatus
                     )
                 } else {
                     Spacer(minLength: 8)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("尚未設定連結")
+                        Text(L("尚未設定連結", "尚未设置链接", "No Link"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(HUDTheme.textPrimary)
-                        Text("點左上角圖示貼上流量查詢網址")
+                        Text(L("點左上角圖示貼上流量查詢網址", "点左上角图标粘贴流量查询网址", "Click the top-left icon to paste your URL"))
                             .font(.system(size: 10))
                             .foregroundColor(HUDTheme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1572,7 +1580,7 @@ struct WidgetCardView: View {
         case .medium:
             VStack(alignment: .leading, spacing: 0) {
                 cardHeader(
-                    title: t.isConfigured ? t.linkName : "流量使用",
+                    title: t.isConfigured ? t.linkName : L("流量使用", "流量使用", "Traffic"),
                     badge: t.isConfigured ? statusBadge : nil,
                     trailingText: headerTimeString(t.updatedAt),
                     showRefresh: true
@@ -1581,18 +1589,18 @@ struct WidgetCardView: View {
                     Spacer(minLength: 8)
                     HStack(alignment: .bottom, spacing: 14) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("已用流量")
+                            Text(L("已用流量", "已用流量", "Data Used"))
                                 .font(.system(size: 10))
                                 .foregroundColor(HUDTheme.textMuted)
                             Text(Formatters.dataGB(t.totalUsedGB))
                                 .font(.system(size: 25, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundColor(isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
                             if let rem = t.remainingGB {
-                                Text("剩餘 \(Formatters.dataGB(rem))")
+                                Text(L("剩餘 \(Formatters.dataGB(rem))", "剩余 \(Formatters.dataGB(rem))", "Left \(Formatters.dataGB(rem))"))
                                     .font(.system(size: 10).monospacedDigit())
                                     .foregroundColor(HUDTheme.textSecondary)
                             } else {
-                                Text("eSIM：\(t.eSimStatusLabel)")
+                                Text("eSIM: \(esimStatus)")
                                     .font(.system(size: 10))
                                     .foregroundColor(HUDTheme.textSecondary)
                             }
@@ -1602,7 +1610,7 @@ struct WidgetCardView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             if let pct, let limit = t.totalLimitGB, limit > 0 {
                                 HStack {
-                                    Text("上限 \(Formatters.dataGB(limit))")
+                                    Text(L("上限 \(Formatters.dataGB(limit))", "上限 \(Formatters.dataGB(limit))", "Cap \(Formatters.dataGB(limit))"))
                                         .font(.system(size: 10))
                                         .foregroundColor(HUDTheme.textSecondary)
                                     Spacer()
@@ -1614,7 +1622,7 @@ struct WidgetCardView: View {
                             }
                             if let first = t.details.first {
                                 HStack {
-                                    Text("地區")
+                                    Text(L("地區", "地区", "Region"))
                                         .font(.system(size: 10))
                                         .foregroundColor(HUDTheme.textMuted)
                                     Spacer()
@@ -1627,16 +1635,16 @@ struct WidgetCardView: View {
                     }
                     Spacer(minLength: 8)
                     cardFooter(
-                        left: t.delayClaim ?? (t.expirationTime.map { "到期 \(Formatters.dateTimeFormatter.string(from: $0).prefix(10))" } ?? ""),
-                        right: t.remainingDays.map { "剩餘 \($0) 天" } ?? t.eSimStatusLabel
+                        left: t.delayClaim ?? (t.expirationTime.map { L("到期 \(Formatters.dateTimeFormatter.string(from: $0).prefix(10))", "到期 \(Formatters.dateTimeFormatter.string(from: $0).prefix(10))", "Exp \(Formatters.dateTimeFormatter.string(from: $0).prefix(10))") } ?? ""),
+                        right: t.remainingDays.map { L("剩餘 \($0) 天", "剩余 \($0) 天", "\($0)d left") } ?? esimStatus
                     )
                 } else {
                     Spacer(minLength: 8)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("尚未設定流量查詢連結")
+                        Text(L("尚未設定流量查詢連結", "尚未设置流量查询链接", "Traffic Query Link Not Set"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(HUDTheme.textPrimary)
-                        Text("點左上角圖示或到「設定」貼上 BillionConnect / eSIM 查詢網址")
+                        Text(L("點左上角圖示或到「設定」貼上 BillionConnect / eSIM 查詢網址", "点左上角图标或到「设置」粘贴 BillionConnect / eSIM 查询网址", "Click the top-left icon or open Settings to paste your eSIM / BillionConnect URL."))
                             .font(.system(size: 10.5))
                             .foregroundColor(HUDTheme.textSecondary)
                     }
@@ -1648,7 +1656,7 @@ struct WidgetCardView: View {
         case .large:
             VStack(alignment: .leading, spacing: 11) {
                 cardHeader(
-                    title: t.isConfigured ? t.linkName : "流量使用",
+                    title: t.isConfigured ? t.linkName : L("流量使用", "流量使用", "Traffic"),
                     badge: t.isConfigured ? statusBadge : nil,
                     trailingText: headerTimeString(t.updatedAt),
                     showRefresh: true
@@ -1656,15 +1664,15 @@ struct WidgetCardView: View {
 
                 if t.isConfigured {
                     HStack(spacing: 10) {
-                        statMiniBlock(label: "已用流量", value: Formatters.dataGB(t.totalUsedGB))
-                        statMiniBlock(label: "eSIM 狀態", value: t.eSimStatusLabel)
-                        statMiniBlock(label: "剩餘效期", value: t.remainingDays.map { "\($0) 天" } ?? "—")
+                        statMiniBlock(label: L("已用流量", "已用流量", "Data Used"), value: Formatters.dataGB(t.totalUsedGB))
+                        statMiniBlock(label: L("eSIM 狀態", "eSIM 状态", "eSIM"), value: esimStatus)
+                        statMiniBlock(label: L("剩餘效期", "剩余有效期", "Validity"), value: t.remainingDays.map { L("\($0) 天", "\($0) 天", "\($0)d") } ?? "—")
                     }
 
                     if let pct, let limit = t.totalLimitGB, limit > 0 {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text("套餐上限 \(Formatters.dataGB(limit))")
+                                Text(L("套餐上限 \(Formatters.dataGB(limit))", "套餐上限 \(Formatters.dataGB(limit))", "Plan Cap \(Formatters.dataGB(limit))"))
                                     .font(.system(size: 10.5))
                                     .foregroundColor(HUDTheme.textSecondary)
                                 Spacer()
@@ -1679,7 +1687,7 @@ struct WidgetCardView: View {
                     if !t.details.isEmpty {
                         Divider().background(HUDTheme.subtleDivider)
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("用量明細")
+                            Text(L("用量明細", "用量明细", "Usage Breakdown"))
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundColor(HUDTheme.textSecondary)
                             if t.details.count > 1 {
@@ -1708,12 +1716,12 @@ struct WidgetCardView: View {
                     if let act = t.activationTime, let exp = t.expirationTime {
                         Divider().background(HUDTheme.subtleDivider)
                         cardFooter(
-                            left: "啟用 \(Formatters.dateTimeFormatter.string(from: act).prefix(10))",
-                            right: "到期 \(Formatters.dateTimeFormatter.string(from: exp).prefix(10))"
+                            left: L("啟用 \(Formatters.dateTimeFormatter.string(from: act).prefix(10))", "启用 \(Formatters.dateTimeFormatter.string(from: act).prefix(10))", "Start \(Formatters.dateTimeFormatter.string(from: act).prefix(10))"),
+                            right: L("到期 \(Formatters.dateTimeFormatter.string(from: exp).prefix(10))", "到期 \(Formatters.dateTimeFormatter.string(from: exp).prefix(10))", "Exp \(Formatters.dateTimeFormatter.string(from: exp).prefix(10))")
                         )
                     }
                 } else {
-                    Text("點左上角圖示或前往「設定 → 流量查詢連結」貼上網址，即可自動追蹤 eSIM／漫遊流量。")
+                    Text(L("點左上角圖示或前往「設定 → 流量查詢連結」貼上網址，即可自動追蹤 eSIM／漫遊流量。", "点左上角图标或前往「设置 → 流量查询链接」粘贴网址，即可自动追踪 eSIM／漫游流量。", "Click the top-left icon or open Settings → Traffic to paste your eSIM / roaming usage URL."))
                         .font(.system(size: 11))
                         .foregroundColor(HUDTheme.textSecondary)
                         .padding(12)
@@ -1741,10 +1749,10 @@ struct WidgetCardView: View {
         switch instance.size {
         case .small:
             VStack(alignment: .leading, spacing: 0) {
-                cardHeader(title: "Token 總覽")
+                cardHeader(title: L("Token 總覽", "Token 总览", "Overview"))
                 Spacer(minLength: 5)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("近 7 天合計 · \(sessCount) 會話")
+                    Text(L("近 7 天合計 · \(sessCount) 會話", "近 7 天合计 · \(sessCount) 会话", "7d Total · \(sessCount) chats"))
                         .font(.system(size: 10))
                         .foregroundColor(HUDTheme.textMuted)
                         .lineLimit(1)
@@ -1794,7 +1802,7 @@ struct WidgetCardView: View {
                 Spacer(minLength: 3)
                 HStack(spacing: 3) {
                     Circle().fill(ProviderKind.antigravity.brandColor).frame(width: 5, height: 5)
-                    Text("反重力 \(pctOf(agVal))")
+                    Text("\(ProviderKind.antigravity.shortName) \(pctOf(agVal))")
                         .font(.system(size: 9.2).monospacedDigit())
                         .foregroundColor(HUDTheme.textMuted)
                         .lineLimit(1)
@@ -1808,7 +1816,7 @@ struct WidgetCardView: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     } else {
-                        Text("日均 \(Formatters.tokens(grandTotal / 7))")
+                        Text(L("日均 \(Formatters.tokens(grandTotal / 7))", "日均 \(Formatters.tokens(grandTotal / 7))", "Avg \(Formatters.tokens(grandTotal / 7))"))
                             .font(.system(size: 9.2, weight: .medium).monospacedDigit())
                             .foregroundColor(HUDTheme.textSecondary)
                             .lineLimit(1)
@@ -1821,7 +1829,7 @@ struct WidgetCardView: View {
 
         case .medium:
             VStack(alignment: .leading, spacing: 0) {
-                cardHeader(title: "Token 用量", badge: "近 7 天", trailingText: headerTimeString(state.lastRefreshAt), showRefresh: true)
+                cardHeader(title: L("Token 用量", "Token 用量", "Token Usage"), badge: L("近 7 天", "近 7 天", "7d"), trailingText: headerTimeString(state.lastRefreshAt), showRefresh: true)
                 Spacer(minLength: 7)
                 HStack(alignment: .center, spacing: 14) {
                     HUDDonutRingChart(
@@ -1830,7 +1838,7 @@ struct WidgetCardView: View {
                             return (m.provider.brandColor.opacity(alpha), Double(m.tokens(includeCacheRead: inc)))
                         },
                         centerTitle: Formatters.tokens(grandTotal),
-                        centerSubtitle: "近 7 天",
+                        centerSubtitle: L("近 7 天", "近 7 天", "7 Days"),
                         diameter: 72,
                         lineWidth: 8.5
                     )
@@ -1851,7 +1859,7 @@ struct WidgetCardView: View {
                             }
                         }
                         if topModels.isEmpty {
-                            Text("尚無近 7 天紀錄")
+                            Text(L("尚無近 7 天紀錄", "暂无近 7 天记录", "No records in last 7d"))
                                 .font(.system(size: 10.5))
                                 .foregroundColor(HUDTheme.textMuted)
                         }
@@ -1860,20 +1868,20 @@ struct WidgetCardView: View {
                 }
                 Spacer(minLength: 7)
                 cardFooter(
-                    left: "合計 \(Formatters.tokens(grandTotal)) · 日均 \(Formatters.tokens(grandTotal / 7))",
-                    right: "\(sessCount) 個會話"
+                    left: L("合計 \(Formatters.tokens(grandTotal)) · 日均 \(Formatters.tokens(grandTotal / 7))", "合计 \(Formatters.tokens(grandTotal)) · 日均 \(Formatters.tokens(grandTotal / 7))", "Total \(Formatters.tokens(grandTotal)) · Avg \(Formatters.tokens(grandTotal / 7))/d"),
+                    right: L("\(sessCount) 個會話", "\(sessCount) 个会话", "\(sessCount) chats")
                 )
             }
             .padding(cardPadding)
 
         case .large:
             VStack(alignment: .leading, spacing: 11) {
-                cardHeader(title: "Token 用量總覽", badge: "近 7 天", trailingText: headerTimeString(state.lastRefreshAt), showRefresh: true)
+                cardHeader(title: L("Token 用量總覽", "Token 用量总览", "Token Overview"), badge: L("近 7 天", "近 7 天", "7d"), trailingText: headerTimeString(state.lastRefreshAt), showRefresh: true)
 
                 HStack(spacing: 10) {
-                    statMiniBlock(label: "總 Token", value: Formatters.tokens(grandTotal))
-                    statMiniBlock(label: "總會話", value: "\(sessCount)")
-                    statMiniBlock(label: "日均", value: Formatters.tokens(grandTotal / 7))
+                    statMiniBlock(label: L("總 Token", "总 Token", "Total Tokens"), value: Formatters.tokens(grandTotal))
+                    statMiniBlock(label: L("總會話", "总会话", "Sessions"), value: "\(sessCount)")
+                    statMiniBlock(label: L("日均", "日均", "Daily Avg"), value: Formatters.tokens(grandTotal / 7))
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -1899,7 +1907,7 @@ struct WidgetCardView: View {
                 if !topModels.isEmpty {
                     Divider().background(HUDTheme.subtleDivider)
                     VStack(alignment: .leading, spacing: 7) {
-                        Text("模型占比排行")
+                        Text(L("模型占比排行", "模型占比排行", "Top Models by Share"))
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundColor(HUDTheme.textSecondary)
                         ForEach(topModels.prefix(4)) { m in
@@ -1932,12 +1940,12 @@ struct WidgetCardView: View {
     private func quotaWindowRow(_ win: QuotaWindow, brand: Color, compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: compact ? 4.5 : 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(win.label)
+                Text(L10n.localizedWindowLabel(win.label))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(HUDTheme.textPrimary)
                     .lineLimit(1)
                 let resetStr = Formatters.quotaResetPhrase(win.resetsAt)
-                let secondaryHint = !resetStr.isEmpty ? resetStr : (win.usedPercent < 0.05 ? "未計時" : "")
+                let secondaryHint = !resetStr.isEmpty ? resetStr : (win.usedPercent < 0.05 ? L("未計時", "未计时", "Idle") : "")
                 if !secondaryHint.isEmpty {
                     Text(secondaryHint)
                         .font(.system(size: 9.5).monospacedDigit())
@@ -1956,7 +1964,7 @@ struct WidgetCardView: View {
                 segments: 28,
                 height: compact ? 6.5 : 7.5
             )
-            if !compact, let est = win.depletionEstimate {
+            if !compact, let est = L10n.localizedDepletion(win) {
                 Text(est)
                     .font(.system(size: 9.5))
                     .foregroundColor(HUDTheme.textSecondary)

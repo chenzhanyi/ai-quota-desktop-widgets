@@ -333,10 +333,10 @@ enum SummaryTimeRange: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .hours24: return "24 小時"
-        case .days7: return "7 天"
-        case .days30: return "30 天"
-        case .days90: return "90 天"
+        case .hours24: return L("24 小時", "24 小时", "24h")
+        case .days7: return L("7 天", "7 天", "7d")
+        case .days30: return L("30 天", "30 天", "30d")
+        case .days90: return L("90 天", "90 天", "90d")
         }
     }
 
@@ -365,8 +365,8 @@ enum SummaryTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .usage: return "用量"
-        case .sessions: return "會話"
+        case .usage: return L("用量", "用量", "Usage")
+        case .sessions: return L("會話", "会话", "Sessions")
         }
     }
 }
@@ -377,8 +377,8 @@ enum SessionSortOrder: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .recent: return "按最近"
-        case .usage: return "按用量"
+        case .recent: return L("按最近", "按最近", "Recent")
+        case .usage: return L("按用量", "按用量", "Usage")
         }
     }
 }

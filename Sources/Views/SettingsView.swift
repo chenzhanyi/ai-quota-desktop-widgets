@@ -21,11 +21,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
     var label: String {
         switch self {
-        case .general: return "一般與授權"
+        case .general: return L("一般與授權", "常规与授权", "General")
         case .deepseek: return "DeepSeek"
-        case .traffic: return "流量連結"
-        case .update: return "版本更新"
-        case .sources: return "資料來源"
+        case .traffic: return L("流量連結", "流量链接", "Traffic")
+        case .update: return L("版本更新", "版本更新", "Updates")
+        case .sources: return L("資料來源", "数据来源", "Sources")
         }
     }
 }
@@ -118,10 +118,10 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                 }
                 Spacer()
-                Button("編輯桌面小工具") { onEnterEditMode() }
+                Button(L("編輯桌面小工具", "编辑桌面小组件", "Edit Widgets")) { onEnterEditMode() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                Button("添加小工具") { onOpenGallery() }
+                Button(L("添加小工具", "添加小组件", "Add Widget")) { onOpenGallery() }
                     .buttonStyle(.borderedProminent)
                     .tint(ProviderKind.overview.brandColor)
                     .controlSize(.small)
@@ -266,7 +266,7 @@ struct SettingsView: View {
 
     private var generalTab: some View {
         VStack(alignment: .leading, spacing: 16) {
-            settingsCard(title: "官方額度查詢授權") {
+            settingsCard(title: L("官方額度查詢授權", "官方额度查询授权", "Official Quota Sync")) {
                 Toggle(isOn: Binding(
                     get: { state.settings.allowOfficialQuotaFetch },
                     set: { newVal in
@@ -276,14 +276,16 @@ struct SettingsView: View {
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("允許連線官方伺服器查詢 Claude / Codex 額度")
+                        Text(L("允許連線官方伺服器查詢 Claude / Codex 額度", "允许连接官方服务器查询 Claude / Codex 额度", "Allow official server sync for Claude / Codex quotas"))
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(HUDTheme.textPrimary)
-                        Text("本軟體嚴格唯讀不改，不保存也不外傳你的登入憑證，也不自動續登。關閉時僅讀取本機日誌（Codex 仍可從本機日誌顯示上次會話額度）。")
+                        Text(L("本軟體嚴格唯讀不改，不保存也不外傳你的登入憑證，也不自動續登。關閉時僅讀取本機日誌（Codex 仍可從本機日誌顯示上次會話額度）。", "本软件严格只读不改，不保存也不外传你的登录凭证，也不自动续登。关闭时仅读取本地日志（Codex 仍可从本地日志显示上次会话额度）。", "Strictly read-only. Credentials are never stored, sent externally, or refreshed. When off, only local logs are read."))
                             .font(.system(size: 11))
                             .foregroundColor(HUDTheme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 12)
                 }
                 .toggleStyle(.switch)
 
@@ -294,14 +296,36 @@ struct SettingsView: View {
                         .fill(state.isClaudeDesktopRunning ? Color(hex: 0x22C55E) : Color.white.opacity(0.35))
                         .frame(width: 8, height: 8)
                     Text(state.isClaudeDesktopRunning
-                         ? "Claude 桌面版執行中：正常讀取 Claude 資料"
-                         : "Claude 桌面版未執行：已依規矩停止一切 Claude 讀取並凍結數值")
+                         ? L("Claude 桌面版執行中：正常讀取 Claude 資料", "Claude 桌面版运行中：正常读取 Claude 数据", "Claude Desktop running: reading Claude data normally")
+                         : L("Claude 桌面版未執行：已依規矩停止一切 Claude 讀取並凍結數值", "Claude 桌面版未运行：已按规则停止一切 Claude 读取并冻结数值", "Claude Desktop closed: all reads paused & values frozen"))
                         .font(.system(size: 11.5))
                         .foregroundColor(HUDTheme.textSecondary)
                 }
             }
 
-            settingsCard(title: "顯示與更新") {
+            settingsCard(title: L("顯示與更新", "显示与更新", "Display & Refresh")) {
+                HStack {
+                    Text(L("介面語言", "界面语言", "Language"))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(HUDTheme.textPrimary)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { state.settings.language },
+                        set: { newVal in
+                            state.setLanguage(newVal)
+                        }
+                    )) {
+                        ForEach(AppLanguage.allCases) { lang in
+                            Text(lang.pickerLabel).tag(lang)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+
+                Divider().background(HUDTheme.subtleDivider)
+
                 Toggle(isOn: Binding(
                     get: { state.settings.includeCacheReads },
                     set: { newVal in
@@ -310,20 +334,23 @@ struct SettingsView: View {
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Token 統計預設包含快取讀取（Cache Read）")
+                        Text(L("Token 統計預設包含快取讀取（Cache Read）", "Token 统计默认包含缓存读取（Cache Read）", "Include Cache Reads in Token Totals"))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundColor(HUDTheme.textPrimary)
-                        Text("關閉時僅計算非快取輸入、快取建立與輸出 Token。")
+                        Text(L("關閉時僅計算非快取輸入、快取建立與輸出 Token。", "关闭时仅计算非缓存输入、缓存写入与输出 Token。", "When off, counts only uncached input, cache write, and output tokens."))
                             .font(.system(size: 11))
                             .foregroundColor(HUDTheme.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 12)
                 }
                 .toggleStyle(.switch)
 
                 Divider().background(HUDTheme.subtleDivider)
 
                 HStack {
-                    Text("小工具背景材質")
+                    Text(L("小工具背景材質", "小组件背景材质", "Widget Surface"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(HUDTheme.textPrimary)
                     Spacer()
@@ -339,13 +366,14 @@ struct SettingsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 200)
+                    .labelsHidden()
+                    .fixedSize()
                 }
 
                 Divider().background(HUDTheme.subtleDivider)
 
                 HStack {
-                    Text("額度條顯示樣式")
+                    Text(L("額度條顯示樣式", "额度条显示样式", "Quota Bar Style"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(HUDTheme.textPrimary)
                     Spacer()
@@ -361,13 +389,14 @@ struct SettingsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 200)
+                    .labelsHidden()
+                    .fixedSize()
                 }
 
                 Divider().background(HUDTheme.subtleDivider)
 
                 HStack {
-                    Text("自動重新整理間隔")
+                    Text(L("自動重新整理間隔", "自动刷新间隔", "Auto-Refresh Interval"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(HUDTheme.textPrimary)
                     Spacer()
@@ -379,22 +408,23 @@ struct SettingsView: View {
                             state.restartTimer()
                         }
                     )) {
-                        Text("1 分鐘").tag(60)
-                        Text("5 分鐘").tag(300)
-                        Text("10 分鐘").tag(600)
-                        Text("15 分鐘").tag(900)
+                        Text(L("1 分鐘", "1 分钟", "1m")).tag(60)
+                        Text(L("5 分鐘", "5 分钟", "5m")).tag(300)
+                        Text(L("10 分鐘", "10 分钟", "10m")).tag(600)
+                        Text(L("15 分鐘", "15 分钟", "15m")).tag(900)
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 280)
+                    .labelsHidden()
+                    .fixedSize()
                 }
             }
 
-            settingsCard(title: "桌面互動說明") {
+            settingsCard(title: L("桌面互動說明", "桌面交互说明", "Desktop Tips")) {
                 VStack(alignment: .leading, spacing: 6) {
-                    bullet("直接按住桌面小工具即可拖曳；靠近其他小工具（保留 16 pt 縫隙）或螢幕邊緣時自動磁吸對齊並輕震觸控板。")
-                    bullet("拖曳時按住 ⌥ (Option) 鍵可暫時取消磁吸，自由擺放。")
-                    bullet("進入「編輯模式」後所有小工具浮至最前，可移除或切換小／中／大尺寸，按 Esc 或「完成」退出。")
-                    bullet("點擊小工具左上角圖示可看詳情；點擊「Token 總覽」左上角圖示開啟完整用量匯總視窗。")
+                    bullet(L("直接按住桌面小工具即可拖曳；靠近其他小工具（保留 16 pt 縫隙）或螢幕邊緣時自動磁吸對齊並輕震觸控板。", "直接按住桌面小组件即可拖拽；靠近其他小组件（保留 16 pt 缝隙）或屏幕边缘时自动磁吸对齐并轻震触控板。", "Drag any desktop widget directly; it snaps cleanly to edges and neighbors (16 pt gap) with haptic feedback."))
+                    bullet(L("拖曳時按住 ⌥ (Option) 鍵可暫時取消磁吸，自由擺放。", "拖拽时按住 ⌥ (Option) 键可暂时取消磁吸，自由摆放。", "Hold ⌥ (Option) while dragging to temporarily disable snapping."))
+                    bullet(L("進入「編輯模式」後所有小工具浮至最前，可移除或切換小／中／大尺寸，按 Esc 或「完成」退出。", "进入「编辑模式」后所有小组件浮至最前，可移除或切换小／中／大尺寸，按 Esc 或「完成」退出。", "Edit Mode brings widgets to the front to resize (S/M/L) or remove; press Esc or Done to exit."))
+                    bullet(L("點擊小工具左上角圖示可看詳情；點擊「Token 總覽」左上角圖示開啟完整用量匯總視窗。", "点击小组件左上角图标可看详情；点击「Token 总览」左上角图标打开完整用量汇总窗口。", "Click a card's top-left icon for details, or click Overview's icon to open Usage Summary."))
                 }
             }
         }
@@ -405,27 +435,27 @@ struct SettingsView: View {
 
     private var deepSeekTab: some View {
         VStack(alignment: .leading, spacing: 16) {
-            settingsCard(title: "設定 DeepSeek API Key（查詢帳戶餘額）") {
+            settingsCard(title: L("設定 DeepSeek API Key（查詢帳戶餘額）", "设置 DeepSeek API Key（查询账户余额）", "DeepSeek API Key (Balance Query)")) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("貼上你的 DeepSeek 開放平台 API Key（sk-...），金鑰會直接加密儲存在 macOS 系統鑰匙圈（Keychain）中，不會明文寫入設定檔。小工具會透過官方 /user/balance 介面讀取總餘額、充值／贈送餘額，並在本機自動累積每日消費趨勢。")
+                    Text(L("貼上你的 DeepSeek 開放平台 API Key（sk-...），金鑰會直接加密儲存在 macOS 系統鑰匙圈（Keychain）中，不會明文寫入設定檔。小工具會透過官方 /user/balance 介面讀取總餘額、充值／贈送餘額，並在本機自動累積每日消費趨勢。", "粘贴你的 DeepSeek 开放平台 API Key（sk-...），密钥会直接加密存储在 macOS 系统钥匙串（Keychain）中，不会明文写入配置文件。小组件会通过官方 /user/balance 接口读取总余额、充值／赠送余额，并在本地自动累计每日消费趋势。", "Paste your DeepSeek API Key (sk-...). It is stored securely in macOS Keychain (never in plaintext). Reads /user/balance (read-only) and tracks daily spend deltas locally."))
                         .font(.system(size: 11.5))
                         .foregroundColor(HUDTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("顯示名稱（選填）").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
-                            TextField("例如：DeepSeek 主力", text: $dsDraftName)
+                            Text(L("顯示名稱（選填）", "显示名称（选填）", "Label (optional)")).font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                            TextField(L("例如：DeepSeek 主力", "例如：DeepSeek 主力", "e.g. DeepSeek Main"), text: $dsDraftName)
                                 .textFieldStyle(.roundedBorder)
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("滿格基準金額（選填）").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
-                            TextField("如 100（留空自動取峰值）", text: $dsDraftRefTank)
+                            Text(L("滿格基準金額（選填）", "满格基准金额（选填）", "Full Bar Ref (optional)")).font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                            TextField(L("如 100（留空自動取峰值）", "如 100（留空自动取峰值）", "e.g. 100 (auto if blank)"), text: $dsDraftRefTank)
                                 .textFieldStyle(.roundedBorder)
                         }
-                        .frame(width: 165)
+                        .frame(width: 175)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("低餘額警示門檻").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                            Text(L("低餘額警示門檻", "低余额预警门槛", "Low Alert")).font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
                             TextField("10", text: $dsDraftLowAlert)
                                 .textFieldStyle(.roundedBorder)
                         }
@@ -433,14 +463,14 @@ struct SettingsView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("API Key（sk-...）").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                        Text("API Key (sk-...)").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
                         SecureField("sk-...", text: $dsDraftKey)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11.5, design: .monospaced))
                     }
 
                     HStack {
-                        Button("儲存至鑰匙圈並查詢餘額") {
+                        Button(L("儲存至鑰匙圈並查詢餘額", "保存至钥匙串并查询余额", "Save to Keychain & Fetch")) {
                             saveDraftDeepSeek(createNew: state.settings.activeDeepSeekAccount == nil)
                         }
                         .buttonStyle(.borderedProminent)
@@ -448,7 +478,7 @@ struct SettingsView: View {
                         .disabled((dsDraftKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && state.settings.activeDeepSeekAccount == nil) || isTestingDeepSeek)
 
                         if state.settings.activeDeepSeekAccount != nil && !dsDraftKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Button("新增為另一把金鑰帳號") {
+                            Button(L("新增為另一把金鑰帳號", "新增为另一把密钥账号", "Add as New Account")) {
                                 saveDraftDeepSeek(createNew: true)
                             }
                             .buttonStyle(.bordered)
@@ -470,9 +500,9 @@ struct SettingsView: View {
                 }
             }
 
-            settingsCard(title: "已儲存的 DeepSeek 帳號") {
+            settingsCard(title: L("已儲存的 DeepSeek 帳號", "已保存的 DeepSeek 账号", "Saved DeepSeek Accounts")) {
                 if state.settings.deepSeekAccounts.isEmpty {
-                    Text("尚未新增任何 DeepSeek API Key。於上方貼上儲存後，即可在桌面添加 DeepSeek 餘額小工具。")
+                    Text(L("尚未新增任何 DeepSeek API Key。於上方貼上儲存後，即可在桌面添加 DeepSeek 餘額小工具。", "尚未添加任何 DeepSeek API Key。在上方粘贴保存后，即可在桌面添加 DeepSeek 余额小组件。", "No DeepSeek API key saved yet. Paste and save one above to enable the DeepSeek widget."))
                         .font(.system(size: 12))
                         .foregroundColor(HUDTheme.textMuted)
                 } else {
@@ -498,7 +528,7 @@ struct SettingsView: View {
                                         Text(acct.name.isEmpty ? "DeepSeek" : acct.name)
                                             .font(.system(size: 12.5, weight: .semibold))
                                             .foregroundColor(HUDTheme.textPrimary)
-                                        HUDPlanBadge(text: "警示 ≤ \(Int(acct.lowBalanceAlert))", color: ProviderKind.deepseek.brandColor)
+                                        HUDPlanBadge(text: L("警示 ≤ \(Int(acct.lowBalanceAlert))", "预警 ≤ \(Int(acct.lowBalanceAlert))", "Alert ≤ \(Int(acct.lowBalanceAlert))"), color: ProviderKind.deepseek.brandColor)
                                     }
                                     Text(acct.maskedKey)
                                         .font(.system(size: 10.5, design: .monospaced))
@@ -532,7 +562,7 @@ struct SettingsView: View {
         let alertVal = Double(dsDraftLowAlert.trimmingCharacters(in: .whitespaces)) ?? 10.0
 
         isTestingDeepSeek = true
-        dsTestStatus = "正在向 DeepSeek 官方介面查詢餘額…"
+        dsTestStatus = L("正在向 DeepSeek 官方介面查詢餘額…", "正在向 DeepSeek 官方接口查询余额…", "Querying DeepSeek balance…")
         state.upsertDeepSeekAccount(
             id: id,
             name: dsDraftName,
@@ -548,10 +578,14 @@ struct SettingsView: View {
             isTestingDeepSeek = false
             let snap = state.deepSeekSnapshot
             if let err = snap.errorMessage {
-                dsTestStatus = "查詢失敗：\(err)"
+                dsTestStatus = L("查詢失敗：\(err)", "查询失败：\(err)", "Query failed: \(err)")
             } else {
                 let sym = snap.currencySymbol
-                dsTestStatus = "查詢成功：可用總餘額 \(Formatters.currency(snap.totalBalance, symbol: sym))（充值 \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · 贈送 \(Formatters.currency(snap.grantedBalance, symbol: sym))）"
+                dsTestStatus = L(
+                    "查詢成功：可用總餘額 \(Formatters.currency(snap.totalBalance, symbol: sym))（充值 \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · 贈送 \(Formatters.currency(snap.grantedBalance, symbol: sym))）",
+                    "查询成功：可用总余额 \(Formatters.currency(snap.totalBalance, symbol: sym))（充值 \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · 赠送 \(Formatters.currency(snap.grantedBalance, symbol: sym))）",
+                    "Success: Balance \(Formatters.currency(snap.totalBalance, symbol: sym)) (Top-up \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · Granted \(Formatters.currency(snap.grantedBalance, symbol: sym)))"
+                )
             }
         }
     }
@@ -560,35 +594,35 @@ struct SettingsView: View {
 
     private var trafficTab: some View {
         VStack(alignment: .leading, spacing: 16) {
-            settingsCard(title: "新增或更新流量查詢連結") {
+            settingsCard(title: L("新增或更新流量查詢連結", "新增或更新流量查询链接", "Add or Update Usage Query Link")) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(verbatim: "貼上你的 eSIM／漫遊流量查詢網址（原生支援 BillionConnect / Trip 格式如 https://flow-consumer-center.billionconnect.com/usageq/trip/zh-tw?token=...，亦相容一般 JSON／網頁 GB 數值）。")
+                    Text(verbatim: L("貼上你的 eSIM／漫遊流量查詢網址（原生支援 BillionConnect / Trip 格式如 https://flow-consumer-center.billionconnect.com/usageq/trip/zh-tw?token=...，亦相容一般 JSON／網頁 GB 數值）。", "粘贴你的 eSIM／漫游流量查询网址（原生支持 BillionConnect / Trip 格式如 https://flow-consumer-center.billionconnect.com/usageq/trip/zh-tw?token=...，也兼容一般 JSON／网页 GB 数值）。", "Paste your eSIM / roaming usage URL (native BillionConnect / Trip support, plus generic JSON/HTML GB fallback)."))
                         .font(.system(size: 11.5))
                         .foregroundColor(HUDTheme.textSecondary)
 
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("顯示名稱（選填）").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
-                            TextField("例如：中國漫遊 eSIM", text: $draftName)
+                            Text(L("顯示名稱（選填）", "显示名称（选填）", "Label (optional)")).font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                            TextField(L("例如：中國漫遊 eSIM", "例如：中国漫游 eSIM", "e.g. Travel eSIM"), text: $draftName)
                                 .textFieldStyle(.roundedBorder)
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("套餐總量上限 GB（選填）").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
-                            TextField("例如：50（留空僅顯示已用量）", text: $draftLimitGB)
+                            Text(L("套餐總量上限 GB（選填）", "套餐总量上限 GB（选填）", "Plan Cap GB (optional)")).font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                            TextField(L("例如：50（留空僅顯示已用量）", "例如：50（留空仅显示已用量）", "e.g. 50 (optional)"), text: $draftLimitGB)
                                 .textFieldStyle(.roundedBorder)
                         }
                         .frame(width: 190)
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("查詢連結 URL").font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
+                        Text(L("查詢連結 URL", "查询链接 URL", "Query URL")).font(.system(size: 10.5)).foregroundColor(HUDTheme.textMuted)
                         TextField("https://flow-consumer-center.billionconnect.com/usageq/trip/zh-tw?token=...", text: $draftURL)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11.5, design: .monospaced))
                     }
 
                     HStack {
-                        Button("儲存為新連結並查詢") {
+                        Button(L("儲存為新連結並查詢", "保存为新链接并查询", "Save New & Fetch")) {
                             saveDraftTraffic(createNew: true)
                         }
                         .buttonStyle(.borderedProminent)
@@ -596,7 +630,7 @@ struct SettingsView: View {
                         .disabled(draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isTestingTraffic)
 
                         if state.settings.activeTrafficLink != nil {
-                            Button("更新目前選用連結") {
+                            Button(L("更新目前選用連結", "更新当前选用链接", "Update Selected")) {
                                 saveDraftTraffic(createNew: false)
                             }
                             .buttonStyle(.bordered)
@@ -618,9 +652,9 @@ struct SettingsView: View {
                 }
             }
 
-            settingsCard(title: "已儲存的流量連結") {
+            settingsCard(title: L("已儲存的流量連結", "已保存的流量链接", "Saved Usage Links")) {
                 if state.settings.trafficLinks.isEmpty {
-                    Text("尚未新增任何流量查詢連結。貼上上方網址即可啟用「流量使用」小工具。")
+                    Text(L("尚未新增任何流量查詢連結。貼上上方網址即可啟用「流量使用」小工具。", "尚未添加任何流量查询链接。粘贴上方网址即可启用「流量使用」小组件。", "No usage links saved yet. Paste a URL above to enable the Traffic widget."))
                         .font(.system(size: 12))
                         .foregroundColor(HUDTheme.textMuted)
                 } else {
@@ -643,11 +677,11 @@ struct SettingsView: View {
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
-                                        Text(link.name.isEmpty ? "未命名流量" : link.name)
+                                        Text(link.name.isEmpty ? L("未命名流量", "未命名流量", "Untitled Link") : link.name)
                                             .font(.system(size: 12.5, weight: .semibold))
                                             .foregroundColor(HUDTheme.textPrimary)
                                         if let lim = link.totalLimitGB, lim > 0 {
-                                            HUDPlanBadge(text: "上限 \(Formatters.dataGB(lim))", color: ProviderKind.traffic.brandColor)
+                                            HUDPlanBadge(text: L("上限 \(Formatters.dataGB(lim))", "上限 \(Formatters.dataGB(lim))", "Cap \(Formatters.dataGB(lim))"), color: ProviderKind.traffic.brandColor)
                                         }
                                     }
                                     Text(maskedURL(link.url))
@@ -688,16 +722,18 @@ struct SettingsView: View {
             totalLimitGB: (limitVal ?? 0) > 0 ? limitVal : nil
         )
         isTestingTraffic = true
-        testStatus = "正在查詢流量資料…"
+        testStatus = L("正在查詢流量資料…", "正在查询流量数据…", "Fetching usage data…")
         state.upsertTrafficLink(cfg, select: true)
         Task {
             await state.refreshTrafficOnly()
             isTestingTraffic = false
             let t = state.trafficSnapshot
             if let err = t.errorMessage {
-                testStatus = "查詢失敗：\(err)"
+                testStatus = L("查詢失敗：\(err)", "查询失败：\(err)", "Query failed: \(err)")
             } else {
-                testStatus = "查詢成功：已用 \(Formatters.dataGB(t.totalUsedGB))（\(t.eSimStatusLabel)\(t.packageStatusLabel.isEmpty ? "" : " · \(t.packageStatusLabel)")）"
+                let st1 = L10n.localizedTrafficStatus(t.eSimStatusLabel)
+                let st2 = t.packageStatusLabel.isEmpty ? "" : " · \(L10n.localizedTrafficStatus(t.packageStatusLabel))"
+                testStatus = L("查詢成功：已用 \(Formatters.dataGB(t.totalUsedGB))（\(st1)\(st2)）", "查询成功：已用 \(Formatters.dataGB(t.totalUsedGB))（\(st1)\(st2)）", "Success: Used \(Formatters.dataGB(t.totalUsedGB)) (\(st1)\(st2))")
             }
         }
     }
@@ -719,18 +755,18 @@ struct SettingsView: View {
         @ObservedObject var updater = state.updater
 
         return VStack(alignment: .leading, spacing: 16) {
-            settingsCard(title: "目前版本與線上更新") {
+            settingsCard(title: L("目前版本與線上更新", "当前版本与在线更新", "Current Version & Updates")) {
                 HStack(alignment: .center, spacing: 14) {
                     ProviderIconView(provider: .overview, size: 36)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
-                            Text("AI 額度 v\(updater.currentVersion)")
+                            Text("\(L("AI 額度", "AI 额度", "AI Quota")) v\(updater.currentVersion)")
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(HUDTheme.textPrimary)
                             HUDPlanBadge(text: "Commit \(updater.currentShortSHA)", color: ProviderKind.antigravity.brandColor)
                         }
                         let displayBundlePath = state.isDemoDataMode ? "/Applications/AI 額度.app" : Bundle.main.bundleURL.path
-                        Text("執行路徑：\(displayBundlePath)")
+                        Text("\(L("執行路徑：", "运行路径：", "App Path: "))\(displayBundlePath)")
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundColor(HUDTheme.textMuted)
                             .lineLimit(1)
@@ -747,7 +783,7 @@ struct SettingsView: View {
                 // 操作按鈕列：預設主按鈕為「檢查線上更新」，僅在比對發現新版時才顯示「立即更新」主按鈕
                 HStack(spacing: 10) {
                     if case .updateAvailable(_, let remote) = updater.phase {
-                        Button("立即更新至 Commit \(remote.shortSHA) 並重啟") {
+                        Button(L("立即更新至 Commit \(remote.shortSHA) 並重啟", "立即更新至 Commit \(remote.shortSHA) 并重启", "Update to \(remote.shortSHA) & Relaunch")) {
                             state.saveSettings()
                             Task { await updater.performUpdate(repoURL: state.settings.updateRepoURL, force: false) }
                         }
@@ -755,14 +791,14 @@ struct SettingsView: View {
                         .tint(ProviderKind.codex.brandColor)
                         .disabled(updater.isBusy)
 
-                        Button("重新檢查") {
+                        Button(L("重新檢查", "重新检查", "Recheck")) {
                             state.saveSettings()
                             Task { await updater.checkForUpdates(repoURL: state.settings.updateRepoURL) }
                         }
                         .buttonStyle(.bordered)
                         .disabled(updater.isBusy)
                     } else {
-                        Button("檢查線上更新") {
+                        Button(L("檢查線上更新", "检查在线更新", "Check for Updates")) {
                             state.saveSettings()
                             Task { await updater.checkForUpdates(repoURL: state.settings.updateRepoURL) }
                         }
@@ -776,14 +812,14 @@ struct SettingsView: View {
                     if updater.isBusy {
                         ProgressView().controlSize(.small)
                     } else if !updater.hasUpdateAvailable {
-                        Button("強制重新拉取編譯") {
+                        Button(L("強制重新拉取編譯", "强制重新拉取编译", "Force Rebuild")) {
                             state.saveSettings()
                             Task { await updater.performUpdate(repoURL: state.settings.updateRepoURL, force: true) }
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 11))
                         .foregroundColor(HUDTheme.textMuted)
-                        .help("即使版本相同仍強制從 GitHub 重新拉取並編譯覆蓋")
+                        .help(L("即使版本相同仍強制從 GitHub 重新拉取並編譯覆蓋", "即使版本相同仍强制从 GitHub 重新拉取并编译覆盖", "Force pull & rebuild from GitHub even if up to date"))
                     }
                 }
 
@@ -802,7 +838,7 @@ struct SettingsView: View {
                 }
             }
 
-            settingsCard(title: "更新來源與自動檢查") {
+            settingsCard(title: L("更新來源與自動檢查", "更新来源与自动检查", "Update Source & Auto-Check")) {
                 Toggle(isOn: Binding(
                     get: { state.settings.autoCheckUpdatesOnLaunch },
                     set: { newVal in
@@ -811,13 +847,16 @@ struct SettingsView: View {
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("啟動時自動檢查 GitHub 是否有新版本")
+                        Text(L("啟動時自動檢查 GitHub 是否有新版本", "启动时自动检查 GitHub 是否有新版本", "Check GitHub for updates on launch"))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundColor(HUDTheme.textPrimary)
-                        Text("僅檢查最新 Commit 編號，不會自動覆蓋安裝；發現新版時會在選單列提示你手動確認更新。")
+                        Text(L("僅檢查最新 Commit 編號，不會自動覆蓋安裝；發現新版時會在選單列提示你手動確認更新。", "仅检查最新 Commit 编号，不会自动覆盖安装；发现新版时会在菜单栏提示你手动确认更新。", "Checks the latest commit SHA only; notifies in the menu bar without auto-installing."))
                             .font(.system(size: 11))
                             .foregroundColor(HUDTheme.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 12)
                 }
                 .toggleStyle(.switch)
 
@@ -825,12 +864,12 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("線上 Git 倉庫位址")
+                        Text(L("線上 Git 倉庫位址", "在线 Git 仓库地址", "Git Repository URL"))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundColor(HUDTheme.textSecondary)
                         Spacer()
                         if state.settings.updateRepoURL != AppUpdater.defaultRepoURL {
-                            Button("還原預設倉庫") {
+                            Button(L("還原預設倉庫", "还原默认仓库", "Reset Default")) {
                                 state.settings.updateRepoURL = AppUpdater.defaultRepoURL
                                 state.saveSettings()
                             }
@@ -848,12 +887,12 @@ struct SettingsView: View {
                 }
             }
 
-            settingsCard(title: "更新運作原理") {
+            settingsCard(title: L("更新運作原理", "更新运作原理", "How Updates Work")) {
                 VStack(alignment: .leading, spacing: 6) {
-                    bullet("1. 檢查版本：比對本機 App 內嵌的 Git Commit SHA 與 GitHub main 分支最新 Commit。")
-                    bullet("2. 增量拉取：於 ~/Library/Application Support/AIQuota/updater-repo 透過 git fetch 增量同步最新原始碼。")
-                    bullet("3. 本機編譯：呼叫系統內建 swiftc 執行 build.sh 產出全新簽章的 AI 額度.app（若編譯失敗則安全中止，絕不破壞現有程式）。")
-                    bullet("4. 熱替換重啟：啟動獨立背景替換腳本，在舊程序退出後原子覆蓋原 .app 並自動重新開啟。")
+                    bullet(L("1. 檢查版本：比對本機 App 內嵌的 Git Commit SHA 與 GitHub main 分支最新 Commit。", "1. 检查版本：比对本地 App 内嵌的 Git Commit SHA 与 GitHub main 分支最新 Commit。", "1. Version check: Compares embedded Git Commit SHA with GitHub main HEAD."))
+                    bullet(L("2. 增量拉取：於 ~/Library/Application Support/AIQuota/updater-repo 透過 git fetch 增量同步最新原始碼。", "2. 增量拉取：在 ~/Library/Application Support/AIQuota/updater-repo 通过 git fetch 增量同步最新源码。", "2. Incremental fetch: Syncs source into ~/Library/Application Support/AIQuota/updater-repo."))
+                    bullet(L("3. 本機編譯：呼叫系統內建 swiftc 執行 build.sh 產出全新簽章的 AI 額度.app（若編譯失敗則安全中止，絕不破壞現有程式）。", "3. 本地编译：调用系统内置 swiftc 执行 build.sh 产出全新签名的 AI 额度.app（编译失败则安全中止，绝不破坏现有程序）。", "3. Local build: Compiles with system swiftc via build.sh (aborts safely on error without affecting current app)."))
+                    bullet(L("4. 熱替換重啟：啟動獨立背景替換腳本，在舊程序退出後原子覆蓋原 .app 並自動重新開啟。", "4. 热替换重启：启动独立后台替换脚本，在旧进程退出后原子覆盖原 .app 并自动重新打开。", "4. Atomic relaunch: Replaces the app bundle after exit and automatically relaunches."))
                 }
             }
         }
@@ -869,12 +908,12 @@ struct SettingsView: View {
     private func updatePhaseStatusView(updater: AppUpdater) -> some View {
         switch updater.phase {
         case .idle:
-            Text("點擊下方「檢查線上更新」可立即比對本機與 GitHub 倉庫版本。")
+            Text(L("點擊下方「檢查線上更新」可立即比對本機與 GitHub 倉庫版本。", "点击下方「检查在线更新」可立即比对本地与 GitHub 仓库版本。", "Click “Check for Updates” to compare local build with GitHub."))
                 .font(.system(size: 12))
                 .foregroundColor(HUDTheme.textSecondary)
         case .checking:
             HStack(spacing: 8) {
-                Text("正在比對本機（\(updater.currentShortSHA)）與 GitHub 最新版本…")
+                Text(L("正在比對本機（\(updater.currentShortSHA)）與 GitHub 最新版本…", "正在比对本地（\(updater.currentShortSHA)）与 GitHub 最新版本…", "Comparing local (\(updater.currentShortSHA)) with GitHub…"))
                     .font(.system(size: 12))
                     .foregroundColor(HUDTheme.textSecondary)
             }
@@ -882,7 +921,7 @@ struct SettingsView: View {
             HStack(spacing: 7) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundColor(ProviderKind.codex.brandColor)
-                Text("目前已是最新版本（本機與線上皆為 Commit \(String(sha.prefix(7)))，無須重新拉取）")
+                Text(L("目前已是最新版本（本機與線上皆為 Commit \(String(sha.prefix(7)))，無須重新拉取）", "当前已是最新版本（本地与在线均为 Commit \(String(sha.prefix(7)))，无需重新拉取）", "Up to date (local & remote match Commit \(String(sha.prefix(7))))"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(HUDTheme.textPrimary)
             }
@@ -895,8 +934,8 @@ struct SettingsView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.down.circle.fill")
                         .foregroundColor(ProviderKind.codex.brandColor)
-                    let localTag = localSHA.isEmpty ? "舊版" : String(localSHA.prefix(7))
-                    Text("發現新版本：\(localTag) → \(remote.shortSHA)")
+                    let localTag = localSHA.isEmpty ? L("舊版", "旧版", "old") : String(localSHA.prefix(7))
+                    Text(L("發現新版本：\(localTag) → \(remote.shortSHA)", "发现新版本：\(localTag) → \(remote.shortSHA)", "Update available: \(localTag) → \(remote.shortSHA)"))
                         .font(.system(size: 12.5, weight: .bold))
                         .foregroundColor(HUDTheme.textPrimary)
                     if let dt = remote.committedAt {
@@ -906,7 +945,7 @@ struct SettingsView: View {
                     }
                 }
                 if let msg = remote.message, !msg.isEmpty {
-                    Text("更新內容：\(msg)")
+                    Text("\(L("更新內容：", "更新内容：", "Commit: "))\(msg)")
                         .font(.system(size: 11.5))
                         .foregroundColor(HUDTheme.textSecondary)
                 }
@@ -916,15 +955,15 @@ struct SettingsView: View {
             .background(ProviderKind.codex.brandColor.opacity(0.14))
             .clipShape(RoundedRectangle(cornerRadius: 8))
         case .pulling:
-            Text("步驟 1/3：正在從 GitHub 拉取最新程式碼…")
+            Text(L("步驟 1/3：正在從 GitHub 拉取最新程式碼…", "步骤 1/3：正在从 GitHub 拉取最新源码…", "Step 1/3: Pulling latest source from GitHub…"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(HUDTheme.textPrimary)
         case .building:
-            Text("步驟 2/3：正在使用系統 Swift 編譯新版主程式…")
+            Text(L("步驟 2/3：正在使用系統 Swift 編譯新版主程式…", "步骤 2/3：正在使用系统 Swift 编译新版主程序…", "Step 2/3: Building new binary with Swift…"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(HUDTheme.textPrimary)
         case .installing:
-            Text("步驟 3/3：正在替換應用程式並重新啟動…")
+            Text(L("步驟 3/3：正在替換應用程式並重新啟動…", "步骤 3/3：正在替换应用程序并重新启动…", "Step 3/3: Installing update & relaunching…"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(HUDTheme.textPrimary)
         case .failed(let msg):
@@ -953,84 +992,84 @@ struct SettingsView: View {
         switch provider {
         case .antigravity:
             return SourceDetailSpec(
-                modeBadge: "可選 CLI",
+                modeBadge: L("可選 CLI", "可选 CLI", "CLI"),
                 modeColor: Color(hex: 0x4285F4),
                 localPaths: [
                     "~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl",
                     "~/.gemini/antigravity/conversation_summaries.db"
                 ],
-                localNote: "唯讀解析本機對話紀錄與摘要資料庫，計算近 7 天／今日 Token、活躍會話與模型分布。",
-                networkNote: "Token 統計完全離線；僅於開啟「官方額度查詢」且本機已安裝官方 CLI 時，執行 agy usage --json 讀取 Gemini 與 Claude / GPT 四項剩餘額度。",
-                privacyNote: "嚴格唯讀，不修改對話檔案，亦不儲存任何登入憑證。"
+                localNote: L("唯讀解析本機對話紀錄與摘要資料庫，計算近 7 天／今日 Token、活躍會話與模型分布。", "只读解析本地对话记录与摘要数据库，计算近 7 天／今日 Token、活跃会话与模型分布。", "Read-only scan of local transcripts & summaries for 7d/today tokens, active sessions, and model share."),
+                networkNote: L("Token 統計完全離線；僅於開啟「官方額度查詢」且本機已安裝官方 CLI 時，執行 agy usage --json 讀取 Gemini 與 Claude / GPT 四項剩餘額度。", "Token 统计完全离线；仅在开启「官方额度查询」且本地已安装官方 CLI 时，执行 agy usage --json 读取 Gemini 与 Claude / GPT 四项剩余额度。", "Token analytics are 100% offline. When enabled and agy CLI is installed, runs agy usage --json for the 4 remaining quotas."),
+                privacyNote: L("嚴格唯讀，不修改對話檔案，亦不儲存任何登入憑證。", "严格只读，不修改对话文件，也不存储任何登录凭证。", "Strictly read-only. Never modifies logs or stores credentials.")
             )
         case .claude:
             return SourceDetailSpec(
-                modeBadge: "可選聯網",
+                modeBadge: L("可選聯網", "可选联网", "Optional"),
                 modeColor: Color(hex: 0xD97757),
                 localPaths: [
                     "~/.claude/projects/**/*.jsonl",
                     "~/Library/Application Support/Claude/plan-usage-history.json"
                 ],
-                localNote: "本機統計對話 Token，並於離線或 OAuth 過期時自動讀取桌面版 plan-usage-history.json 作為 5 小時與每週限額備援。",
-                networkNote: "僅在開啟官方額度授權且 Claude 桌面版執行中時，唯讀讀取鑰匙圈憑證查詢官方 OAuth 用量介面，取得精確重置倒數與各模型週限額。",
-                privacyNote: "特別安全規矩：Claude 桌面版一關閉即刻停止一切檔案與網路讀取，畫面凍結變暗，重開後才自動恢復。"
+                localNote: L("本機統計對話 Token，並於離線或 OAuth 過期時自動讀取桌面版 plan-usage-history.json 作為 5 小時與每週限額備援。", "本地统计对话 Token，并在离线或 OAuth 过期时自动读取桌面版 plan-usage-history.json 作为 5 小时与每周限额备用。", "Counts local tokens and reads desktop plan-usage-history.json as an offline fallback for 5h/weekly quotas."),
+                networkNote: L("僅在開啟官方額度授權且 Claude 桌面版執行中時，唯讀讀取鑰匙圈憑證查詢官方 OAuth 用量介面，取得精確重置倒數與各模型週限額。", "仅在开启官方额度授权且 Claude 桌面版运行中时，只读读取钥匙串凭证查询官方 OAuth 用量接口，获取精确重置倒计时与各模型周限额。", "When opted-in and Claude Desktop is open, reads Keychain OAuth token to fetch reset times & per-model limits."),
+                privacyNote: L("特別安全規矩：Claude 桌面版一關閉即刻停止一切檔案與網路讀取，畫面凍結變暗，重開後才自動恢復。", "特别安全规则：Claude 桌面版一关闭立刻停止一切文件与网络读取，画面冻结变暗，重开后才自动恢复。", "Safety rule: Immediately halts all reads and freezes/dims the card the moment Claude Desktop quits.")
             )
         case .codex:
             return SourceDetailSpec(
-                modeBadge: "可選聯網",
+                modeBadge: L("可選聯網", "可选联网", "Optional"),
                 modeColor: Color(hex: 0x10A37F),
                 localPaths: [
                     "~/.codex/sessions/**/*.jsonl",
                     "~/.codex/archived_sessions/**/*.jsonl"
                 ],
-                localNote: "免聯網即可從本機會話紀錄讀取 Token 與最新 rate_limits 額度快照，並依方案自動切換 Plus（5h＋每週）或 Pro（每週）版面。",
-                networkNote: "開啟官方額度授權時，唯讀使用 ~/.codex/auth.json 向官方用量介面同步即時額度與重置時間。",
-                privacyNote: "只讀不改、不幫第三方工具續登，也不保存或外傳任何憑證。"
+                localNote: L("免聯網即可從本機會話紀錄讀取 Token 與最新 rate_limits 額度快照，並依方案自動切換 Plus（5h＋每週）或 Pro（每週）版面。", "免联网即可从本地会话记录读取 Token 与最新 rate_limits 额度快照，并按方案自动切换 Plus（5h＋每周）或 Pro（每周）版面。", "Offline token stats & latest rate_limits snapshots; automatically adapts between Plus (5h+weekly) and Pro (weekly)."),
+                networkNote: L("開啟官方額度授權時，唯讀使用 ~/.codex/auth.json 向官方用量介面同步即時額度與重置時間。", "开启官方额度授权时，只读使用 ~/.codex/auth.json 向官方用量接口同步实时额度与重置时间。", "When opted-in, reads ~/.codex/auth.json to sync live official quota & reset times."),
+                privacyNote: L("只讀不改、不幫第三方工具續登，也不保存或外傳任何憑證。", "只读不改、不帮第三方工具续登，也不保存或外传任何凭证。", "Strictly read-only; never refreshes third-party logins or stores credentials.")
             )
         case .deepseek:
             return SourceDetailSpec(
-                modeBadge: "唯讀查詢",
+                modeBadge: L("唯讀查詢", "只读查询", "Read API"),
                 modeColor: Color(hex: 0x4D6BFE),
                 localPaths: [
-                    "~/.dsh/sessions/（支援 DSH_HOME）",
+                    L("~/.dsh/sessions/（支援 DSH_HOME）", "~/.dsh/sessions/（支持 DSH_HOME）", "~/.dsh/sessions/ (supports DSH_HOME)"),
                     "~/Library/Application Support/AIQuota/deepseek-ledger.json"
                 ],
-                localNote: "會話與 Token 唯讀自本機 DeepSeek Harness；每日花費趨勢由每次查詢的餘額差值自動記帳（自動排除充值增加）。",
-                networkNote: "僅向 DeepSeek 官方介面 GET https://api.deepseek.com/user/balance 發出唯讀餘額查詢請求。",
-                privacyNote: "API Key 直接加密存於 macOS 系統鑰匙圈（com.local.aiquota.deepseek），絕不以明文寫入設定檔。"
+                localNote: L("會話與 Token 唯讀自本機 DeepSeek Harness；每日花費趨勢由每次查詢的餘額差值自動記帳（自動排除充值增加）。", "会话与 Token 只读自本地 DeepSeek Harness；每日花费趋势由每次查询的余额差值自动记账（自动排除充值增加）。", "Sessions/tokens from local DeepSeek Harness; daily spend trend is computed from balance deltas (excluding top-ups)."),
+                networkNote: L("僅向 DeepSeek 官方介面 GET https://api.deepseek.com/user/balance 發出唯讀餘額查詢請求。", "仅向 DeepSeek 官方接口 GET https://api.deepseek.com/user/balance 发出只读余额查询请求。", "Queries only the official GET https://api.deepseek.com/user/balance endpoint."),
+                privacyNote: L("API Key 直接加密存於 macOS 系統鑰匙圈（com.local.aiquota.deepseek），絕不以明文寫入設定檔。", "API Key 直接加密存于 macOS 系统钥匙串（com.local.aiquota.deepseek），绝不以明文写入配置文件。", "API Key is encrypted in macOS Keychain (com.local.aiquota.deepseek), never written in plaintext.")
             )
         case .grokbot:
             return SourceDetailSpec(
-                modeBadge: "純本機",
+                modeBadge: L("純本機", "纯本地", "Local"),
                 modeColor: Color(hex: 0x10A37F),
                 localPaths: [
                     "~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob"
                 ],
-                localNote: "唯讀解碼 Base32 檔名之本機 JSON 快取（weekly-usage.cache、roster.last-roster 與 transcript.replicas.*），顯示每週共用額度、加贈餘額與近 7 天互動趨勢。",
-                networkNote: "完全不發送任何網路請求，隨 Grok Bot 桌面版自動更新快取。",
-                privacyNote: "零聯網、零風險，不觸碰任何登入憑證、密鑰或瀏覽器 Cookie。"
+                localNote: L("唯讀解碼 Base32 檔名之本機 JSON 快取（weekly-usage.cache、roster.last-roster 與 transcript.replicas.*），顯示每週共用額度、加贈餘額與近 7 天互動趨勢。", "只读解码 Base32 文件名的本地 JSON 缓存（weekly-usage.cache、roster.last-roster 与 transcript.replicas.*），显示每周共用额度、赠送余额与近 7 天互动趋势。", "Read-only parser for local Base32 JSON caches (weekly-usage, roster & transcripts) showing shared quota and 7d activity."),
+                networkNote: L("完全不發送任何網路請求，隨 Grok Bot 桌面版自動更新快取。", "完全不发送任何网络请求，随 Grok Bot 桌面版自动更新缓存。", "Zero network requests; updates automatically as Grok Bot refreshes its local cache."),
+                privacyNote: L("零聯網、零風險，不觸碰任何登入憑證、密鑰或瀏覽器 Cookie。", "零联网、零风险，不触碰任何登录凭证、密钥或浏览器 Cookie。", "100% offline. Never touches login credentials, keys, or browser cookies.")
             )
         case .traffic:
             return SourceDetailSpec(
-                modeBadge: "自訂網址",
+                modeBadge: L("自訂網址", "自定义网址", "Custom"),
                 modeColor: Color(hex: 0x06B6D4),
                 localPaths: [
                     "~/Library/Application Support/AIQuota/settings.json"
                 ],
-                localNote: "查詢網址與套餐上限僅儲存在本機設定檔，不會同步至任何外部伺服器。",
-                networkNote: "僅向使用者自行填入的流量查詢連結對應介面（如 BillionConnect /api/buyer/usage/new/trip）發送唯讀查詢。",
-                privacyNote: "只查詢使用者主動設定的網址，不附帶任何額外追蹤標頭或裝置識別碼。"
+                localNote: L("查詢網址與套餐上限僅儲存在本機設定檔，不會同步至任何外部伺服器。", "查询网址与套餐上限仅存储在本地配置文件，不会同步至任何外部服务器。", "Query URLs and optional data caps stay strictly in your local settings file."),
+                networkNote: L("僅向使用者自行填入的流量查詢連結對應介面（如 BillionConnect /api/buyer/usage/new/trip）發送唯讀查詢。", "仅向用户自行填入的流量查询链接对应接口（如 BillionConnect /api/buyer/usage/new/trip）发送只读查询。", "Sends read-only queries solely to the custom URL you provide (native BillionConnect support)."),
+                privacyNote: L("只查詢使用者主動設定的網址，不附帶任何額外追蹤標頭或裝置識別碼。", "只查询用户主动设置的网址，不附带任何额外追踪头或设备标识符。", "Queries only your configured URL with no extra tracking headers or device IDs.")
             )
         case .overview:
             return SourceDetailSpec(
-                modeBadge: "純本機",
+                modeBadge: L("純本機", "纯本地", "Local"),
                 modeColor: Color(hex: 0x10A37F),
                 localPaths: [
-                    "彙總 Antigravity、Claude、Codex、DeepSeek Harness 本機會話資料"
+                    L("彙總 Antigravity、Claude、Codex、DeepSeek Harness 本機會話資料", "汇总 Antigravity、Claude、Codex、DeepSeek Harness 本地会话数据", "Aggregates local Antigravity, Claude, Codex & DeepSeek Harness logs")
                 ],
-                localNote: "即時聚合各家本機 Token 與會話統計，產生近 7 天圓環占比與年度熱力圖。",
-                networkNote: "完全不聯網。",
-                privacyNote: "所有彙總計算皆於記憶體內即時完成，絕不上傳任何使用紀錄。"
+                localNote: L("即時聚合各家本機 Token 與會話統計，產生近 7 天圓環占比與年度熱力圖。", "实时聚合各家本地 Token 与会话统计，生成近 7 天圆环占比与年度热力图。", "Combines local token & session stats in memory for 7d donut breakdown and yearly heatmap."),
+                networkNote: L("完全不聯網。", "完全不联网。", "100% offline."),
+                privacyNote: L("所有彙總計算皆於記憶體內即時完成，絕不上傳任何使用紀錄。", "所有汇总计算均在内存内实时完成，绝不上传任何使用记录。", "All aggregation runs locally in memory; nothing is ever uploaded.")
             )
         }
     }
@@ -1109,7 +1148,7 @@ struct SettingsView: View {
 
                     // 1. 本機資料路徑
                     VStack(alignment: .leading, spacing: 5) {
-                        Label("本機資料來源", systemImage: "folder")
+                        Label(L("本機資料來源", "本地数据来源", "Local Data Sources"), systemImage: "folder")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(HUDTheme.textSecondary)
                         VStack(alignment: .leading, spacing: 4) {
@@ -1133,7 +1172,7 @@ struct SettingsView: View {
 
                     // 2. 網路行為
                     VStack(alignment: .leading, spacing: 4) {
-                        Label("網路行為", systemImage: "network")
+                        Label(L("網路行為", "网络行为", "Network Behavior"), systemImage: "network")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(HUDTheme.textSecondary)
                         Text(spec.networkNote)
@@ -1172,7 +1211,7 @@ struct SettingsView: View {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.system(size: 10.5))
                     .foregroundColor(HUDTheme.textMuted)
-                Text("共支援 \(ProviderKind.allCases.count) 項小工具 · 所有本機檔案皆採嚴格唯讀模式，絕不修改原軟體設定或外傳資料。")
+                Text(L("共支援 \(ProviderKind.allCases.count) 項小工具 · 所有本機檔案皆採嚴格唯讀模式，絕不修改原軟體設定或外傳資料。", "共支持 \(ProviderKind.allCases.count) 项小组件 · 所有本地文件均采用严格只读模式，绝不修改原软件设置或外传数据。", "Supports \(ProviderKind.allCases.count) widgets · All local files are strictly read-only and never uploaded."))
                     .font(.system(size: 10.5))
                     .foregroundColor(HUDTheme.textMuted)
             }

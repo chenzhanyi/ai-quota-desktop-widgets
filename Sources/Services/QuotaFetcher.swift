@@ -21,11 +21,11 @@ final class QuotaFetcher {
 
     func fetchClaudeQuota() async -> QuotaFetchResult {
         guard let cred = readClaudeKeychainCredential() else {
-            return .unavailable("未找到本機 Claude 登入憑證")
+            return .unavailable(L("未找到本機 Claude 登入憑證", "未找到本地 Claude 登录凭证", "Local Claude credentials not found"))
         }
 
         guard let url = URL(string: "https://api.anthropic.com/api/oauth/usage") else {
-            return .unavailable("無效的介面位址")
+            return .unavailable(L("無效的介面位址", "无效的接口地址", "Invalid API URL"))
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
@@ -36,14 +36,14 @@ final class QuotaFetcher {
         do {
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse else {
-                return .unavailable("無法取得回應")
+                return .unavailable(L("無法取得回應", "无法获取响应", "No server response"))
             }
             if http.statusCode == 401 || http.statusCode == 403 {
-                return .authExpired("Claude 登入已過期，請在 Claude 中重新登入")
+                return .authExpired(L("Claude 登入已過期，請在 Claude 中重新登入", "Claude 登录已过期，请在 Claude 中重新登录", "Claude session expired. Please sign in again."))
             }
             guard (200..<300).contains(http.statusCode),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return .unavailable("Claude 額度查詢失敗（HTTP \(http.statusCode)）")
+                return .unavailable(L("Claude 額度查詢失敗（HTTP \(http.statusCode)）", "Claude 额度查询失败（HTTP \(http.statusCode)）", "Claude quota request failed (HTTP \(http.statusCode))"))
             }
 
             var windows: [QuotaWindow] = []
@@ -83,11 +83,11 @@ final class QuotaFetcher {
                 updatedAt: Date(),
                 isStale: false,
                 staleReason: nil,
-                sourceNote: "Anthropic 官方 OAuth 用量介面（唯讀）"
+                sourceNote: L("Anthropic 官方 OAuth 用量介面（唯讀）", "Anthropic 官方 OAuth 用量接口（只读）", "Anthropic OAuth Usage API (Read-only)")
             )
             return .success(snap)
         } catch {
-            return .unavailable("連線逾時或網路異常")
+            return .unavailable(L("連線逾時或網路異常", "连接超时或网络异常", "Connection timed out or network error"))
         }
     }
 
@@ -139,12 +139,12 @@ final class QuotaFetcher {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tokens = json["tokens"] as? [String: Any],
               let accessToken = tokens["access_token"] as? String, !accessToken.isEmpty else {
-            return .unavailable("未找到本機 Codex 登入資訊")
+            return .unavailable(L("未找到本機 Codex 登入資訊", "未找到本地 Codex 登录信息", "Local Codex credentials not found"))
         }
 
         let accountId = tokens["account_id"] as? String
         guard let url = URL(string: "https://chatgpt.com/backend-api/wham/usage") else {
-            return .unavailable("無效的介面位址")
+            return .unavailable(L("無效的介面位址", "无效的接口地址", "Invalid API URL"))
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
@@ -157,14 +157,14 @@ final class QuotaFetcher {
         do {
             let (respData, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse else {
-                return .unavailable("無法取得回應")
+                return .unavailable(L("無法取得回應", "无法获取响应", "No server response"))
             }
             if http.statusCode == 401 || http.statusCode == 403 {
-                return .authExpired("Codex 登入已過期，暫時顯示本機上次紀錄")
+                return .authExpired(L("Codex 登入已過期，暫時顯示本機上次紀錄", "Codex 登录已过期，暂时显示本地上次记录", "Codex session expired. Showing cached local snapshot."))
             }
             guard (200..<300).contains(http.statusCode),
                   let obj = try? JSONSerialization.jsonObject(with: respData) as? [String: Any] else {
-                return .unavailable("Codex 官方額度查詢失敗（HTTP \(http.statusCode)）")
+                return .unavailable(L("Codex 官方額度查詢失敗（HTTP \(http.statusCode)）", "Codex 官方额度查询失败（HTTP \(http.statusCode)）", "Codex quota request failed (HTTP \(http.statusCode))"))
             }
 
             var windows: [QuotaWindow] = []
@@ -196,7 +196,7 @@ final class QuotaFetcher {
             }
 
             guard !windows.isEmpty else {
-                return .unavailable("官方回傳中沒有額度欄位")
+                return .unavailable(L("官方回傳中沒有額度欄位", "官方返回中没有额度字段", "No quota windows in API response"))
             }
 
             let snap = ProviderQuotaSnapshot(
@@ -206,11 +206,11 @@ final class QuotaFetcher {
                 updatedAt: Date(),
                 isStale: false,
                 staleReason: nil,
-                sourceNote: "OpenAI 官方用量介面（唯讀）"
+                sourceNote: L("OpenAI 官方用量介面（唯讀）", "OpenAI 官方用量接口（只读）", "OpenAI Usage API (Read-only)")
             )
             return .success(snap)
         } catch {
-            return .unavailable("連線逾時或網路異常")
+            return .unavailable(L("連線逾時或網路異常", "连接超时或网络异常", "Connection timed out or network error"))
         }
     }
 
@@ -238,7 +238,7 @@ final class QuotaFetcher {
                 isCliInstalled: false,
                 updatedAt: nil,
                 isStale: false,
-                statusMessage: "尚未安裝官方 Antigravity CLI（agy）"
+                statusMessage: L("尚未安裝官方 Antigravity CLI（agy）", "尚未安装官方 Antigravity CLI（agy）", "Official Antigravity CLI (agy) not installed")
             )
         }
 
@@ -254,7 +254,7 @@ final class QuotaFetcher {
                         updatedAt: Date(),
                         isStale: false,
                         statusMessage: nil,
-                        sourceNote: "官方 Antigravity CLI（agy usage --json）"
+                        sourceNote: L("官方 Antigravity CLI（agy usage --json）", "官方 Antigravity CLI（agy usage --json）", "Official CLI (agy usage --json)")
                     )
                 }
             }
@@ -270,7 +270,7 @@ final class QuotaFetcher {
                         updatedAt: Date(),
                         isStale: false,
                         statusMessage: nil,
-                        sourceNote: "官方 Antigravity CLI（agy usage）"
+                        sourceNote: L("官方 Antigravity CLI（agy usage）", "官方 Antigravity CLI（agy usage）", "Official CLI (agy usage)")
                     )
                 }
             }
@@ -282,7 +282,7 @@ final class QuotaFetcher {
                 isCliInstalled: true,
                 updatedAt: nil,
                 isStale: true,
-                statusMessage: errHint.isEmpty ? "請先在終端機執行 agy 完成登入以查詢額度" : String(errHint.prefix(90))
+                statusMessage: errHint.isEmpty ? L("請先在終端機執行 agy 完成登入以查詢額度", "请先在终端执行 agy 完成登录以查询额度", "Run agy in Terminal to sign in and enable quotas") : String(errHint.prefix(90))
             )
         }.value
     }

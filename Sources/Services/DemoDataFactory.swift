@@ -79,14 +79,14 @@ enum DemoDataFactory {
         }
 
         let sampleSessions: [(ProviderKind, String, String, String, TimeInterval, Int, Int64, Int64, Int64, Int64)] = [
-            (.antigravity, "設計 Mac 桌面小工具與磁吸對齊引擎", "AIQuota", "gemini-4-neon-high", -900, 34, 845_000, 0, 12_400_000, 118_000),
-            (.claude, "重構 SwiftUI 用量匯總熱力圖與會話清單", "AIQuota", "claude-opus-5-5", -2400, 28, 1_420_000, 480_000, 38_200_000, 195_000),
-            (.codex, "實作 BillionConnect 流量 API 解析模組", "AIQuota", "gpt-6.2-astra", -5400, 19, 920_000, 0, 24_600_000, 96_000),
-            (.claude, "排查 macOS 無邊框桌面視窗層級與點擊穿透", "DesktopKit", "claude-sonnet-5-5", -14400, 22, 640_000, 210_000, 15_800_000, 88_000),
-            (.antigravity, "撰寫 SQLite 唯讀查詢與 JSONL 串流解析", "LogIndexer", "gemini-4-hydrogen-high", -28800, 16, 510_000, 0, 7_300_000, 74_000),
-            (.codex, "優化編譯腳本與自動安裝至應用程式流程", "BuildTools", "gpt-6-luna", -86400, 12, 380_000, 0, 9_100_000, 52_000),
-            (.claude, "規劃多工作區同步與離線快取策略", "SyncEngine", "claude-opus-5-5", -172800, 41, 2_180_000, 620_000, 52_400_000, 284_000),
-            (.antigravity, "調整深色主題對比度與數字等寬排版", "DesignSystem", "gemini-4-neon-high", -259200, 14, 430_000, 0, 5_900_000, 61_000),
+            (.antigravity, L("設計 Mac 桌面小工具與磁吸對齊引擎", "设计 Mac 桌面小组件与磁吸对齐引擎", "Design macOS widget magnetic snapping engine"), "AIQuota", "gemini-4-neon-high", -900, 34, 845_000, 0, 12_400_000, 118_000),
+            (.claude, L("重構 SwiftUI 用量匯總熱力圖與會話清單", "重构 SwiftUI 用量汇总热力图与会话列表", "Refactor SwiftUI heatmap & sessions dashboard"), "AIQuota", "claude-opus-5-5", -2400, 28, 1_420_000, 480_000, 38_200_000, 195_000),
+            (.codex, L("實作 BillionConnect 流量 API 解析模組", "实现 BillionConnect 流量 API 解析模块", "Implement BillionConnect eSIM usage parser"), "AIQuota", "gpt-6.2-astra", -5400, 19, 920_000, 0, 24_600_000, 96_000),
+            (.claude, L("排查 macOS 無邊框桌面視窗層級與點擊穿透", "排查 macOS 无边框桌面窗口层级与点击穿透", "Debug borderless desktop window level & hit-testing"), "DesktopKit", "claude-sonnet-5-5", -14400, 22, 640_000, 210_000, 15_800_000, 88_000),
+            (.antigravity, L("撰寫 SQLite 唯讀查詢與 JSONL 串流解析", "编写 SQLite 只读查询与 JSONL 流式解析", "Write read-only SQLite & streaming JSONL scanner"), "LogIndexer", "gemini-4-hydrogen-high", -28800, 16, 510_000, 0, 7_300_000, 74_000),
+            (.codex, L("優化編譯腳本與自動安裝至應用程式流程", "优化编译脚本与自动安装至应用程序流程", "Optimize build.sh and app bundle install pipeline"), "BuildTools", "gpt-6-luna", -86400, 12, 380_000, 0, 9_100_000, 52_000),
+            (.claude, L("規劃多工作區同步與離線快取策略", "规划多工作区同步与离线缓存策略", "Plan multi-workspace sync & offline caching"), "SyncEngine", "claude-opus-5-5", -172800, 41, 2_180_000, 620_000, 52_400_000, 284_000),
+            (.antigravity, L("調整深色主題對比度與數字等寬排版", "调整深色主题对比度与数字等宽排版", "Refine dark HUD contrast & tabular numerals"), "DesignSystem", "gemini-4-neon-high", -259200, 14, 430_000, 0, 5_900_000, 61_000),
         ]
 
         for (idx, s) in sampleSessions.enumerated() {
@@ -112,7 +112,7 @@ enum DemoDataFactory {
                                            timestamp: harnessTime, inputTokens: 9800, cacheCreationTokens: 0,
                                            cacheReadTokens: 42600, outputTokens: 1850)
         events.append(harnessEvent)
-        sessions.append(SessionRecord(id: "dsh-demo-harness", provider: .deepseek, title: "檢查每日用量與快取統計",
+        sessions.append(SessionRecord(id: "dsh-demo-harness", provider: .deepseek, title: L("檢查每日用量與快取統計", "检查每日用量与缓存统计", "Audit daily DeepSeek usage & cache stats"),
                                       workspace: "AIQuota", primaryModel: harnessEvent.model, startedAt: harnessTime,
                                       lastActivityAt: harnessTime, messageCount: 1, inputTokens: harnessEvent.inputTokens,
                                       cacheCreationTokens: 0, cacheReadTokens: harnessEvent.cacheReadTokens, outputTokens: harnessEvent.outputTokens))
@@ -148,7 +148,7 @@ enum DemoDataFactory {
             updatedAt: now,
             isStale: false,
             staleReason: nil,
-            sourceNote: "示範資料"
+            sourceNote: L("示範資料", "示例数据", "Demo Data")
         )
 
         let codex7dReset = now.addingTimeInterval(2.1 * 86400)
@@ -175,11 +175,11 @@ enum DemoDataFactory {
             updatedAt: now,
             isStale: false,
             staleReason: nil,
-            sourceNote: "示範資料"
+            sourceNote: L("示範資料", "示例数据", "Demo Data")
         )
 
         let traffic = TrafficSnapshot(
-            linkName: "中國漫遊 eSIM",
+            linkName: L("漫遊 eSIM", "漫游 eSIM", "eSIM"),
             url: "https://flow-consumer-center.billionconnect.com/usageq/trip/zh-tw?token=demo",
             isConfigured: true,
             eSimStatusCode: 2,
@@ -191,13 +191,13 @@ enum DemoDataFactory {
             activationTime: now.addingTimeInterval(-12 * 86400),
             expirationTime: now.addingTimeInterval(353 * 86400),
             installTime: now.addingTimeInterval(-12 * 86400 - 3600),
-            delayClaim: "漫遊服務商的用量數據更新存在 1 小時延遲",
+            delayClaim: L("漫遊服務商的用量數據更新存在 1 小時延遲", "漫游服务商的用量数据更新存在 1 小时延迟", "Carrier usage stats have ~1h delay"),
             details: [
-                TrafficUsageDetail(region: "中國", dateLabel: "12/11", usageRaw: "2.42GB", usageGB: 2.42),
-                TrafficUsageDetail(region: "中國", dateLabel: "12/10", usageRaw: "3.18GB", usageGB: 3.18),
-                TrafficUsageDetail(region: "中國", dateLabel: "12/09", usageRaw: "1.95GB", usageGB: 1.95),
-                TrafficUsageDetail(region: "香港", dateLabel: "12/08", usageRaw: "4.11GB", usageGB: 4.11),
-                TrafficUsageDetail(region: "中國", dateLabel: "12/07", usageRaw: "3.20GB", usageGB: 3.20),
+                TrafficUsageDetail(region: L("中國", "中国", "China"), dateLabel: "12/11", usageRaw: "2.42GB", usageGB: 2.42),
+                TrafficUsageDetail(region: L("中國", "中国", "China"), dateLabel: "12/10", usageRaw: "3.18GB", usageGB: 3.18),
+                TrafficUsageDetail(region: L("中國", "中国", "China"), dateLabel: "12/09", usageRaw: "1.95GB", usageGB: 1.95),
+                TrafficUsageDetail(region: L("香港", "香港", "Hong Kong"), dateLabel: "12/08", usageRaw: "4.11GB", usageGB: 4.11),
+                TrafficUsageDetail(region: L("中國", "中国", "China"), dateLabel: "12/07", usageRaw: "3.20GB", usageGB: 3.20),
             ],
             updatedAt: now,
             isStale: false,
@@ -243,7 +243,7 @@ enum DemoDataFactory {
             updatedAt: now,
             isStale: false,
             statusMessage: nil,
-            sourceNote: "示範資料"
+            sourceNote: L("示範資料", "示例数据", "Demo Data")
         )
 
         // DeepSeek 30 天逼真餘額與每日消費示範資料
@@ -325,10 +325,10 @@ enum DemoDataFactory {
             messages7d: gbCounts.reduce(0, +),
             dailyActivity7d: gbSeries,
             topAgents: [
-                GrokBotAgentStat(id: "demo-gb-1", name: "研究助手", recentMessages7d: 88, lastActivityAt: now.addingTimeInterval(-1200)),
-                GrokBotAgentStat(id: "demo-gb-2", name: "文案策劃", recentMessages7d: 64, lastActivityAt: now.addingTimeInterval(-5400)),
-                GrokBotAgentStat(id: "demo-gb-3", name: "程式碼審核", recentMessages7d: 52, lastActivityAt: now.addingTimeInterval(-14400)),
-                GrokBotAgentStat(id: "demo-gb-4", name: "排程自動化", recentMessages7d: 31, lastActivityAt: now.addingTimeInterval(-28800)),
+                GrokBotAgentStat(id: "demo-gb-1", name: L("研究助手", "研究助手", "Research Assistant"), recentMessages7d: 88, lastActivityAt: now.addingTimeInterval(-1200)),
+                GrokBotAgentStat(id: "demo-gb-2", name: L("文案策劃", "文案策划", "Copywriter"), recentMessages7d: 64, lastActivityAt: now.addingTimeInterval(-5400)),
+                GrokBotAgentStat(id: "demo-gb-3", name: L("程式碼審核", "代码审核", "Code Reviewer"), recentMessages7d: 52, lastActivityAt: now.addingTimeInterval(-14400)),
+                GrokBotAgentStat(id: "demo-gb-4", name: L("排程自動化", "定时自动化", "Automation Bot"), recentMessages7d: 31, lastActivityAt: now.addingTimeInterval(-28800)),
             ],
             statusNote: nil
         )

@@ -14,10 +14,10 @@ final class TrafficFetcher {
         let trimmedURL = config.url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedURL.isEmpty, let parsedURL = URL(string: trimmedURL) else {
             var empty = TrafficSnapshot()
-            empty.linkName = config.name.isEmpty ? "流量使用" : config.name
+            empty.linkName = config.name.isEmpty ? L("流量使用", "流量使用", "Traffic") : config.name
             empty.url = trimmedURL
             empty.isConfigured = false
-            empty.errorMessage = "請在設定中填寫有效的流量查詢連結"
+            empty.errorMessage = L("請在設定中填寫有效的流量查詢連結", "请在设置中填写有效的流量查询链接", "Enter a valid usage query URL in Settings")
             return empty
         }
 
@@ -32,7 +32,7 @@ final class TrafficFetcher {
 
     private func fetchBillionConnect(url: URL, config: TrafficLinkConfig) async -> TrafficSnapshot {
         var snap = TrafficSnapshot()
-        snap.linkName = config.name.isEmpty ? "eSIM 流量" : config.name
+        snap.linkName = config.name.isEmpty ? L("eSIM 流量", "eSIM 流量", "eSIM") : config.name
         snap.url = config.url
         snap.isConfigured = true
         snap.totalLimitGB = config.totalLimitGB
@@ -43,14 +43,14 @@ final class TrafficFetcher {
         let channelOrderNo = queryItems.first(where: { $0.name == "channelOrderNo" })?.value
 
         guard !token.isEmpty else {
-            snap.errorMessage = "連結缺少 token 參數"
+            snap.errorMessage = L("連結缺少 token 參數", "链接缺少 token 参数", "URL is missing token parameter")
             return snap
         }
 
         let scheme = url.scheme ?? "https"
         let host = url.host ?? "flow-consumer-center.billionconnect.com"
         guard let apiURL = URL(string: "\(scheme)://\(host)/api/buyer/usage/new/trip") else {
-            snap.errorMessage = "無法建構查詢介面位址"
+            snap.errorMessage = L("無法建構查詢介面位址", "无法构建查询接口地址", "Could not construct query API URL")
             return snap
         }
 
@@ -70,23 +70,23 @@ final class TrafficFetcher {
         var req = URLRequest(url: apiURL)
         req.httpMethod = "POST"
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        req.setValue("zh-tw", forHTTPHeaderField: "language")
+        req.setValue(L("zh-tw", "zh-cn", "en"), forHTTPHeaderField: "language")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.httpBody = body
 
         do {
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                snap.errorMessage = "查詢介面回應異常"
+                snap.errorMessage = L("查詢介面回應異常", "查询接口响应异常", "Query API returned an error")
                 return snap
             }
             guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                snap.errorMessage = "無法解析回傳資料"
+                snap.errorMessage = L("無法解析回傳資料", "无法解析返回数据", "Failed to parse response payload")
                 return snap
             }
             let tradeCode = "\(root["tradeCode"] ?? "")"
             guard tradeCode == "1000", let tradeData = root["tradeData"] as? [String: Any] else {
-                snap.errorMessage = (root["tradeMsg"] as? String) ?? "查詢失敗（\(tradeCode)）"
+                snap.errorMessage = (root["tradeMsg"] as? String) ?? L("查詢失敗（\(tradeCode)）", "查询失败（\(tradeCode)）", "Query failed (\(tradeCode))")
                 return snap
             }
 
@@ -107,7 +107,7 @@ final class TrafficFetcher {
                 var totalGB: Double = 0
                 if let list = pkg["usageDetailList"] as? [[String: Any]] {
                     for item in list {
-                        let region = (item["region"] as? String) ?? "漫遊地區"
+                        let region = (item["region"] as? String) ?? L("漫遊地區", "漫游地区", "Roaming")
                         let usageRaw = (item["usage"] as? String) ?? "0MB"
                         let gb = Formatters.parseUsageGB(usageRaw)
                         let dateRaw = (item["dateGmt8"] as? String) ?? (item["days"] as? String) ?? ""
@@ -136,7 +136,7 @@ final class TrafficFetcher {
             snap.errorMessage = nil
             return snap
         } catch {
-            snap.errorMessage = "網路連線失敗：\(error.localizedDescription)"
+            snap.errorMessage = L("網路連線失敗：\(error.localizedDescription)", "网络连接失败：\(error.localizedDescription)", "Network error: \(error.localizedDescription)")
             return snap
         }
     }
@@ -145,7 +145,7 @@ final class TrafficFetcher {
 
     private func fetchGenericURL(url: URL, config: TrafficLinkConfig) async -> TrafficSnapshot {
         var snap = TrafficSnapshot()
-        snap.linkName = config.name.isEmpty ? (url.host ?? "自訂流量") : config.name
+        snap.linkName = config.name.isEmpty ? (url.host ?? L("自訂流量", "自定义流量", "Traffic")) : config.name
         snap.url = config.url
         snap.isConfigured = true
         snap.totalLimitGB = config.totalLimitGB
@@ -156,7 +156,7 @@ final class TrafficFetcher {
         do {
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                snap.errorMessage = "自訂連結回應異常"
+                snap.errorMessage = L("自訂連結回應異常", "自定义链接响应异常", "Custom URL returned an error")
                 return snap
             }
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -185,10 +185,10 @@ final class TrafficFetcher {
                     return snap
                 }
             }
-            snap.errorMessage = "無法從此頁面解析流量數值（目前原生支援 BillionConnect / JSON 連結）"
+            snap.errorMessage = L("無法從此頁面解析流量數值（目前原生支援 BillionConnect / JSON 連結）", "无法从此页面解析流量数值（当前原生支持 BillionConnect / JSON 链接）", "Could not parse usage from page (supports BillionConnect & JSON links)")
             return snap
         } catch {
-            snap.errorMessage = "無法連線至連結"
+            snap.errorMessage = L("無法連線至連結", "无法连接至链接", "Could not connect to URL")
             return snap
         }
     }
@@ -228,6 +228,6 @@ final class TrafficFetcher {
             let d = digits.dropFirst(6).prefix(2)
             return "\(y)/\(m)/\(d)"
         }
-        return raw.isEmpty ? "累計" : raw
+        return raw.isEmpty ? L("累計", "累计", "Total") : raw
     }
 }

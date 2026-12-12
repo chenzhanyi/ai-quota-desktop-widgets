@@ -85,12 +85,12 @@ final class DeepSeekService {
         snap.lowBalanceThreshold = account.lowBalanceAlert
 
         guard let apiKey = Self.readAPIKey(for: account.id), !apiKey.isEmpty else {
-            snap.errorMessage = "在系統鑰匙圈找不到此帳號的 API Key，請重新貼上儲存"
+            snap.errorMessage = L("在系統鑰匙圈找不到此帳號的 API Key，請重新貼上儲存", "在系统钥匙串找不到此账号的 API Key，请重新粘贴保存", "API Key not found in Keychain. Please paste and save again.")
             return snap
         }
 
         guard let url = URL(string: "https://api.deepseek.com/user/balance") else {
-            snap.errorMessage = "無效的 DeepSeek 介面位址"
+            snap.errorMessage = L("無效的 DeepSeek 介面位址", "无效的 DeepSeek 接口地址", "Invalid DeepSeek API URL")
             return snap
         }
 
@@ -102,16 +102,16 @@ final class DeepSeekService {
         do {
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse else {
-                snap.errorMessage = "無法取得伺服器回應"
+                snap.errorMessage = L("無法取得伺服器回應", "无法获取服务器响应", "No server response")
                 return snap
             }
             if http.statusCode == 401 || http.statusCode == 403 {
-                snap.errorMessage = "DeepSeek API Key 無效或已失效（HTTP \(http.statusCode)）"
+                snap.errorMessage = L("DeepSeek API Key 無效或已失效（HTTP \(http.statusCode)）", "DeepSeek API Key 无效或已失效（HTTP \(http.statusCode)）", "Invalid or expired DeepSeek API Key (HTTP \(http.statusCode))")
                 return snap
             }
             guard (200..<300).contains(http.statusCode),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                snap.errorMessage = "餘額查詢失敗（HTTP \(http.statusCode)）"
+                snap.errorMessage = L("餘額查詢失敗（HTTP \(http.statusCode)）", "余额查询失败（HTTP \(http.statusCode)）", "Balance query failed (HTTP \(http.statusCode))")
                 return snap
             }
 

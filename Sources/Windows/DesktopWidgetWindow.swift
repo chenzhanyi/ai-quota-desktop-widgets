@@ -208,7 +208,11 @@ final class DesktopWidgetWindow: NSPanel {
 
         // 尺寸切換
         for sz in WidgetSize.allCases {
-            let item = NSMenuItem(title: "切換為\(sz.label)號", action: #selector(contextResize(_:)), keyEquivalent: "")
+            let item = NSMenuItem(
+                title: L("切換為\(sz.label)號", "切换为\(sz.label)号", "Switch to \(sz.fullLabel)"),
+                action: #selector(contextResize(_:)),
+                keyEquivalent: ""
+            )
             item.target = self
             item.representedObject = sz.rawValue
             item.state = (sz == inst.size) ? .on : .off
@@ -220,8 +224,10 @@ final class DesktopWidgetWindow: NSPanel {
         if screens.count > 1 {
             menu.addItem(.separator())
             for (idx, scr) in screens.enumerated() {
-                let name = scr.localizedName.isEmpty ? "螢幕 \(idx + 1)" : scr.localizedName
-                let label = idx == 0 ? "移至 \(name)（主螢幕）" : "移至 \(name)"
+                let name = scr.localizedName.isEmpty ? L("螢幕 \(idx + 1)", "屏幕 \(idx + 1)", "Display \(idx + 1)") : scr.localizedName
+                let label = idx == 0
+                    ? L("移至 \(name)（主螢幕）", "移至 \(name)（主屏幕）", "Move to \(name) (Main)")
+                    : L("移至 \(name)", "移至 \(name)", "Move to \(name)")
                 let mItem = NSMenuItem(title: label, action: #selector(contextMoveToScreen(_:)), keyEquivalent: "")
                 mItem.target = self
                 mItem.representedObject = idx
@@ -232,43 +238,51 @@ final class DesktopWidgetWindow: NSPanel {
 
         menu.addItem(.separator())
 
-        let detailTitle = inst.provider == .overview ? "開啟用量匯總視窗…" : "檢視詳細資訊…"
+        let detailTitle = inst.provider == .overview
+            ? L("開啟用量匯總視窗…", "打开用量汇总窗口…", "Open Usage Summary…")
+            : L("檢視詳細資訊…", "查看详细信息…", "View Details…")
         let detailItem = NSMenuItem(title: detailTitle, action: #selector(contextDetail), keyEquivalent: "")
         detailItem.target = self
         menu.addItem(detailItem)
 
-        let refreshItem = NSMenuItem(title: "立即重新整理", action: #selector(contextRefresh), keyEquivalent: "")
+        let refreshItem = NSMenuItem(title: L("立即重新整理", "立即刷新", "Refresh Now"), action: #selector(contextRefresh), keyEquivalent: "")
         refreshItem.target = self
         menu.addItem(refreshItem)
 
-        let styleTitle = state.settings.quotaBarStyle == .segmented ? "額度條切換為連續樣式" : "額度條切換為分段方格"
+        let styleTitle = state.settings.quotaBarStyle == .segmented
+            ? L("額度條切換為連續樣式", "额度条切换为连续样式", "Switch to Solid Bar")
+            : L("額度條切換為分段方格", "额度条切换为分段方格", "Switch to Segmented Bar")
         let styleItem = NSMenuItem(title: styleTitle, action: #selector(contextToggleBarStyle), keyEquivalent: "")
         styleItem.target = self
         menu.addItem(styleItem)
 
-        let matTitle = state.settings.widgetMaterial == .liquidGlass ? "背景切換為純黑深色" : "背景切換為液態玻璃（毛玻璃）"
+        let matTitle = state.settings.widgetMaterial == .liquidGlass
+            ? L("背景切換為純黑深色", "背景切换为纯黑深色", "Switch to Solid Dark")
+            : L("背景切換為液態玻璃（毛玻璃）", "背景切换为液态玻璃（毛玻璃）", "Switch to Liquid Glass")
         let matItem = NSMenuItem(title: matTitle, action: #selector(contextToggleMaterial), keyEquivalent: "")
         matItem.target = self
         menu.addItem(matItem)
 
         menu.addItem(.separator())
 
-        let editTitle = state.isEditMode ? "完成編輯" : "進入編輯模式"
+        let editTitle = state.isEditMode
+            ? L("完成編輯", "完成编辑", "Done Editing")
+            : L("進入編輯模式", "进入编辑模式", "Edit Widgets")
         let editItem = NSMenuItem(title: editTitle, action: #selector(contextToggleEdit), keyEquivalent: "")
         editItem.target = self
         menu.addItem(editItem)
 
-        let addItem = NSMenuItem(title: "添加小工具…", action: #selector(contextOpenGallery), keyEquivalent: "")
+        let addItem = NSMenuItem(title: L("添加小工具…", "添加小组件…", "Add Widget…"), action: #selector(contextOpenGallery), keyEquivalent: "")
         addItem.target = self
         menu.addItem(addItem)
 
-        let settingsItem = NSMenuItem(title: "偏好設定…", action: #selector(contextOpenSettings), keyEquivalent: "")
+        let settingsItem = NSMenuItem(title: L("偏好設定…", "偏好设置…", "Settings…"), action: #selector(contextOpenSettings), keyEquivalent: "")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
-        let removeItem = NSMenuItem(title: "移除此小工具", action: #selector(contextRemove), keyEquivalent: "")
+        let removeItem = NSMenuItem(title: L("移除此小工具", "移除此小组件", "Remove Widget"), action: #selector(contextRemove), keyEquivalent: "")
         removeItem.target = self
         menu.addItem(removeItem)
 

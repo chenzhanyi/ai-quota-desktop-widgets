@@ -38,7 +38,7 @@ final class AppUpdater: ObservableObject {
     }
 
     var currentShortSHA: String {
-        currentCommitSHA.isEmpty ? "本地開發版" : String(currentCommitSHA.prefix(7))
+        currentCommitSHA.isEmpty ? L("本地開發版", "本地开发版", "Dev Build") : String(currentCommitSHA.prefix(7))
     }
 
     var hasUpdateAvailable: Bool {
@@ -77,7 +77,7 @@ final class AppUpdater: ObservableObject {
         lastCheckedAt = Date()
 
         guard let remote = remoteInfo, !remote.sha.isEmpty else {
-            phase = .failed("無法連線至線上倉庫，請確認網路或倉庫網址是否正確")
+            phase = .failed(L("無法連線至線上倉庫，請確認網路或倉庫網址是否正確", "无法连接至在线仓库，请确认网络或仓库地址是否正确", "Could not reach remote repository. Check your network or repo URL."))
             return
         }
 
@@ -115,17 +115,17 @@ final class AppUpdater: ObservableObject {
         }
 
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/git") else {
-            phase = .failed("找不到系統 git 工具，請先執行 xcode-select --install")
+            phase = .failed(L("找不到系統 git 工具，請先執行 xcode-select --install", "找不到系统 git 工具，请先执行 xcode-select --install", "System git not found. Run xcode-select --install first."))
             return
         }
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/swiftc") else {
-            phase = .failed("找不到系統 Swift 編譯器 (swiftc)，請先執行 xcode-select --install")
+            phase = .failed(L("找不到系統 Swift 編譯器 (swiftc)，請先執行 xcode-select --install", "找不到系统 Swift 编译器 (swiftc)，请先执行 xcode-select --install", "System Swift compiler (swiftc) not found. Run xcode-select --install first."))
             return
         }
 
         let repoDir = Self.updaterWorkspaceDir
         phase = .pulling
-        appendLog("正在從線上倉庫拉取最新程式碼 (\(cleanRepo))…")
+        appendLog(L("正在從線上倉庫拉取最新程式碼 (\(cleanRepo))…", "正在从在线仓库拉取最新代码 (\(cleanRepo))…", "Pulling latest source from \(cleanRepo)…"))
 
         let pullResult = await Task.detached(priority: .userInitiated) { () -> Result<String, Error> in
             let fm = FileManager.default
@@ -143,7 +143,7 @@ final class AppUpdater: ObservableObject {
                     } else {
                         let reset = Self.runShell("/usr/bin/git", args: ["-C", repoDir.path, "reset", "--hard", "origin/main"], timeout: 20)
                         if reset.status != 0 {
-                            return .failure(Self.err("git reset 失敗：\(reset.stderr)"))
+                            return .failure(Self.err(L("git reset 失敗：\(reset.stderr)", "git reset 失败：\(reset.stderr)", "git reset failed: \(reset.stderr)")))
                         }
                     }
                 }
@@ -152,7 +152,7 @@ final class AppUpdater: ObservableObject {
                     try? fm.removeItem(at: repoDir)
                     let clone = Self.runShell("/usr/bin/git", args: ["clone", "--depth=1", "--branch", "main", cleanRepo, repoDir.path], timeout: 90)
                     if clone.status != 0 {
-                        return .failure(Self.err("git clone 失敗：\(clone.stderr)"))
+                        return .failure(Self.err(L("git clone 失敗：\(clone.stderr)", "git clone 失败：\(clone.stderr)", "git clone failed: \(clone.stderr)")))
                     }
                 }
 
@@ -176,27 +176,27 @@ final class AppUpdater: ObservableObject {
                 phase = .upToDate(currentSHA: localFullSHA)
                 return
             }
-            appendLog("✓ 已拉取最新版本 Commit \(String(newFullSHA.prefix(7)))")
+            appendLog(L("✓ 已拉取最新版本 Commit \(String(newFullSHA.prefix(7)))", "✓ 已拉取最新版本 Commit \(String(newFullSHA.prefix(7)))", "✓ Pulled latest commit \(String(newFullSHA.prefix(7)))"))
         }
 
         // Step 2: 執行 build.sh 編譯最新 App Bundle
         phase = .building
-        appendLog("正在使用系統 Swift 編譯新版本（約需 15～30 秒）…")
+        appendLog(L("正在使用系統 Swift 編譯新版本（約需 15～30 秒）…", "正在使用系统 Swift 编译新版本（约需 15～30 秒）…", "Compiling with system Swift (~15–30s)…"))
 
         let buildResult = await Task.detached(priority: .userInitiated) { () -> Result<URL, Error> in
             let buildScript = repoDir.appendingPathComponent("build.sh")
             guard FileManager.default.fileExists(atPath: buildScript.path) else {
-                return .failure(Self.err("倉庫中找不到 build.sh 編譯腳本"))
+                return .failure(Self.err(L("倉庫中找不到 build.sh 編譯腳本", "仓库中找不到 build.sh 编译脚本", "build.sh not found in repository")))
             }
             let res = Self.runShell("/bin/bash", args: [buildScript.path], cwd: repoDir.path, timeout: 180)
             guard res.status == 0 else {
                 let tail = String((res.stderr.isEmpty ? res.stdout : res.stderr).suffix(300))
-                return .failure(Self.err("編譯失敗：\(tail)"))
+                return .failure(Self.err(L("編譯失敗：\(tail)", "编译失败：\(tail)", "Build failed: \(tail)")))
             }
             let builtApp = repoDir.appendingPathComponent("build/AI 額度.app")
             let builtExec = builtApp.appendingPathComponent("Contents/MacOS/AIQuota")
             guard FileManager.default.isExecutableFile(atPath: builtExec.path) else {
-                return .failure(Self.err("編譯完成但未找到可執行檔 AIQuota"))
+                return .failure(Self.err(L("編譯完成但未找到可執行檔 AIQuota", "编译完成但未找到可执行文件 AIQuota", "Build finished but AIQuota binary was missing")))
             }
             return .success(builtApp)
         }.value
@@ -209,7 +209,7 @@ final class AppUpdater: ObservableObject {
             return
         case .success(let url):
             stagedAppURL = url
-            appendLog("✓ 新版本編譯與簽章完成")
+            appendLog(L("✓ 新版本編譯與簽章完成", "✓ 新版本编译与签名完成", "✓ Compiled and signed successfully"))
         }
 
         // Step 3: 判斷安裝目標路徑（若目前從 .app 執行則原地更新，否則安裝至 /Applications/AI 額度.app）
@@ -222,7 +222,7 @@ final class AppUpdater: ObservableObject {
             return "/Applications/AI 額度.app"
         }()
 
-        appendLog("正在替換 \(targetAppPath) 並重新啟動…")
+        appendLog(L("正在替換 \(targetAppPath) 並重新啟動…", "正在替换 \(targetAppPath) 并重新启动…", "Replacing \(targetAppPath) and relaunching…"))
 
         // 啟動獨立背景腳本：等待當前進程退出 -> 原子替換 .app -> 重新開啟新版 App
         let currentPID = ProcessInfo.processInfo.processIdentifier

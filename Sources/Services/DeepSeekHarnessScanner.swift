@@ -196,7 +196,7 @@ private struct HarnessSession {
             let event = TokenEventRecord(
                 provider: .deepseek,
                 sessionId: id,
-                model: source?["model"] as? String ?? model ?? "未知模型",
+                model: source?["model"] as? String ?? model ?? L("未知模型", "未知模型", "Unknown Model"),
                 timestamp: time,
                 inputTokens: usage["inputTokens"] as? Int64 ?? 0,
                 cacheCreationTokens: usage["cacheWriteTokens"] as? Int64 ?? 0,
@@ -217,7 +217,7 @@ private struct HarnessSession {
         let events = samples.values.sorted { $0.timestamp < $1.timestamp }
         guard let first = events.first, let last = events.last else { return LocalScanResult() }
         var modelTotals: [String: Int64] = [:]
-        let sessionTitle = [title, firstPrompt].first { !$0.isEmpty } ?? "DeepSeek 會話 \(id.suffix(8))"
+        let sessionTitle = [title, firstPrompt].first { !$0.isEmpty } ?? L("DeepSeek 會話 \(id.suffix(8))", "DeepSeek 会话 \(id.suffix(8))", "DeepSeek Session \(id.suffix(8))")
         var session = SessionRecord(id: "dsh-\(id)", provider: .deepseek, title: sessionTitle, workspace: workspace,
                                     primaryModel: first.model, startedAt: createdAt ?? first.timestamp, lastActivityAt: last.timestamp,
                                     messageCount: responses.count, inputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, outputTokens: 0)

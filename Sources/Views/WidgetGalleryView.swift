@@ -11,11 +11,11 @@ struct WidgetGalleryView: View {
     private var availableScreens: [(index: Int, label: String)] {
         let screens = NSScreen.screens
         if screens.isEmpty {
-            return [(0, "主螢幕")]
+            return [(0, L("主螢幕", "主屏幕", "Main Display"))]
         }
         return screens.enumerated().map { idx, scr in
-            let name = scr.localizedName.isEmpty ? "螢幕 \(idx + 1)" : scr.localizedName
-            let tag = idx == 0 ? "\(name)（主）" : name
+            let name = scr.localizedName.isEmpty ? L("螢幕 \(idx + 1)", "屏幕 \(idx + 1)", "Display \(idx + 1)") : scr.localizedName
+            let tag = idx == 0 ? L("\(name)（主）", "\(name)（主）", "\(name) (Main)") : name
             return (idx, tag)
         }
     }
@@ -24,7 +24,7 @@ struct WidgetGalleryView: View {
         HStack(spacing: 0) {
             // 左側選擇哪一家
             VStack(alignment: .leading, spacing: 6) {
-                Text("添加小工具")
+                Text(L("添加小工具", "添加小组件", "Add Widget"))
                     .font(.system(size: 16, weight: .bold))
                     .foregroundColor(HUDTheme.textPrimary)
                     .padding(.horizontal, 12)
@@ -63,10 +63,12 @@ struct WidgetGalleryView: View {
                 Spacer()
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("提示")
+                    Text(L("提示", "提示", "Tip"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(HUDTheme.textSecondary)
-                    Text("點一下右側任一實樣即可放到指定螢幕桌面上，自動避開現有與系統小工具。同一家可放多個，並可跨螢幕直接拖曳。")
+                    Text(L("點一下右側任一實樣即可放到指定螢幕桌面上，自動避開現有與系統小工具。同一家可放多個，並可跨螢幕直接拖曳。",
+                           "点击右侧任一预览即可放到指定屏幕桌面上，自动避开现有与系统小组件。同一家可放多个，并可跨屏幕直接拖拽。",
+                           "Click any preview on the right to place it on your desktop without overlapping existing widgets. You can add multiple cards and drag across displays."))
                         .font(.system(size: 10))
                         .foregroundColor(HUDTheme.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -102,7 +104,7 @@ struct WidgetGalleryView: View {
                             let screens = availableScreens
                             if screens.count > 1 {
                                 HStack(spacing: 6) {
-                                    Text("放到螢幕")
+                                    Text(L("放到螢幕", "放到屏幕", "Display"))
                                         .font(.system(size: 11))
                                         .foregroundColor(HUDTheme.textMuted)
                                     Picker("", selection: $targetScreenIndex) {
@@ -128,7 +130,7 @@ struct WidgetGalleryView: View {
                         }
 
                         // 大號預覽
-                        previewTile(size: .large, subtitle: "344 × 自適應高度")
+                        previewTile(size: .large, subtitle: L("344 × 自適應高度", "344 × 自适应高度", "344 × Auto"))
                     }
                     .padding(24)
                 }
@@ -161,12 +163,16 @@ struct WidgetGalleryView: View {
     private func previewTile(size: WidgetSize, subtitle: String) -> some View {
         let placeAction: () -> Void = {
             let idx = min(targetScreenIndex, max(0, NSScreen.screens.count - 1))
-            let screenName = availableScreens.first(where: { $0.index == idx })?.label ?? "桌面"
+            let screenName = availableScreens.first(where: { $0.index == idx })?.label ?? L("桌面", "桌面", "Desktop")
             state.addWidget(provider: selectedProvider, size: size, targetScreenIndex: idx)
             let token = UUID()
             toastToken = token
             withAnimation(.easeInOut(duration: 0.18)) {
-                toastMessage = "已將「\(selectedProvider.displayName)（\(size.label)號）」放到 \(screenName)"
+                toastMessage = L(
+                    "已將「\(selectedProvider.displayName)（\(size.fullLabel)）」放到 \(screenName)",
+                    "已将「\(selectedProvider.displayName)（\(size.fullLabel)）」放到 \(screenName)",
+                    "Placed \(selectedProvider.displayName) (\(size.fullLabel)) on \(screenName)"
+                )
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                 if toastToken == token {
@@ -178,7 +184,7 @@ struct WidgetGalleryView: View {
         return Button(action: placeAction) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 5) {
-                    Text("\(size.label)號")
+                    Text(size.fullLabel)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(HUDTheme.textPrimary)
                         .lineLimit(1)
@@ -188,7 +194,7 @@ struct WidgetGalleryView: View {
                         .foregroundColor(HUDTheme.textMuted)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(size == .small ? "+ 放置" : "+ 點擊放置")
+                    Text(size == .small ? L("+ 放置", "+ 放置", "+ Add") : L("+ 點擊放置", "+ 点击放置", "+ Click to Add"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(selectedProvider.brandColor)
                         .lineLimit(1)

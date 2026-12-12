@@ -11,6 +11,7 @@ enum ShotRunner {
         var editMode: Bool = false
         var summarySpec: String? = nil
         var settingsSpec: String? = nil
+        var langCode: String? = nil
         var waitSeconds: Double = 0
         var actions: [String] = []
     }
@@ -39,6 +40,8 @@ enum ShotRunner {
                 opts.settingsSpec = String(tok.dropFirst("settings=".count))
             } else if tok.hasPrefix("sizes=") {
                 opts.sizesTarget = String(tok.dropFirst("sizes=".count))
+            } else if tok.hasPrefix("lang=") {
+                opts.langCode = String(tok.dropFirst("lang=".count))
             } else if tok.hasPrefix("wait=") {
                 opts.waitSeconds = Double(tok.dropFirst("wait=".count)) ?? 0
             } else if tok.hasPrefix("do=") {
@@ -54,6 +57,14 @@ enum ShotRunner {
     static func run(spec: String) async {
         let opts = parse(spec)
         let state = AppState(ephemeralShotMode: true)
+        if let code = opts.langCode {
+            switch code.lowercased() {
+            case "en", "english": state.setLanguage(.en)
+            case "zh-hans", "zh_cn", "cn", "sc": state.setLanguage(.zhHans)
+            case "zh-hant", "zh_tw", "tw", "tc": state.setLanguage(.zhHant)
+            default: break
+            }
+        }
 
         if opts.useDemo {
             state.loadDemoData()
@@ -246,10 +257,12 @@ enum ShotRunner {
                         Spacer()
                         HStack(spacing: 10) {
                             Image(systemName: "square.grid.2x2").foregroundColor(.white.opacity(0.8))
-                            Text("編輯模式：拖曳調整位置（按住 ⌥ 取消磁吸），點左上「−」移除，按 Esc 退出")
+                            Text(L("編輯模式：拖曳調整位置（按住 ⌥ 取消磁吸），點左上「−」移除，按 Esc 退出",
+                                   "编辑模式：拖拽调整位置（按住 ⌥ 取消磁吸），点左上「−」移除，按 Esc 退出",
+                                   "Edit Mode: Drag to move (hold ⌥ to unsnap), click “−” to remove, press Esc to exit"))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundColor(.white)
-                            Text("完成")
+                            Text(L("完成", "完成", "Done"))
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 10)

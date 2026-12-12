@@ -25,6 +25,9 @@ final class WindowCoordinator: NSObject {
         state.onEditModeChanged = { [weak self] enabled in
             self?.applyEditMode(enabled)
         }
+        state.onLanguageChanged = { [weak self] in
+            self?.refreshLocalizedWindows()
+        }
 
         // 當資料更新時，讓大號自適應高度的小工具重新量測高度
         state.$events.combineLatest(state.$trafficSnapshot, state.$claudeQuota, state.$codexQuota)
@@ -56,10 +59,10 @@ final class WindowCoordinator: NSObject {
     private func setupStatusBarItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            let img = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "AI 額度")
+            let img = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: L("AI 額度", "AI 额度", "AI Quota"))
             img?.isTemplate = true
             button.image = img
-            button.toolTip = "AI 額度"
+            button.toolTip = L("AI 額度", "AI 额度", "AI Quota")
         }
 
         let menu = NSMenu()
@@ -71,63 +74,67 @@ final class WindowCoordinator: NSObject {
     private func rebuildStatusMenu(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let header = NSMenuItem(title: "AI 額度 · 桌面小工具", action: nil, keyEquivalent: "")
+        let header = NSMenuItem(title: L("AI 額度 · 桌面小工具", "AI 额度 · 桌面小组件", "AI Quota · Desktop Widgets"), action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
 
         if let last = state.lastRefreshAt {
-            let sub = NSMenuItem(title: "上次更新：\(Formatters.relativeTime(last))", action: nil, keyEquivalent: "")
+            let sub = NSMenuItem(title: L("上次更新：\(Formatters.relativeTime(last))", "上次更新：\(Formatters.relativeTime(last))", "Updated: \(Formatters.relativeTime(last))"), action: nil, keyEquivalent: "")
             sub.isEnabled = false
             menu.addItem(sub)
         }
 
         if !state.isClaudeDesktopRunning {
-            let cl = NSMenuItem(title: "Claude 桌面版未執行（已暫停讀取）", action: nil, keyEquivalent: "")
+            let cl = NSMenuItem(title: L("Claude 桌面版未執行（已暫停讀取）", "Claude 桌面版未运行（已暂停读取）", "Claude Desktop closed (paused)"), action: nil, keyEquivalent: "")
             cl.isEnabled = false
             menu.addItem(cl)
         }
 
         menu.addItem(.separator())
 
-        let addItem = NSMenuItem(title: "添加小工具…", action: #selector(menuOpenGallery), keyEquivalent: "n")
+        let addItem = NSMenuItem(title: L("添加小工具…", "添加小组件…", "Add Widget…"), action: #selector(menuOpenGallery), keyEquivalent: "n")
         addItem.target = self
         menu.addItem(addItem)
 
-        let editTitle = state.isEditMode ? "完成編輯桌面小工具" : "編輯桌面小工具"
+        let editTitle = state.isEditMode
+            ? L("完成編輯桌面小工具", "完成编辑桌面小组件", "Done Editing Widgets")
+            : L("編輯桌面小工具", "编辑桌面小组件", "Edit Desktop Widgets")
         let editItem = NSMenuItem(title: editTitle, action: #selector(menuToggleEditMode), keyEquivalent: "e")
         editItem.target = self
         menu.addItem(editItem)
 
-        let summaryItem = NSMenuItem(title: "開啟用量匯總視窗…", action: #selector(menuOpenSummary), keyEquivalent: "u")
+        let summaryItem = NSMenuItem(title: L("開啟用量匯總視窗…", "打开用量汇总窗口…", "Open Usage Summary…"), action: #selector(menuOpenSummary), keyEquivalent: "u")
         summaryItem.target = self
         menu.addItem(summaryItem)
 
-        let dsItem = NSMenuItem(title: "設定 DeepSeek 餘額金鑰…", action: #selector(menuOpenDeepSeekSettings), keyEquivalent: "")
+        let dsItem = NSMenuItem(title: L("設定 DeepSeek 餘額金鑰…", "设置 DeepSeek 余额密钥…", "Configure DeepSeek Key…"), action: #selector(menuOpenDeepSeekSettings), keyEquivalent: "")
         dsItem.target = self
         menu.addItem(dsItem)
 
-        let trafficItem = NSMenuItem(title: "設定流量查詢連結…", action: #selector(menuOpenTrafficSettings), keyEquivalent: "")
+        let trafficItem = NSMenuItem(title: L("設定流量查詢連結…", "设置流量查询链接…", "Configure Traffic Link…"), action: #selector(menuOpenTrafficSettings), keyEquivalent: "")
         trafficItem.target = self
         menu.addItem(trafficItem)
 
         menu.addItem(.separator())
 
-        let refreshItem = NSMenuItem(title: "立即重新整理全部", action: #selector(menuRefreshAll), keyEquivalent: "r")
+        let refreshItem = NSMenuItem(title: L("立即重新整理全部", "立即刷新全部", "Refresh All"), action: #selector(menuRefreshAll), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
 
-        let settingsItem = NSMenuItem(title: "偏好設定與資料來源…", action: #selector(menuOpenSettings), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: L("偏好設定與資料來源…", "偏好设置与数据来源…", "Settings & Data Sources…"), action: #selector(menuOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        let updateTitle = state.updater.hasUpdateAvailable ? "發現新版本可用 · 點此更新…" : "檢查線上更新…"
+        let updateTitle = state.updater.hasUpdateAvailable
+            ? L("發現新版本可用 · 點此更新…", "发现新版本可用 · 点击更新…", "Update Available · Click to Update…")
+            : L("檢查線上更新…", "检查在线更新…", "Check for Updates…")
         let updateItem = NSMenuItem(title: updateTitle, action: #selector(menuOpenUpdate), keyEquivalent: "")
         updateItem.target = self
         menu.addItem(updateItem)
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "結束 AI 額度", action: #selector(menuQuit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: L("結束 AI 額度", "退出 AI 额度", "Quit AI Quota"), action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
     }
@@ -249,6 +256,20 @@ final class WindowCoordinator: NSObject {
         }
     }
 
+    private func refreshLocalizedWindows() {
+        statusItem?.button?.toolTip = L("AI 額度", "AI 额度", "AI Quota")
+        galleryWindow?.title = L("添加小工具", "添加小组件", "Add Widget")
+        summaryWindow?.title = L("AI 用量匯總", "AI 用量汇总", "AI Usage Summary")
+        settingsWindow?.title = L("AI 額度 · 偏好設定", "AI 额度 · 偏好设置", "AI Quota · Settings")
+        if editBannerWindow != nil {
+            hideEditBanner()
+            if state.isEditMode { showEditBanner() }
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshLargeWidgetHeights()
+        }
+    }
+
     func otherWidgetFrames(excluding id: UUID) -> [CGRect] {
         widgetWindows.compactMap { (key, win) in
             key == id ? nil : win.frame
@@ -283,10 +304,12 @@ final class WindowCoordinator: NSObject {
         let bannerView = HStack(spacing: 12) {
             Image(systemName: "square.grid.2x2")
                 .foregroundColor(.white.opacity(0.8))
-            Text("編輯模式：拖曳調整位置（按住 ⌥ 取消磁吸），點左上「−」移除，按 Esc 退出")
+            Text(L("編輯模式：拖曳調整位置（按住 ⌥ 取消磁吸），點左上「−」移除，按 Esc 退出",
+                   "编辑模式：拖拽调整位置（按住 ⌥ 取消磁吸），点左上「−」移除，按 Esc 退出",
+                   "Edit Mode: Drag to move (hold ⌥ to unsnap), click “−” to remove, press Esc to exit"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(.white)
-            Button("完成") { [weak self] in
+            Button(L("完成", "完成", "Done")) { [weak self] in
                 self?.state.setEditMode(false)
             }
             .buttonStyle(.borderedProminent)
@@ -360,7 +383,7 @@ final class WindowCoordinator: NSObject {
             return
         }
         let win = makeUtilityWindow(
-            title: "添加小工具",
+            title: L("添加小工具", "添加小组件", "Add Widget"),
             size: NSSize(width: 820, height: 590),
             rootView: WidgetGalleryView(state: state)
         )
@@ -379,7 +402,7 @@ final class WindowCoordinator: NSObject {
             return
         }
         let win = makeUtilityWindow(
-            title: "AI 用量匯總",
+            title: L("AI 用量匯總", "AI 用量汇总", "AI Usage Summary"),
             size: NSSize(width: 960, height: 680),
             rootView: UsageSummaryView(state: state, initialTab: tab, initialRange: range)
         )
@@ -416,7 +439,7 @@ final class WindowCoordinator: NSObject {
             backing: .buffered,
             defer: false
         )
-        win.title = "AI 額度 · 偏好設定"
+        win.title = L("AI 額度 · 偏好設定", "AI 额度 · 偏好设置", "AI Quota · Settings")
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(red: 0.063, green: 0.063, blue: 0.078, alpha: 1.0)
         win.isReleasedWhenClosed = false

@@ -51,7 +51,7 @@ struct UsageSummaryView: View {
         HStack(spacing: 14) {
             HStack(spacing: 8) {
                 ProviderIconView(provider: .overview, size: 22)
-                Text("AI 用量匯總")
+                Text(L("AI 用量匯總", "AI 用量汇总", "AI Usage Summary"))
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(HUDTheme.textPrimary)
             }
@@ -110,7 +110,7 @@ struct UsageSummaryView: View {
                     Image(systemName: includeCache ? "checkmark.square.fill" : "square")
                         .font(.system(size: 11))
                         .foregroundColor(includeCache ? ProviderKind.overview.brandColor : HUDTheme.textMuted)
-                    Text(includeCache ? "含快取讀取" : "不含快取讀取")
+                    Text(includeCache ? L("含快取讀取", "含缓存读取", "Incl. Cache") : L("不含快取讀取", "不含缓存读取", "Excl. Cache"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundColor(HUDTheme.textPrimary)
                 }
@@ -132,7 +132,7 @@ struct UsageSummaryView: View {
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("重新掃描本機紀錄")
+            .help(L("重新掃描本機紀錄", "重新扫描本地记录", "Rescan local logs"))
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -159,11 +159,11 @@ struct UsageSummaryView: View {
                     HStack {
                         Image(systemName: "calendar")
                             .foregroundColor(ProviderKind.overview.brandColor)
-                        Text("目前篩選單日：\(dayKey)")
+                        Text(L("目前篩選單日：\(dayKey)", "当前筛选单日：\(dayKey)", "Filtered day: \(dayKey)"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(HUDTheme.textPrimary)
                         Spacer()
-                        Button("清除單日篩選") { selectedHeatmapDay = nil }
+                        Button(L("清除單日篩選", "清除单日筛选", "Clear Filter")) { selectedHeatmapDay = nil }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                     }
@@ -175,11 +175,12 @@ struct UsageSummaryView: View {
                 }
 
                 // 4 KPI Cards
+                let rangeDesc = L("近 \(timeRange.label)", "近 \(timeRange.label)", "Last \(timeRange.label)")
                 HStack(spacing: 12) {
-                    kpiCard(title: "總 Token", value: Formatters.tokens(grandTotal), sub: includeCache ? "包含快取讀取" : "不含快取讀取")
-                    kpiCard(title: "會話數", value: "\(matchingSessions.count)", sub: selectedHeatmapDay ?? "近 \(timeRange.label)")
-                    kpiCard(title: "日均 Token", value: Formatters.tokens(dailyAvg), sub: "平均每日消耗")
-                    kpiCard(title: "最常用模型", value: topModel, sub: models.first.map { Formatters.tokens($0.tokens(includeCacheRead: includeCache)) } ?? "尚無紀錄")
+                    kpiCard(title: L("總 Token", "总 Token", "Total Tokens"), value: Formatters.tokens(grandTotal), sub: includeCache ? L("包含快取讀取", "包含缓存读取", "Incl. cache read") : L("不含快取讀取", "不含缓存读取", "Excl. cache read"))
+                    kpiCard(title: L("會話數", "会话数", "Sessions"), value: "\(matchingSessions.count)", sub: selectedHeatmapDay ?? rangeDesc)
+                    kpiCard(title: L("日均 Token", "日均 Token", "Daily Avg"), value: Formatters.tokens(dailyAvg), sub: L("平均每日消耗", "平均每日消耗", "Average per day"))
+                    kpiCard(title: L("最常用模型", "最常用模型", "Top Model"), value: topModel, sub: models.first.map { Formatters.tokens($0.tokens(includeCacheRead: includeCache)) } ?? L("尚無紀錄", "暂无记录", "No records"))
                 }
 
                 if state.deepSeekSnapshot.isConfigured, state.deepSeekSnapshot.accountID == state.settings.activeDeepSeekAccount?.id {
@@ -195,7 +196,7 @@ struct UsageSummaryView: View {
                 // 各家堆疊柱狀圖
                 StackedUsageChartCard(
                     series: state.stackedDailySeries(since: range.start, until: range.end, includeCacheRead: includeCache),
-                    rangeLabel: selectedHeatmapDay ?? "近 \(timeRange.label)"
+                    rangeLabel: selectedHeatmapDay ?? rangeDesc
                 )
 
                 // 各家占比 & 各模型占比
@@ -215,9 +216,9 @@ struct UsageSummaryView: View {
         HStack(spacing: 14) {
             ProviderIconView(provider: .deepseek, size: 24)
             VStack(alignment: .leading, spacing: 4) {
-                Text(snapshot.accountName == "DeepSeek" ? "DeepSeek 帳戶" : "DeepSeek · \(snapshot.accountName)").font(.headline)
+                Text(snapshot.accountName == "DeepSeek" ? L("DeepSeek 帳戶", "DeepSeek 账户", "DeepSeek Account") : "DeepSeek · \(snapshot.accountName)").font(.headline)
                 if let updated = snapshot.updatedAt {
-                    Text("\(snapshot.isStale ? "上次成功查詢" : "更新於") \(Formatters.dateTimeFormatter.string(from: updated))")
+                    Text("\(snapshot.isStale ? L("上次成功查詢", "上次成功查询", "Last fetched") : L("更新於", "更新于", "Updated")) \(Formatters.dateTimeFormatter.string(from: updated))")
                         .font(.caption).foregroundColor(HUDTheme.textSecondary)
                         .help(snapshot.errorMessage ?? "")
                 }
@@ -225,21 +226,21 @@ struct UsageSummaryView: View {
             Spacer()
             if snapshot.updatedAt != nil {
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text("充值  \(Formatters.currency(snapshot.toppedUpBalance, symbol: snapshot.currencySymbol))")
-                    Text("贈送  \(Formatters.currency(snapshot.grantedBalance, symbol: snapshot.currencySymbol))")
+                    Text("\(L("充值", "充值", "Top-up"))  \(Formatters.currency(snapshot.toppedUpBalance, symbol: snapshot.currencySymbol))")
+                    Text("\(L("贈送", "赠送", "Granted"))  \(Formatters.currency(snapshot.grantedBalance, symbol: snapshot.currencySymbol))")
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundColor(HUDTheme.textSecondary)
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text("可用餘額  \(Formatters.currency(snapshot.totalBalance, symbol: snapshot.currencySymbol))")
+                    Text("\(L("可用餘額", "可用余额", "Balance"))  \(Formatters.currency(snapshot.totalBalance, symbol: snapshot.currencySymbol))")
                         .font(.headline.monospacedDigit())
                         .foregroundColor(snapshot.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
-                    Text("近 30 天估算花費  \(Formatters.currency(snapshot.spend30d, symbol: snapshot.currencySymbol))")
+                    Text("\(L("近 30 天估算花費", "近 30 天估算花费", "Est. 30d Spend"))  \(Formatters.currency(snapshot.spend30d, symbol: snapshot.currencySymbol))")
                         .font(.caption.monospacedDigit())
                         .foregroundColor(HUDTheme.textSecondary)
                 }
             } else {
-                Text(snapshot.errorMessage ?? "正在查詢餘額…").font(.caption).foregroundColor(HUDTheme.textSecondary)
+                Text(snapshot.errorMessage ?? L("正在查詢餘額…", "正在查询余额…", "Fetching balance…")).font(.caption).foregroundColor(HUDTheme.textSecondary)
             }
         }
         .padding(14)
@@ -272,7 +273,7 @@ struct UsageSummaryView: View {
 
     private func providerShareCard(provTotals: [(ProviderKind, Int64)], grandTotal: Int64) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("各家占比")
+            Text(L("各家占比", "各家占比", "By Provider"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(HUDTheme.textPrimary)
 
@@ -311,7 +312,7 @@ struct UsageSummaryView: View {
     private func modelShareCard(models: [ModelUsageBreakdown], grandTotal: Int64) -> some View {
         let top5 = Array(models.prefix(5))
         return VStack(alignment: .leading, spacing: 10) {
-            Text("各模型占比")
+            Text(L("各模型占比", "各模型占比", "By Model"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(HUDTheme.textPrimary)
 
@@ -324,7 +325,7 @@ struct UsageSummaryView: View {
             )
 
             if top5.isEmpty {
-                Text("此期間尚無模型用量紀錄")
+                Text(L("此期間尚無模型用量紀錄", "此期间暂无模型用量记录", "No model usage in this period"))
                     .font(.system(size: 11.5))
                     .foregroundColor(HUDTheme.textMuted)
             } else {
@@ -360,24 +361,24 @@ struct UsageSummaryView: View {
 
     private func modelRankingTable(models: [ModelUsageBreakdown], grandTotal: Int64) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("模型排行")
+            Text(L("模型排行", "模型排行", "Model Ranking"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(HUDTheme.textPrimary)
 
             if models.isEmpty {
-                Text("此範圍內沒有 Token 紀錄")
+                Text(L("此範圍內沒有 Token 紀錄", "此范围内没有 Token 记录", "No token records in this range"))
                     .font(.system(size: 12))
                     .foregroundColor(HUDTheme.textMuted)
                     .padding(.vertical, 12)
             } else {
                 HStack {
-                    Text("模型").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("來源").frame(width: 84, alignment: .leading)
-                    Text("輸入").frame(width: 74, alignment: .trailing)
-                    Text("快取讀取").frame(width: 82, alignment: .trailing)
-                    Text("輸出").frame(width: 74, alignment: .trailing)
-                    Text("合計").frame(width: 82, alignment: .trailing)
-                    Text("占比").frame(width: 90, alignment: .trailing)
+                    Text(L("模型", "模型", "Model")).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(L("來源", "来源", "Source")).frame(width: 84, alignment: .leading)
+                    Text(L("輸入", "输入", "Input")).frame(width: 74, alignment: .trailing)
+                    Text(L("快取讀取", "缓存读取", "Cache Read")).frame(width: 82, alignment: .trailing)
+                    Text(L("輸出", "输出", "Output")).frame(width: 74, alignment: .trailing)
+                    Text(L("合計", "合计", "Total")).frame(width: 82, alignment: .trailing)
+                    Text(L("占比", "占比", "Share")).frame(width: 90, alignment: .trailing)
                 }
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundColor(HUDTheme.textMuted)
@@ -458,7 +459,7 @@ struct UsageSummaryView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 12))
                         .foregroundColor(HUDTheme.textMuted)
-                    TextField("搜尋會話標題、工作區或模型…", text: $searchQuery)
+                    TextField(L("搜尋會話標題、工作區或模型…", "搜索会话标题、工作区或模型…", "Search title, workspace, or model…"), text: $searchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                 }
@@ -470,7 +471,7 @@ struct UsageSummaryView: View {
                 .frame(maxWidth: 320)
 
                 HStack(spacing: 4) {
-                    filterChip("全部", active: sessionProviderFilter == nil) { sessionProviderFilter = nil }
+                    filterChip(L("全部", "全部", "All"), active: sessionProviderFilter == nil) { sessionProviderFilter = nil }
                     ForEach(ProviderKind.aiProviders) { p in
                         filterChip(p.shortName, active: sessionProviderFilter == p, color: p.brandColor) {
                             sessionProviderFilter = p
@@ -510,8 +511,8 @@ struct UsageSummaryView: View {
                     LazyVStack(spacing: 6) {
                         if list.isEmpty {
                             Text(sessionProviderFilter == .deepseek && searchQuery.isEmpty
-                                 ? "此期間沒有 DeepSeek Harness 的本機會話用量"
-                                 : "找不到符合條件的會話")
+                                 ? L("此期間沒有 DeepSeek Harness 的本機會話用量", "此期间没有 DeepSeek Harness 的本地会话用量", "No local DeepSeek Harness sessions in this period")
+                                 : L("找不到符合條件的會話", "找不到符合条件的会话", "No matching sessions found"))
                                 .font(.system(size: 12.5))
                                 .foregroundColor(HUDTheme.textMuted)
                                 .padding(.top, 40)
@@ -574,7 +575,7 @@ struct UsageSummaryView: View {
                 } else {
                     VStack {
                         Spacer()
-                        Text("選擇左側任一會話以檢視詳情")
+                        Text(L("選擇左側任一會話以檢視詳情", "选择左侧任一会话以查看详情", "Select a session to inspect details"))
                             .font(.system(size: 12.5))
                             .foregroundColor(HUDTheme.textMuted)
                         Spacer()
@@ -608,27 +609,27 @@ struct UsageSummaryView: View {
                 Divider().background(HUDTheme.subtleDivider)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    metaRow("工作區", sess.workspace.isEmpty ? "—" : sess.workspace)
-                    metaRow("開始時間", Formatters.dateTimeFormatter.string(from: sess.startedAt))
-                    metaRow("最近活動", Formatters.dateTimeFormatter.string(from: sess.lastActivityAt))
-                    metaRow("對話輪次", "\(sess.messageCount) 次模型回應")
+                    metaRow(L("工作區", "工作区", "Workspace"), sess.workspace.isEmpty ? "—" : sess.workspace)
+                    metaRow(L("開始時間", "开始时间", "Started"), Formatters.dateTimeFormatter.string(from: sess.startedAt))
+                    metaRow(L("最近活動", "最近活动", "Last Active"), Formatters.dateTimeFormatter.string(from: sess.lastActivityAt))
+                    metaRow(L("對話輪次", "对话轮次", "Turns"), L("\(sess.messageCount) 次模型回應", "\(sess.messageCount) 次模型回复", "\(sess.messageCount) responses"))
                 }
 
                 Divider().background(HUDTheme.subtleDivider)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Token 拆解")
+                    Text(L("Token 拆解", "Token 拆解", "Token Breakdown"))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(HUDTheme.textSecondary)
 
-                    tokenRow("輸入（Input）", sess.inputTokens, total: allWithCache, color: sess.provider.brandColor)
-                    tokenRow("快取建立（Cache Write）", sess.cacheCreationTokens, total: allWithCache, color: sess.provider.brandColor.opacity(0.75))
-                    tokenRow("快取讀取（Cache Read）", sess.cacheReadTokens, total: allWithCache, color: Color.white.opacity(0.35))
-                    tokenRow("輸出（Output）", sess.outputTokens, total: allWithCache, color: Color.white.opacity(0.8))
+                    tokenRow(L("輸入（Input）", "输入（Input）", "Input"), sess.inputTokens, total: allWithCache, color: sess.provider.brandColor)
+                    tokenRow(L("快取建立（Cache Write）", "缓存写入（Cache Write）", "Cache Write"), sess.cacheCreationTokens, total: allWithCache, color: sess.provider.brandColor.opacity(0.75))
+                    tokenRow(L("快取讀取（Cache Read）", "缓存读取（Cache Read）", "Cache Read"), sess.cacheReadTokens, total: allWithCache, color: Color.white.opacity(0.35))
+                    tokenRow(L("輸出（Output）", "输出（Output）", "Output"), sess.outputTokens, total: allWithCache, color: Color.white.opacity(0.8))
 
                     Divider().background(HUDTheme.subtleDivider)
                     HStack {
-                        Text(includeCache ? "總計（含快取讀取）" : "總計（不含快取讀取）")
+                        Text(includeCache ? L("總計（含快取讀取）", "总计（含缓存读取）", "Total (incl. cache)") : L("總計（不含快取讀取）", "总计（不含缓存读取）", "Total (excl. cache)"))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(HUDTheme.textPrimary)
                         Spacer()
@@ -724,21 +725,21 @@ private struct YearHeatmapCard: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("近一年使用熱力圖")
+                Text(L("近一年使用熱力圖", "近一年使用热力图", "Yearly Activity Heatmap"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(HUDTheme.textPrimary)
-                Text("點擊任一天可單獨篩選當日數據")
+                Text(L("點擊任一天可單獨篩選當日數據", "点击任一天可单独筛选当日数据", "Click any day to filter"))
                     .font(.system(size: 10.5))
                     .foregroundColor(HUDTheme.textMuted)
                 Spacer()
                 HStack(spacing: 4) {
-                    Text("少").font(.system(size: 9.5)).foregroundColor(HUDTheme.textMuted)
+                    Text(L("少", "少", "Less")).font(.system(size: 9.5)).foregroundColor(HUDTheme.textMuted)
                     ForEach([0.0, 0.22, 0.45, 0.72, 1.0], id: \.self) { lv in
                         RoundedRectangle(cornerRadius: 2)
                             .fill(cellColor(level: lv))
                             .frame(width: 10, height: 10)
                     }
-                    Text("多").font(.system(size: 9.5)).foregroundColor(HUDTheme.textMuted)
+                    Text(L("多", "多", "More")).font(.system(size: 9.5)).foregroundColor(HUDTheme.textMuted)
                 }
             }
 
@@ -803,7 +804,7 @@ private struct StackedUsageChartCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("每日各家堆疊用量（\(rangeLabel)）")
+                Text(L("每日各家堆疊用量（\(rangeLabel)）", "每日各家堆叠用量（\(rangeLabel)）", "Daily Stacked Usage (\(rangeLabel))"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(HUDTheme.textPrimary)
                 Spacer()

@@ -42,7 +42,7 @@ struct ProviderDetailPopover: View {
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help("立即重新整理")
+                .help(L("立即重新整理", "立即刷新", "Refresh Now"))
             }
 
             Divider().background(HUDTheme.subtleDivider)
@@ -68,13 +68,13 @@ struct ProviderDetailPopover: View {
 
             HStack {
                 if provider.isAIProvider {
-                    Button("開啟用量匯總") { onOpenSummary() }
+                    Button(L("開啟用量匯總", "打开用量汇总", "Usage Summary")) { onOpenSummary() }
                         .buttonStyle(.borderedProminent)
                         .tint(provider.brandColor)
                         .controlSize(.small)
                 }
                 Spacer()
-                Button("偏好設定…") { onOpenSettings() }
+                Button(L("偏好設定…", "偏好设置…", "Settings…")) { onOpenSettings() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             }
@@ -108,14 +108,14 @@ struct ProviderDetailPopover: View {
 
         if ds.isConfigured {
             HStack(spacing: 10) {
-                detailStatBox("可用總餘額", Formatters.currency(ds.totalBalance, symbol: sym))
-                detailStatBox("充值餘額", Formatters.currency(ds.toppedUpBalance, symbol: sym))
-                detailStatBox("贈送餘額", Formatters.currency(ds.grantedBalance, symbol: sym))
+                detailStatBox(L("可用總餘額", "可用总余额", "Total Balance"), Formatters.currency(ds.totalBalance, symbol: sym))
+                detailStatBox(L("充值餘額", "充值余额", "Topped-up"), Formatters.currency(ds.toppedUpBalance, symbol: sym))
+                detailStatBox(L("贈送餘額", "赠送余额", "Granted"), Formatters.currency(ds.grantedBalance, symbol: sym))
             }
             HStack(spacing: 10) {
-                detailStatBox("今日花費", Formatters.currency(ds.todaySpend, symbol: sym))
-                detailStatBox("近 7 天", Formatters.currency(ds.spend7d, symbol: sym))
-                detailStatBox("近 30 天", Formatters.currency(ds.spend30d, symbol: sym))
+                detailStatBox(L("今日花費", "今日花费", "Today"), Formatters.currency(ds.todaySpend, symbol: sym))
+                detailStatBox(L("近 7 天", "近 7 天", "7d Spend"), Formatters.currency(ds.spend7d, symbol: sym))
+                detailStatBox(L("近 30 天", "近 30 天", "30d Spend"), Formatters.currency(ds.spend30d, symbol: sym))
             }
             if let err = ds.errorMessage {
                 Text(err)
@@ -126,11 +126,11 @@ struct ProviderDetailPopover: View {
 
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text("DeepSeek API 金鑰（系統鑰匙圈加密）")
+                Text(L("DeepSeek API 金鑰（系統鑰匙圈加密）", "DeepSeek API 密钥（系统钥匙串加密）", "DeepSeek API Key (Keychain)"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(HUDTheme.textSecondary)
                 Spacer()
-                Button(showDeepSeekEditor ? "收合" : (ds.isConfigured ? "更新金鑰" : "設定金鑰")) {
+                Button(showDeepSeekEditor ? L("收合", "收起", "Hide") : (ds.isConfigured ? L("更新金鑰", "更新密钥", "Update Key") : L("設定金鑰", "设置密钥", "Set Key"))) {
                     showDeepSeekEditor.toggle()
                 }
                 .buttonStyle(.plain)
@@ -139,17 +139,17 @@ struct ProviderDetailPopover: View {
             }
 
             if showDeepSeekEditor {
-                TextField("帳號名稱（選填，如：DeepSeek 主力）", text: $dsName)
+                TextField(L("帳號名稱（選填，如：DeepSeek 主力）", "账号名称（选填，如：DeepSeek 主力）", "Account name (optional)"), text: $dsName)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11.5))
-                SecureField("貼上 API Key (sk-...)", text: $dsKey)
+                SecureField(L("貼上 API Key (sk-...)", "粘贴 API Key (sk-...)", "Paste API Key (sk-...)"), text: $dsKey)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11.5))
                 HStack {
-                    TextField("滿格基準金額（選填，如 100）", text: $dsRefTank)
+                    TextField(L("滿格基準金額（選填，如 100）", "满格基准金额（选填，如 100）", "Full bar ref (optional, e.g. 100)"), text: $dsRefTank)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11))
-                    Button("儲存並查詢") {
+                    Button(L("儲存並查詢", "保存并查询", "Save & Fetch")) {
                         let id = state.settings.activeDeepSeekAccount?.id ?? UUID()
                         let ref = Double(dsRefTank.trimmingCharacters(in: .whitespaces))
                         let alert = Double(dsAlert.trimmingCharacters(in: .whitespaces)) ?? 10.0
@@ -181,11 +181,11 @@ struct ProviderDetailPopover: View {
         if g.isAvailable {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("每週共用額度（\(g.planName)）")
+                    Text(L("每週共用額度（\(g.planName)）", "每周共用额度（\(g.planName)）", "Shared Weekly Quota (\(g.planName))"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(HUDTheme.textSecondary)
                     Spacer()
-                    Text("純本機快取（免聯網）")
+                    Text(L("純本機快取（免聯網）", "纯本地缓存（免联网）", "Local Cache (Offline)"))
                         .font(.system(size: 9.5))
                         .foregroundColor(HUDTheme.textMuted)
                 }
@@ -205,7 +205,7 @@ struct ProviderDetailPopover: View {
                             .font(.system(size: 9.5))
                             .foregroundColor(HUDTheme.textMuted)
                         Spacer()
-                        if let est = g.depletionEstimate {
+                        if let est = Formatters.estimateDepletion(usedPercent: g.percentUsed, windowMinutes: 10080, resetsAt: g.nextResetAt) ?? g.depletionEstimate {
                             Text(est)
                                 .font(.system(size: 9.5))
                                 .foregroundColor(HUDTheme.textSecondary)
@@ -216,19 +216,19 @@ struct ProviderDetailPopover: View {
 
             HStack(spacing: 10) {
                 if g.hasActiveTrialCredits, let rem = g.trialCreditsRemainingCents {
-                    detailStatBox("加贈剩餘", usd(rem))
+                    detailStatBox(L("加贈剩餘", "赠送剩余", "Bonus Left"), usd(rem))
                 } else if g.prepaidBalanceCents > 0 {
-                    detailStatBox("預付餘額", usd(g.prepaidBalanceCents))
+                    detailStatBox(L("預付餘額", "预付余额", "Prepaid"), usd(g.prepaidBalanceCents))
                 } else {
-                    detailStatBox("今日互動", "\(g.todayMessages) 則")
+                    detailStatBox(L("今日互動", "今日互动", "Today"), L("\(g.todayMessages) 則", "\(g.todayMessages) 条", "\(g.todayMessages)"))
                 }
-                detailStatBox("近 7 天互動", "\(g.messages7d) 則")
-                detailStatBox("活躍 Bot", "\(g.activeAgents7dCount) / \(g.totalAgentsCount)")
+                detailStatBox(L("近 7 天互動", "近 7 天互动", "7d Msgs"), L("\(g.messages7d) 則", "\(g.messages7d) 条", "\(g.messages7d)"))
+                detailStatBox(L("活躍 Bot", "活跃 Bot", "Active Bots"), "\(g.activeAgents7dCount) / \(g.totalAgentsCount)")
             }
 
             if !g.topAgents.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("近 7 天活躍 Bot")
+                    Text(L("近 7 天活躍 Bot", "近 7 天活跃 Bot", "Active Bots (7d)"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(HUDTheme.textSecondary)
                     ForEach(g.topAgents.prefix(5)) { bot in
@@ -238,7 +238,7 @@ struct ProviderDetailPopover: View {
                                 .foregroundColor(HUDTheme.textPrimary)
                                 .lineLimit(1)
                             Spacer()
-                            Text("\(bot.recentMessages7d) 則")
+                            Text(L("\(bot.recentMessages7d) 則", "\(bot.recentMessages7d) 条", "\(bot.recentMessages7d)"))
                                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
                                 .foregroundColor(HUDTheme.textSecondary)
                         }
@@ -246,7 +246,7 @@ struct ProviderDetailPopover: View {
                 }
             }
         } else {
-            Text(g.statusNote ?? "尚未偵測到 Grok Bot 本機額度快取，請先開啟 Grok Bot 桌面版登入一次。")
+            Text(g.statusNote ?? L("尚未偵測到 Grok Bot 本機額度快取，請先開啟 Grok Bot 桌面版登入一次。", "尚未检测到 Grok Bot 本地额度缓存，请先打开 Grok Bot 桌面版登录一次。", "No local Grok Bot cache found. Launch and sign into Grok Bot once."))
                 .font(.system(size: 11))
                 .foregroundColor(HUDTheme.textSecondary)
                 .padding(10)
@@ -268,11 +268,11 @@ struct ProviderDetailPopover: View {
             if !agq.items.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
-                        Text("模型剩餘額度")
+                        Text(L("模型剩餘額度", "模型剩余额度", "Remaining Model Quotas"))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(HUDTheme.textSecondary)
                         Spacer()
-                        Text(agq.sourceNote)
+                        Text(L10n.localizedSourceNote(agq.sourceNote))
                             .font(.system(size: 9.5))
                             .foregroundColor(HUDTheme.textMuted)
                     }
@@ -283,7 +283,7 @@ struct ProviderDetailPopover: View {
                                 .foregroundColor(item.group == "Gemini" ? ProviderKind.antigravity.brandColor : ProviderKind.claude.brandColor)
                                 .frame(width: 78, alignment: .leading)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(item.label)
+                                Text(L10n.localizedWindowLabel(item.label))
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundColor(HUDTheme.textPrimary)
                                 if let reset = item.resetsAt {
@@ -302,10 +302,10 @@ struct ProviderDetailPopover: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("取得 Gemini 與 Claude／GPT 四項剩餘額度")
+                    Text(L("取得 Gemini 與 Claude／GPT 四項剩餘額度", "获取 Gemini 与 Claude／GPT 四项剩余额度", "Enable 4 Model Quotas via Official CLI"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(HUDTheme.textPrimary)
-                    Text("Antigravity 透過官方 CLI 指令 agy usage --json 提供模型限額查詢。在終端機安裝並登入後，小工具即自動顯示四項剩餘比例與重置倒數：")
+                    Text(L("Antigravity 透過官方 CLI 指令 agy usage --json 提供模型限額查詢。在終端機安裝並登入後，小工具即自動顯示四項剩餘比例與重置倒數：", "Antigravity 通过官方 CLI 命令 agy usage --json 提供模型限额查询。在终端安装并登录后，小组件即自动显示四项剩余比例与重置倒计时：", "Install and sign in to the official Antigravity CLI to display Gemini and Claude/GPT remaining quotas:"))
                         .font(.system(size: 10.5))
                         .foregroundColor(HUDTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -316,7 +316,7 @@ struct ProviderDetailPopover: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer()
-                        Button("複製") {
+                        Button(L("複製", "复制", "Copy")) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString("curl -fsSL https://antigravity.google/cli/install.sh | bash", forType: .string)
                         }
@@ -331,7 +331,7 @@ struct ProviderDetailPopover: View {
         }
 
         if kind == .claude && !state.isClaudeDesktopRunning {
-            Text("Claude 桌面版目前未執行，依安全規矩已停止所有檔案與官方額度讀取；重新啟動 Claude 後會自動恢復。")
+            Text(L("Claude 桌面版目前未執行，依安全規矩已停止所有檔案與官方額度讀取；重新啟動 Claude 後會自動恢復。", "Claude 桌面版当前未运行，按安全规则已停止所有文件与官方额度读取；重新启动 Claude 后会自动恢复。", "Claude Desktop is closed. All local & API reads are paused and frozen until Claude reopens."))
                 .font(.system(size: 11))
                 .foregroundColor(HUDTheme.textSecondary)
                 .padding(10)
@@ -342,18 +342,18 @@ struct ProviderDetailPopover: View {
         if let quota, !quota.windows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("額度狀態")
+                    Text(L("額度狀態", "额度状态", "Quota Status"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(HUDTheme.textSecondary)
                     Spacer()
-                    Text(quota.sourceNote)
+                    Text(L10n.localizedSourceNote(quota.sourceNote))
                         .font(.system(size: 9.5))
                         .foregroundColor(HUDTheme.textMuted)
                 }
                 ForEach(quota.windows) { w in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
-                            Text(w.label)
+                            Text(L10n.localizedWindowLabel(w.label))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundColor(HUDTheme.textPrimary)
                             Spacer()
@@ -367,7 +367,7 @@ struct ProviderDetailPopover: View {
                                 .font(.system(size: 9.5))
                                 .foregroundColor(HUDTheme.textMuted)
                             Spacer()
-                            if let est = w.depletionEstimate {
+                            if let est = L10n.localizedDepletion(w) {
                                 Text(est)
                                     .font(.system(size: 9.5))
                                     .foregroundColor(HUDTheme.textSecondary)
@@ -379,14 +379,14 @@ struct ProviderDetailPopover: View {
         }
 
         HStack(spacing: 10) {
-            detailStatBox("今日 Token", Formatters.tokens(tokToday))
-            detailStatBox("近 7 天 Token", Formatters.tokens(tok7d))
-            detailStatBox("近 7 天會話", "\(state.recentSessionCount(for: kind, days: 7))")
+            detailStatBox(L("今日 Token", "今日 Token", "Today"), Formatters.tokens(tokToday))
+            detailStatBox(L("近 7 天 Token", "近 7 天 Token", "7d Tokens"), Formatters.tokens(tok7d))
+            detailStatBox(L("近 7 天會話", "近 7 天会话", "7d Chats"), "\(state.recentSessionCount(for: kind, days: 7))")
         }
 
         if !models.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
-                Text("近 7 天主力模型")
+                Text(L("近 7 天主力模型", "近 7 天主力模型", "Top Models (7d)"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(HUDTheme.textSecondary)
                 ForEach(models.prefix(4)) { m in
@@ -411,9 +411,9 @@ struct ProviderDetailPopover: View {
 
         if t.isConfigured {
             HStack(spacing: 10) {
-                detailStatBox("已用流量", Formatters.dataGB(t.totalUsedGB))
-                detailStatBox("eSIM 狀態", t.eSimStatusLabel)
-                detailStatBox("剩餘效期", t.remainingDays.map { "\($0) 天" } ?? "—")
+                detailStatBox(L("已用流量", "已用流量", "Data Used"), Formatters.dataGB(t.totalUsedGB))
+                detailStatBox(L("eSIM 狀態", "eSIM 状态", "eSIM Status"), L10n.localizedTrafficStatus(t.eSimStatusLabel))
+                detailStatBox(L("剩餘效期", "剩余有效期", "Validity"), t.remainingDays.map { L("\($0) 天", "\($0) 天", "\($0)d") } ?? "—")
             }
 
             if let err = t.errorMessage {
@@ -424,7 +424,7 @@ struct ProviderDetailPopover: View {
 
             if !t.details.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("各地區／每日明細")
+                    Text(L("各地區／每日明細", "各地区／每日明细", "Daily Breakdown"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(HUDTheme.textSecondary)
                     ForEach(t.details.prefix(6)) { row in
@@ -449,11 +449,11 @@ struct ProviderDetailPopover: View {
         // 快速編輯查詢連結
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text("流量查詢連結")
+                Text(L("流量查詢連結", "流量查询链接", "Usage Query URL"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(HUDTheme.textSecondary)
                 Spacer()
-                Button(showTrafficEditor ? "收合" : "編輯連結") {
+                Button(showTrafficEditor ? L("收合", "收起", "Hide") : L("編輯連結", "编辑链接", "Edit URL")) {
                     showTrafficEditor.toggle()
                 }
                 .buttonStyle(.plain)
@@ -462,17 +462,17 @@ struct ProviderDetailPopover: View {
             }
 
             if showTrafficEditor {
-                TextField("名稱（例如：中國漫遊 eSIM）", text: $editName)
+                TextField(L("名稱（例如：中國漫遊 eSIM）", "名称（例如：中国漫游 eSIM）", "Label (e.g. Travel eSIM)"), text: $editName)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11.5))
-                TextField("貼上查詢連結 (https://flow-consumer-center.billionconnect.com/...)", text: $editURL)
+                TextField(L("貼上查詢連結 (https://flow-consumer-center.billionconnect.com/...)", "粘贴查询链接 (https://flow-consumer-center.billionconnect.com/...)", "Paste usage URL (https://...)"), text: $editURL)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11))
                 HStack {
-                    TextField("套餐總流量上限 GB（選填）", text: $editLimitText)
+                    TextField(L("套餐總流量上限 GB（選填）", "套餐总流量上限 GB（选填）", "Plan cap GB (optional)"), text: $editLimitText)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11))
-                    Button("儲存並查詢") {
+                    Button(L("儲存並查詢", "保存并查询", "Save & Fetch")) {
                         let existingId = state.settings.activeTrafficLink?.id ?? UUID()
                         let limit = Double(editLimitText.trimmingCharacters(in: .whitespaces))
                         let cfg = TrafficLinkConfig(

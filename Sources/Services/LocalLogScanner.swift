@@ -406,7 +406,7 @@ final class LocalLogScanner {
 
         let ageSec = Date().timeIntervalSince(observedAt)
         let isStale = ageSec > 3 * 3600
-        let reason = isStale ? "桌面版紀錄（\(Formatters.relativeTime(observedAt))）" : nil
+        let reason = isStale ? L("桌面版紀錄（\(Formatters.relativeTime(observedAt))）", "桌面版记录（\(Formatters.relativeTime(observedAt))）", "Desktop cache (\(Formatters.relativeTime(observedAt)))") : nil
 
         return ProviderQuotaSnapshot(
             provider: .claude,
@@ -415,7 +415,7 @@ final class LocalLogScanner {
             updatedAt: observedAt,
             isStale: isStale,
             staleReason: reason,
-            sourceNote: "Claude 桌面版 plan-usage-history.json（本機唯讀）"
+            sourceNote: L("Claude 桌面版 plan-usage-history.json（本機唯讀）", "Claude 桌面版 plan-usage-history.json（本地只读）", "Claude Desktop Cache (Read-only)")
         )
     }
 
@@ -641,7 +641,7 @@ final class LocalLogScanner {
         // 若最晚觀察時間超過 6 小時前，標註為上次會話紀錄
         let ageSec = Date().timeIntervalSince(observedAt)
         let isStale = ageSec > 6 * 3600
-        let reason = isStale ? "讀取自上次 Codex 會話紀錄（\(Formatters.relativeTime(observedAt))）" : nil
+        let reason = isStale ? L("讀取自上次 Codex 會話紀錄（\(Formatters.relativeTime(observedAt))）", "读取自上次 Codex 会话记录（\(Formatters.relativeTime(observedAt))）", "From last Codex session (\(Formatters.relativeTime(observedAt)))") : nil
 
         return ProviderQuotaSnapshot(
             provider: .codex,
@@ -650,7 +650,7 @@ final class LocalLogScanner {
             updatedAt: observedAt,
             isStale: isStale,
             staleReason: reason,
-            sourceNote: "本機 ~/.codex/sessions 紀錄"
+            sourceNote: L("本機 ~/.codex/sessions 紀錄", "本地 ~/.codex/sessions 记录", "Local ~/.codex/sessions")
         )
     }
 

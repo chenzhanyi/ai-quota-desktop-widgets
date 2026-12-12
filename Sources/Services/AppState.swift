@@ -41,6 +41,7 @@ final class AppState: ObservableObject {
     /// 供 WindowCoordinator 同步桌面視窗的回呼（可指定新放置小工具的目標螢幕索引）
     var onWidgetsChanged: ((Int?) -> Void)?
     var onEditModeChanged: ((Bool) -> Void)?
+    var onLanguageChanged: (() -> Void)?
 
     private static var settingsFileURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -56,6 +57,7 @@ final class AppState: ObservableObject {
         } else {
             self.settings = Self.loadSettings()
         }
+        L10n.apply(self.settings.language)
         self.isClaudeDesktopRunning = Self.detectClaudeDesktopRunning()
         self.updaterCancellable = updater.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
@@ -158,6 +160,14 @@ final class AppState: ObservableObject {
                 await self?.refreshAll()
             }
         }
+    }
+
+    func setLanguage(_ newLanguage: AppLanguage) {
+        settings.language = newLanguage
+        L10n.apply(newLanguage)
+        saveSettings()
+        objectWillChange.send()
+        onLanguageChanged?()
     }
 
     func loadDemoData() {
@@ -311,7 +321,7 @@ final class AppState: ObservableObject {
             if !claudeQuota.windows.isEmpty {
                 var prev = claudeQuota
                 prev.isStale = true
-                prev.staleReason = "本機桌面版紀錄（Claude Code 登入已過期，重登可看重置倒數）"
+                prev.staleReason = L("本機桌面版紀錄（Claude Code 登入已過期，重登可看重置倒數）", "本地桌面版记录（Claude Code 登录已过期，重登可看重置倒计时）", "Local desktop cache (Claude Code login expired; re-login for reset countdown)")
                 self.claudeQuota = prev
             } else {
                 self.claudeQuota = ProviderQuotaSnapshot(provider: .claude, isStale: true, staleReason: msg)
@@ -333,8 +343,8 @@ final class AppState: ObservableObject {
         guard settings.allowTrafficFetch, let active = settings.activeTrafficLink, !active.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             var snap = TrafficSnapshot()
             snap.isConfigured = false
-            snap.linkName = "流量使用"
-            snap.eSimStatusLabel = "未設定連結"
+            snap.linkName = L("流量使用", "流量使用", "Traffic")
+            snap.eSimStatusLabel = L("未設定連結", "未设置链接", "No Link")
             self.trafficSnapshot = snap
             return
         }

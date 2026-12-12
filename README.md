@@ -6,7 +6,8 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20編譯-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.4.0-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.4.1-4D6BFE?style=flat-square)
+![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
 [下載最新 DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) · [功能總覽](#支援項目一覽) · [效果截圖](#效果截圖) · [快速安裝](#安裝方式) · [隱私與資料來源](#資料來源與隱私原則) · [更新日誌](CHANGELOG.md)
@@ -24,6 +25,7 @@
 - **原生桌面體驗**：純 SwiftUI + AppKit 打造，直接貼附在 macOS 桌面圖示層之上、常駐頂部選單列（無 Dock 圖示），支援雙螢幕指定放置、跨螢幕自由拖曳與 `16pt` 磁吸對齊（觸控板震動回饋）。
 - **液態玻璃＋分段方格美學**：預設採用原生 `.behindWindow` 深色毛玻璃（亮色桌布不染色、單一微光細框），亦可一鍵切換為純黑深色；全套卡片統一使用分段 LED 方格進度條（亦支援連續條），達 **85% 以上**自動轉警示紅。
 - **隱私優先、預設唯讀**：多數資料皆由本機紀錄與快取直接唯讀解析；DeepSeek API Key 加密存於 macOS 鑰匙圈；Claude 桌面版關閉即刻停止一切讀取並凍結變暗。
+- **三語即時切換（繁體中文／简体中文／English）**：內建完整多語言引擎，可於「偏好設定 → 介面語言」選擇跟隨系統或手動切換，全套小工具、彈窗、匯總、選單列與日期倒數即時生效免重啟。
 - **免 Xcode 編譯＆內建線上更新**：可下載 DMG 直接拖曳安裝，亦可用系統 `swiftc` 一鍵編譯，並內建 GitHub 版本比對與背景熱更新。
 
 ---
@@ -120,6 +122,7 @@ chmod +x build.sh
   - **Antigravity**：安裝並登入官方 CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`）即可自動顯示四項模型剩餘額度。
 - **DeepSeek 金鑰**：選單列 → **「設定 DeepSeek 餘額金鑰…」** 貼上 `sk-...`（安全存於 macOS 鑰匙圈），可選填滿格基準金額與低餘額警示門檻。
 - **流量連結**：選單列 → **「設定流量查詢連結…」** 貼上 eSIM／漫遊查詢網址，並可選填套餐總量（GB）。
+- **語言切換**：於「偏好設定 → 一般與授權 → 介面語言」選擇 **跟隨系統 / 简体中文 / 繁體中文 / English**，立即生效免重啟。
 - **線上自動更新**：選單列 → **「檢查線上更新…」**，自動比對 GitHub `main` 最新 Commit，有新版時一鍵背景編譯並重啟（亦支援自訂 Fork 倉庫網址）。
 
 ---
@@ -140,15 +143,15 @@ App 內建 **「偏好設定 → 資料從哪來」** 完整列出每項來源�
 ## 開發者測試與截圖自檢
 
 ```bash
-# 執行本機掃描器單元測試
-swiftc -parse-as-library Sources/Models/*.swift Sources/Services/{GrokBotScanner,Formatters}.swift Tests/GrokBotScannerTests.swift -o /tmp/check-grokbot && /tmp/check-grokbot
-swiftc -parse-as-library -lsqlite3 Sources/Models/*.swift Sources/Services/{DeepSeekHarnessScanner,GrokBotScanner,LocalLogScanner,Formatters}.swift Tests/DeepSeekHarnessScannerTests.swift -o /tmp/check-harness && /tmp/check-harness
+# 執行本機掃描器與多語單元測試
+swiftc -parse-as-library Sources/Models/*.swift Sources/Services/{GrokBotScanner,Formatters,Localization}.swift Tests/GrokBotScannerTests.swift -o /tmp/check-grokbot && /tmp/check-grokbot
+swiftc -parse-as-library -lsqlite3 Sources/Models/*.swift Sources/Services/{DeepSeekHarnessScanner,GrokBotScanner,LocalLogScanner,Formatters,Localization}.swift Tests/DeepSeekHarnessScannerTests.swift -o /tmp/check-harness && /tmp/check-harness
 
-# 離屏截圖自檢（不影響真實桌面與個人設定）
+# 離屏截圖自檢（支援 lang=zh-Hant|zh-Hans|en，不影響真實桌面與個人設定）
 BIN="build/AI 額度.app/Contents/MacOS/AIQuota"
 QUOTA_SHOT="out_desktop.png demo" "$BIN"
-QUOTA_SHOT="out_sizes.png demo sizes=all" "$BIN"
-QUOTA_SHOT="out_gallery.png demo gallery" "$BIN"
+QUOTA_SHOT="out_sizes.png demo sizes=all lang=en" "$BIN"
+QUOTA_SHOT="out_gallery.png demo gallery lang=zh-Hans" "$BIN"
 QUOTA_SHOT="out_summary.png demo summary=usage:30d" "$BIN"
 
 # 情境模擬：DeepSeek 低餘額無扣費 / Codex Plus / Codex Pro / Grok Bot 常態無加贈

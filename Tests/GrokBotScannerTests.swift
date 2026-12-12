@@ -1,7 +1,7 @@
 import Foundation
 
 // From the repository root:
-// CLANG_MODULE_CACHE_PATH=/tmp/aiquota-swift-module-cache swiftc -parse-as-library -module-cache-path /tmp/aiquota-swift-module-cache Sources/Models/*.swift Sources/Services/{GrokBotScanner,Formatters}.swift Tests/GrokBotScannerTests.swift -o /tmp/check-grokbot && /tmp/check-grokbot
+// CLANG_MODULE_CACHE_PATH=/tmp/aiquota-swift-module-cache swiftc -parse-as-library -module-cache-path /tmp/aiquota-swift-module-cache Sources/Models/*.swift Sources/Services/{GrokBotScanner,Formatters,Localization}.swift Tests/GrokBotScannerTests.swift -o /tmp/check-grokbot && /tmp/check-grokbot
 @main
 enum GrokBotScannerTests {
     private static let base32Alphabet = Array("abcdefghijklmnopqrstuvwxyz234567".utf8)
@@ -84,6 +84,18 @@ enum GrokBotScannerTests {
         precondition(snap.messages7d == 3 && snap.todayMessages == 2)
         precondition(snap.topAgents.first?.name == "Research Bot" && snap.topAgents.first?.recentMessages7d == 2)
         precondition(snap.dailyActivity7d.count == 7)
+
+        // Localization runtime switching checks
+        L10n.apply(.en)
+        precondition(ProviderKind.traffic.displayName == "Traffic")
+        precondition(L10n.localizedWindowLabel("5 小時限額") == "5h Limit")
+        precondition(L10n.localizedTrafficStatus("使用中") == "Active")
+        precondition(L10n.localizedSourceNote("示範資料") == "Demo Data")
+        L10n.apply(.zhHans)
+        precondition(ProviderKind.overview.displayName == "Token 总览")
+        precondition(L10n.localizedWindowLabel("每週限額") == "每周限额")
+        L10n.apply(.zhHant)
+        precondition(ProviderKind.overview.displayName == "Token 總覽")
         print("GrokBotScannerTests PASSED")
     }
 }

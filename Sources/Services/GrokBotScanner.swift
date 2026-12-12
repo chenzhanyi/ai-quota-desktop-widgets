@@ -30,7 +30,9 @@ final class GrokBotScanner {
 
         guard fm.fileExists(atPath: persistenceDir.path),
               let files = try? fm.contentsOfDirectory(at: persistenceDir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) else {
-            snap.statusNote = appInstalled ? "尚未找到本機額度快取（請先開啟一次 Grok Bot）" : "未偵測到 Grok Bot 應用程式"
+            snap.statusNote = appInstalled
+                ? L("尚未找到本機額度快取（請先開啟一次 Grok Bot）", "尚未找到本地额度缓存（请先打开一次 Grok Bot）", "Local quota cache not found (launch Grok Bot once)")
+                : L("未偵測到 Grok Bot 應用程式", "未检测到 Grok Bot 应用程序", "Grok Bot app not detected")
             return snap
         }
 
@@ -115,7 +117,7 @@ final class GrokBotScanner {
                 now: now
             )
         } else {
-            snap.statusNote = "尚未找到 Grok Bot 每週額度快取"
+            snap.statusNote = L("尚未找到 Grok Bot 每週額度快取", "尚未找到 Grok Bot 每周额度缓存", "Grok Bot weekly quota cache not found")
         }
 
         // 3. 讀取 Bot 名冊 (*.roster.last-roster)

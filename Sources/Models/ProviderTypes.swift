@@ -19,32 +19,32 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         case .codex: return "Codex"
         case .deepseek: return "DeepSeek"
         case .grokbot: return "Grok Bot"
-        case .traffic: return "流量使用"
-        case .overview: return "Token 總覽"
+        case .traffic: return L("流量使用", "流量使用", "Traffic")
+        case .overview: return L("Token 總覽", "Token 总览", "Overview")
         }
     }
 
     var shortName: String {
         switch self {
-        case .antigravity: return "反重力"
+        case .antigravity: return L("反重力", "反重力", "AGY")
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .deepseek: return "DeepSeek"
         case .grokbot: return "Grok Bot"
-        case .traffic: return "流量"
-        case .overview: return "總覽"
+        case .traffic: return L("流量", "流量", "Traffic")
+        case .overview: return L("總覽", "总览", "Overview")
         }
     }
 
     var subtitle: String {
         switch self {
-        case .antigravity: return "四項模型剩餘額度與本機對話 Token"
-        case .claude: return "5 小時／每週額度與近 7 天 Token"
-        case .codex: return "額度視窗、消耗速度與近 7 天 Token"
-        case .deepseek: return "帳戶餘額、充值／贈送明細與近 30 天花費趨勢"
-        case .grokbot: return "每週共用額度、加贈餘額與近 7 天互動趨勢（純本機）"
-        case .traffic: return "自訂查詢連結（支援 BillionConnect / eSIM）"
-        case .overview: return "彙總 AI 近 7 天 Token 與模型占比"
+        case .antigravity: return L("四項模型剩餘額度與本機對話 Token", "四项模型剩余额度与本地对话 Token", "4 model quotas & local conversation tokens")
+        case .claude: return L("5 小時／每週額度與近 7 天 Token", "5 小时／每周额度与近 7 天 Token", "5h & weekly limits with 7-day tokens")
+        case .codex: return L("額度視窗、消耗速度與近 7 天 Token", "额度窗口、消耗速度与近 7 天 Token", "Quota windows, pace & 7-day tokens")
+        case .deepseek: return L("帳戶餘額、充值／贈送明細與近 30 天花費趨勢", "账户余额、充值／赠送明细与近 30 天花费趋势", "Account balance, top-up/granted & 30d spend")
+        case .grokbot: return L("每週共用額度、加贈餘額與近 7 天互動趨勢（純本機）", "每周共用额度、赠送余额与近 7 天互动趋势（纯本地）", "Shared weekly quota & 7d bot activity (local)")
+        case .traffic: return L("自訂查詢連結（支援 BillionConnect / eSIM）", "自定义查询链接（支持 BillionConnect / eSIM）", "Custom usage link (BillionConnect / eSIM)")
+        case .overview: return L("彙總 AI 近 7 天 Token 與模型占比", "汇总 AI 近 7 天 Token 与模型占比", "7-day AI tokens & model distribution")
         }
     }
 
@@ -80,9 +80,17 @@ enum WidgetSize: String, CaseIterable, Codable, Identifiable {
 
     var label: String {
         switch self {
-        case .small: return "小"
-        case .medium: return "中"
-        case .large: return "大"
+        case .small: return L("小", "小", "S")
+        case .medium: return L("中", "中", "M")
+        case .large: return L("大", "大", "L")
+        }
+    }
+
+    var fullLabel: String {
+        switch self {
+        case .small: return L("小號", "小号", "Small")
+        case .medium: return L("中號", "中号", "Medium")
+        case .large: return L("大號", "大号", "Large")
         }
     }
 
@@ -192,8 +200,8 @@ enum QuotaBarStyle: String, CaseIterable, Codable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .segmented: return "分段方格"
-        case .continuous: return "連續條"
+        case .segmented: return L("分段方格", "分段方格", "Segmented")
+        case .continuous: return L("連續條", "连续条", "Solid Bar")
         }
     }
 }
@@ -205,13 +213,15 @@ enum WidgetMaterialStyle: String, CaseIterable, Codable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .liquidGlass: return "液態玻璃"
-        case .solidDark: return "純黑深色"
+        case .liquidGlass: return L("液態玻璃", "液态玻璃", "Glass")
+        case .solidDark: return L("純黑深色", "纯黑深色", "Solid")
         }
     }
 }
 
 struct AppSettings: Codable, Equatable {
+    /// 介面語言（預設跟隨系統，可即時切換繁體中文／简体中文／English）
+    var language: AppLanguage = .system
     /// 是否允許連線官方伺服器查詢 Claude / Codex 額度（預設關閉，需使用者明確同意）
     var allowOfficialQuotaFetch: Bool = false
     /// 是否允許查詢使用者自訂的流量連結
@@ -240,13 +250,14 @@ struct AppSettings: Codable, Equatable {
     var widgets: [WidgetInstance] = []
 
     enum CodingKeys: String, CodingKey {
-        case allowOfficialQuotaFetch, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, trafficLinks, selectedTrafficLinkId, deepSeekAccounts, selectedDeepSeekAccountId, widgets
+        case language, allowOfficialQuotaFetch, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, trafficLinks, selectedTrafficLinkId, deepSeekAccounts, selectedDeepSeekAccountId, widgets
     }
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
         allowOfficialQuotaFetch = try c.decodeIfPresent(Bool.self, forKey: .allowOfficialQuotaFetch) ?? false
         allowTrafficFetch = try c.decodeIfPresent(Bool.self, forKey: .allowTrafficFetch) ?? true
         refreshIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalSeconds) ?? 300
