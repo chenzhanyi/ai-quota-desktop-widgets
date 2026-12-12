@@ -78,6 +78,7 @@ struct SettingsView: View {
     @State private var hostWindow: NSWindow? = nil
     @State private var hasAppliedInitialWindowSize: Bool = false
     @Namespace private var tabIndicatorNamespace
+    @State private var draftLinkId: UUID? = nil
     @State private var draftName: String = ""
     @State private var draftURL: String = ""
     @State private var draftLimitGB: String = ""
@@ -171,11 +172,7 @@ struct SettingsView: View {
             switchTab(to: target)
         }
         .onAppear {
-            if let active = state.settings.activeTrafficLink {
-                draftName = active.name
-                draftURL = active.url
-                draftLimitGB = active.totalLimitGB.map { Formatters.editableDecimal($0) } ?? ""
-            }
+            loadTrafficDraft(from: state.settings.activeTrafficLink)
             loadDeepSeekDraft(from: state.settings.activeDeepSeekAccount)
         }
     }
@@ -606,6 +603,8 @@ struct SettingsView: View {
     private func loadDeepSeekDraft(from acct: DeepSeekAccountConfig?) {
         dsDraftKey = ""
         dsDraftAccountId = acct?.id
+        dsTestStatus = nil
+        isTestingDeepSeek = false
         if let acct {
             dsDraftName = acct.name
             dsDraftRefTank = acct.referenceTankAmount.map { Formatters.editableDecimal($0) } ?? ""
@@ -660,19 +659,25 @@ struct SettingsView: View {
 
         isTestingDeepSeek = true
         dsTestStatus = L("正在向 DeepSeek 官方介面查詢餘額…", "正在向 DeepSeek 官方接口查询余额…", "Querying DeepSeek balance…")
+        let requestedId = targetId
         Task {
-            await state.refreshDeepSeekOnly()
+            let outcome = await state.refreshDeepSeekOnly()
+            guard dsDraftAccountId == requestedId else { return }
             isTestingDeepSeek = false
-            let snap = state.deepSeekSnapshot
-            if let err = snap.errorMessage {
-                dsTestStatus = L("查詢失敗：\(err)", "查询失败：\(err)", "Query failed: \(err)")
-            } else {
-                let sym = snap.currencySymbol
-                dsTestStatus = L(
-                    "查詢成功：可用總餘額 \(Formatters.currency(snap.totalBalance, symbol: sym))（充值 \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · 贈送 \(Formatters.currency(snap.grantedBalance, symbol: sym))）",
-                    "查询成功：可用总余额 \(Formatters.currency(snap.totalBalance, symbol: sym))（充值 \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · 赠送 \(Formatters.currency(snap.grantedBalance, symbol: sym))）",
-                    "Success: Balance \(Formatters.currency(snap.totalBalance, symbol: sym)) (Top-up \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · Granted \(Formatters.currency(snap.grantedBalance, symbol: sym)))"
-                )
+            switch outcome {
+            case .superseded:
+                return
+            case .applied(let snap):
+                if let err = snap.errorMessage {
+                    dsTestStatus = L("查詢失敗：\(err)", "查询失败：\(err)", "Query failed: \(err)")
+                } else {
+                    let sym = snap.currencySymbol
+                    dsTestStatus = L(
+                        "查詢成功：可用總餘額 \(Formatters.currency(snap.totalBalance, symbol: sym))（充值 \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · 贈送 \(Formatters.currency(snap.grantedBalance, symbol: sym))）",
+                        "查询成功：可用总余额 \(Formatters.currency(snap.totalBalance, symbol: sym))（充值 \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · 赠送 \(Formatters.currency(snap.grantedBalance, symbol: sym))）",
+                        "Success: Balance \(Formatters.currency(snap.totalBalance, symbol: sym)) (Top-up \(Formatters.currency(snap.toppedUpBalance, symbol: sym)) · Granted \(Formatters.currency(snap.grantedBalance, symbol: sym)))"
+                    )
+                }
             }
         }
     }
@@ -752,9 +757,7 @@ struct SettingsView: View {
                                 Button(action: {
                                     state.settings.selectedTrafficLinkId = link.id
                                     state.saveSettings()
-                                    draftName = link.name
-                                    draftURL = link.url
-                                    draftLimitGB = link.totalLimitGB.map { Formatters.editableDecimal($0) } ?? ""
+                                    loadTrafficDraft(from: link)
                                     Task { await state.refreshTrafficOnly() }
                                 }) {
                                     Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
@@ -779,7 +782,13 @@ struct SettingsView: View {
 
                                 Spacer()
 
-                                Button(action: { state.deleteTrafficLink(id: link.id) }) {
+                                Button(action: {
+                                    let deletingActive = (state.settings.activeTrafficLink?.id == link.id) || (draftLinkId == link.id)
+                                    state.deleteTrafficLink(id: link.id)
+                                    if deletingActive {
+                                        loadTrafficDraft(from: state.settings.activeTrafficLink)
+                                    }
+                                }) {
                                     Image(systemName: "trash")
                                         .font(.system(size: 11.5))
                                         .foregroundColor(HUDTheme.textMuted)
@@ -797,30 +806,66 @@ struct SettingsView: View {
         .padding(20)
     }
 
+    private func loadTrafficDraft(from link: TrafficLinkConfig?) {
+        draftLinkId = link?.id
+        testStatus = nil
+        isTestingTraffic = false
+        if let link {
+            draftName = link.name
+            draftURL = link.url
+            draftLimitGB = link.totalLimitGB.map { Formatters.editableDecimal($0) } ?? ""
+        } else {
+            draftName = ""
+            draftURL = ""
+            draftLimitGB = ""
+        }
+    }
+
     private func saveDraftTraffic(createNew: Bool) {
         let cleanURL = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanURL.isEmpty else { return }
+        let activeId = state.settings.activeTrafficLink?.id
+        // 若是更新目前選用連結，核對草稿 ID 必須與目前選用連結一致，防止刪除後舊草稿誤覆寫下一筆連結
+        let id: UUID
+        if createNew {
+            id = UUID()
+        } else if let boundId = draftLinkId, boundId == activeId {
+            id = boundId
+        } else if draftLinkId == nil, let activeId {
+            id = activeId
+        } else {
+            loadTrafficDraft(from: state.settings.activeTrafficLink)
+            testStatus = L("連結已變更，已重新載入目前選用連結，請確認後再儲存。", "链接已变更，已重新加载当前选用链接，请确认后再保存。", "Selection changed; reloaded current link. Review before saving.")
+            return
+        }
         let limitVal = AppSettings.sanitizeOptionalPositive(Double(draftLimitGB.trimmingCharacters(in: .whitespaces)))
-        let id = createNew ? UUID() : (state.settings.activeTrafficLink?.id ?? UUID())
         let cfg = TrafficLinkConfig(
             id: id,
             name: draftName.trimmingCharacters(in: .whitespaces),
             url: cleanURL,
             totalLimitGB: limitVal
         )
+        draftLinkId = cfg.id
+        draftLimitGB = cfg.totalLimitGB.map { Formatters.editableDecimal($0) } ?? ""
         isTestingTraffic = true
         testStatus = L("正在查詢流量資料…", "正在查询流量数据…", "Fetching usage data…")
         state.upsertTrafficLink(cfg, select: true, autoRefresh: false)
+        let requestedId = cfg.id
         Task {
-            await state.refreshTrafficOnly()
+            let outcome = await state.refreshTrafficOnly()
+            guard draftLinkId == requestedId else { return }
             isTestingTraffic = false
-            let t = state.trafficSnapshot
-            if let err = t.errorMessage {
-                testStatus = L("查詢失敗：\(err)", "查询失败：\(err)", "Query failed: \(err)")
-            } else {
-                let st1 = L10n.localizedTrafficStatus(t.eSimStatusLabel)
-                let st2 = t.packageStatusLabel.isEmpty ? "" : " · \(L10n.localizedTrafficStatus(t.packageStatusLabel))"
-                testStatus = L("查詢成功：已用 \(Formatters.dataGB(t.totalUsedGB))（\(st1)\(st2)）", "查询成功：已用 \(Formatters.dataGB(t.totalUsedGB))（\(st1)\(st2)）", "Success: Used \(Formatters.dataGB(t.totalUsedGB)) (\(st1)\(st2))")
+            switch outcome {
+            case .superseded:
+                return
+            case .applied(let t):
+                if let err = t.errorMessage {
+                    testStatus = L("查詢失敗：\(err)", "查询失败：\(err)", "Query failed: \(err)")
+                } else {
+                    let st1 = L10n.localizedTrafficStatus(t.eSimStatusLabel)
+                    let st2 = t.packageStatusLabel.isEmpty ? "" : " · \(L10n.localizedTrafficStatus(t.packageStatusLabel))"
+                    testStatus = L("查詢成功：已用 \(Formatters.dataGB(t.totalUsedGB))（\(st1)\(st2)）", "查询成功：已用 \(Formatters.dataGB(t.totalUsedGB))（\(st1)\(st2)）", "Success: Used \(Formatters.dataGB(t.totalUsedGB)) (\(st1)\(st2))")
+                }
             }
         }
     }
@@ -964,6 +1009,7 @@ struct SettingsView: View {
                             .buttonStyle(.plain)
                             .font(.system(size: 10.5))
                             .foregroundColor(ProviderKind.antigravity.brandColor)
+                            .disabled(updater.isActivelyUpdating)
                         }
                     }
                     TextField(AppUpdater.defaultRepoURL, text: Binding(
@@ -975,6 +1021,7 @@ struct SettingsView: View {
                     ))
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11.5, design: .monospaced))
+                    .disabled(updater.isActivelyUpdating)
                 }
             }
 

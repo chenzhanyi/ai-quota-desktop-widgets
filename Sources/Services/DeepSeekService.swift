@@ -150,7 +150,7 @@ final class DeepSeekService {
             snap.toppedUpBalance = chosen.topped
             snap.grantedBalance = chosen.granted
 
-            // 僅當請求仍為該帳號最新有效查詢時才更新本機帳本（避免晚到回應污染帳本）
+            // 將序號有效性檢查與帳本讀改寫放在同一個 ledgerLock 內原子執行（消除鎖前檢查到入鎖間的競爭視窗）
             let hasManualTank = (account.referenceTankAmount ?? 0) > 0
             let ledgerStats = recordAndComputeLedger(
                 accountId: account.id.uuidString,
@@ -158,7 +158,7 @@ final class DeepSeekService {
                 currency: snap.currency,
                 manualReference: account.referenceTankAmount,
                 lowBalanceAlert: account.lowBalanceAlert,
-                persist: shouldCommitLedger()
+                shouldPersist: shouldCommitLedger
             )
             snap.hasManualReferenceTank = hasManualTank
             snap.referenceTank = ledgerStats.referenceTank
@@ -249,6 +249,17 @@ final class DeepSeekService {
         } catch {}
     }
 
+    /// 當同一設定項目改綁為另一把不同的 API Key 時，僅重置上次餘額基準（保留歷史花費紀錄），避免跨帳號首查產生虛假差額花費
+    func resetBalanceBaseline(for accountId: String) {
+        ledgerLock.lock()
+        defer { ledgerLock.unlock() }
+        var store = loadLedgerStore()
+        guard var acct = store.accounts[accountId] else { return }
+        acct.lastBalance = nil
+        store.accounts[accountId] = acct
+        saveLedgerStore(store)
+    }
+
     func recordAndComputeLedger(
         accountId: String,
         newBalance: Double,
@@ -256,10 +267,13 @@ final class DeepSeekService {
         manualReference: Double?,
         lowBalanceAlert: Double,
         persist: Bool = true,
+        shouldPersist: (() -> Bool)? = nil,
         now: Date = Date()
     ) -> (referenceTank: Double, today: Double, days7: Double, days30: Double, series30d: [DeepSeekDailySpendPoint]) {
         ledgerLock.lock()
         defer { ledgerLock.unlock() }
+
+        let allowPersist = persist && (shouldPersist?() ?? true)
 
         var store = loadLedgerStore()
         let autoFloor = max(lowBalanceAlert * 2.5, 20.0)
@@ -283,34 +297,36 @@ final class DeepSeekService {
 
         let todayKey = Formatters.dayKeyFormatter.string(from: now)
 
-        if let prev = acct.lastBalance {
-            let diff = prev - newBalance
-            if diff > 0.0001 {
-                // 餘額減少 -> 計入今日花費
-                acct.dailySpend[todayKey, default: 0.0] += diff
-            } else if newBalance > acct.peakBalance {
-                // 充值後餘額創新高 -> 更新滿格峰值
-                acct.peakBalance = newBalance
+        if allowPersist {
+            if let prev = acct.lastBalance {
+                let diff = prev - newBalance
+                if diff > 0.0001 {
+                    // 餘額減少 -> 計入今日花費
+                    acct.dailySpend[todayKey, default: 0.0] += diff
+                } else if newBalance > acct.peakBalance {
+                    // 充值後餘額創新高 -> 更新滿格峰值
+                    acct.peakBalance = newBalance
+                }
+            } else {
+                acct.peakBalance = max(acct.peakBalance, newBalance, autoFloor)
             }
-        } else {
-            acct.peakBalance = max(acct.peakBalance, newBalance, autoFloor)
-        }
 
-        acct.lastBalance = newBalance
-        acct.dailyClosing[todayKey] = newBalance
+            acct.lastBalance = newBalance
+            acct.dailyClosing[todayKey] = newBalance
 
-        // 清理超過 120 天的歷史紀錄
-        let cal = Calendar.current
-        if let oldCutoff = cal.date(byAdding: .day, value: -120, to: cal.startOfDay(for: now)) {
-            let cutoffKey = Formatters.dayKeyFormatter.string(from: oldCutoff)
-            acct.dailySpend = acct.dailySpend.filter { $0.key >= cutoffKey }
-            acct.dailyClosing = acct.dailyClosing.filter { $0.key >= cutoffKey }
-        }
+            // 清理超過 120 天的歷史紀錄
+            let cal = Calendar.current
+            if let oldCutoff = cal.date(byAdding: .day, value: -120, to: cal.startOfDay(for: now)) {
+                let cutoffKey = Formatters.dayKeyFormatter.string(from: oldCutoff)
+                acct.dailySpend = acct.dailySpend.filter { $0.key >= cutoffKey }
+                acct.dailyClosing = acct.dailyClosing.filter { $0.key >= cutoffKey }
+            }
 
-        if persist {
             store.accounts[accountId] = acct
             saveLedgerStore(store)
         }
+
+        let cal = Calendar.current
 
         // 組裝近 30 天序列
         let todayStart = cal.startOfDay(for: now)

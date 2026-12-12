@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="AI 額度"
 EXEC_NAME="AIQuota"
 BUNDLE_ID="com.local.aiquota"
-APP_VERSION="1.5.1"
+APP_VERSION="1.5.2"
 DEFAULT_REPO_URL="https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
 GIT_SHA_FULL="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo "")"
 BUILD_DIR="$ROOT_DIR/build"
@@ -72,7 +72,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>8</string>
+    <string>9</string>
     <key>GitCommitSHA</key>
     <string>${GIT_SHA_FULL}</string>
     <key>GitRepoURL</key>
@@ -207,12 +207,19 @@ if [[ "$INSTALL" -eq 1 ]]; then
     exit 1
   fi
   pkill -x "$EXEC_NAME" 2>/dev/null || true
+  EXITED=0
   for _ in $(seq 1 30); do
     if ! pgrep -x "$EXEC_NAME" >/dev/null 2>&1; then
+      EXITED=1
       break
     fi
     sleep 0.15
   done
+  if [[ "$EXITED" -ne 1 ]]; then
+    rm -rf "$STAGING"
+    echo "❌ 等待舊版程序結束逾時，已中止安裝並保留現有版本：$TARGET" >&2
+    exit 1
+  fi
   if [[ -d "$TARGET" ]]; then
     mv "$TARGET" "$BACKUP"
   fi

@@ -102,7 +102,7 @@ struct ClaudeReadyCheckItem: Identifiable, Codable, Equatable {
         case "region": return L("地區合規", "地区合规", "Region")
         case "ipType": return L("IP 純淨", "IP 纯净", "IP Purity")
         case "cfShield": return L("無 CF 盾", "无 CF 盾", "No Shield")
-        case "routing": return L("分流一致", "分流一致", "Routing")
+        case "routing": return L("出口比對", "出口比对", "Egress")
         case "ipv6Dns": return L("IPv6/DNS", "IPv6/DNS", "IPv6/DNS")
         case "drift": return L("出口穩定", "出口稳定", "Stability")
         case "env": return L("環境一致", "环境一致", "Env Sync")

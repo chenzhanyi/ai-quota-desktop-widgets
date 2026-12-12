@@ -1,5 +1,19 @@
 # 更新日誌 (Changelog)
 
+## v1.5.2 (2026-12-12)
+
+### v1.5.1 複查缺口收尾與深化修復
+- **安裝退出逾時保護（#01）**：`build.sh --install` 等待舊版程序結束時新增逾時中止判定，避免舊進程尚未退出就搬移 `/Applications/AI 額度.app`。
+- **DeepSeek 帳本原子寫入、換鑰基準與即時狀態（#07 / #22）**：`recordAndComputeLedger` 將序號有效檢查移入 `ledgerLock` 臨界區內確保原子性；同一設定項目改綁為另一把 API Key 時僅重置 `lastBalance` 基準（保留既有每日花費歷史），避免跨帳號首查產生虛假差額；刷新介面回傳 `.applied`／`.superseded` 結果，杜絕設定頁顯示他次刷新狀態或殘留載入轉圈。
+- **Claude 組織切換全路徑隔離（#10）**：無論官方額度同步是否開啟，偵測到 `lastActiveOrgUuid` 切換至尚無紀錄的新組織時即立刻清除舊組織快照，且 `.unavailable`／`.authExpired` 回退僅允許沿用相同組織 ID 的快取。
+- **跨日會話四家全覆蓋與跨源 ID 隔離（#13）**：`SessionRangeAggregator` 統一剝除 `agy-`、`claude-`、`codex-`、`dsh-` 四組前綴並以 `(provider, rawSessionId)` 複合鍵比對，讓四家供應商的跨日會話都能完整保留原標題／工作區／起始時間，且跨供應商同名 ID 不會誤合併。
+- **子程序管線共享逾時與更新檢查競態（#14 / #15）**：`SubprocessRunner` 改以共享 `deadline` 等待 stdout/stderr EOF，杜絕背景子孫進程占用管線 FD 拖慢逾時；`AppUpdater` 新增檢查序號，切換倉庫網址時立刻作廢進行中的檢查並於更新進行中鎖定倉庫輸入框。
+- **流量連結草稿隔離與錯誤 JSON 防護（#17 / #21）**：流量設定頁新增 `draftLinkId` 綁定核對，刪除或切換連結時自動重置草稿並防止舊草稿誤覆寫下一筆；通用 JSON 解析器在讀數前先攔截顯式錯誤鍵（`error`/`ok:false`/`success:false`/`status:failed`），即使附帶 `used_gb: 0` 也不再誤報成功。
+- **卡片細節與高精度小數保留（#11 / #18 / #19）**：Claude／Codex 小號卡片改為逐窗獨立判斷重置過期（單窗過期不誤亮紅燈也不誤傷另一有效視窗）；Claude Ready 中號簡稱改為「出口比對／Egress」與實際語意一致；`Formatters.editableDecimal` 改採 POSIX `NumberFormatter` 最高 12 位小數無損還原（如 `1.23456`、`0.00004`）。
+- **統一測試入口（#23）**：新增根目錄 `./test.sh` 一鍵執行 Shell 語法檢查與全部 4 套 Swift 單元／回歸測試，並同步更新三語 README 與擴充 `Tests/CodeReviewRegressionTests.swift`。
+
+---
+
 ## v1.5.1 (2026-12-12)
 
 ### 程式碼審查全面加固（20 項 P1–P3 修復）

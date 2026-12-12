@@ -556,6 +556,7 @@ struct WidgetCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 cardHeader(title: title, badge: badge, badgeColor: badgeColor)
                 if let first = quota.windows.first {
+                    let firstExpired = first.isExpired()
                     Spacer(minLength: 5)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.localizedWindowLabel(first.label))
@@ -565,31 +566,49 @@ struct WidgetCardView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text(Formatters.percent(first.usedPercent))
                                 .font(.system(size: 23, weight: .bold, design: .rounded).monospacedDigit())
-                                .foregroundColor(first.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
-                            Text(L("已用", "已用", "used"))
+                                .foregroundColor(firstExpired ? HUDTheme.textMuted : (first.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary))
+                            Text(firstExpired ? L("待刷新", "待刷新", "stale") : L("已用", "已用", "used"))
                                 .font(.system(size: 9.5))
-                                .foregroundColor(HUDTheme.textMuted)
+                                .foregroundColor(firstExpired ? Color(hex: 0xF59E0B) : HUDTheme.textMuted)
                         }
                     }
                     Spacer(minLength: 6)
-                    HUDQuotaBar(percent: first.usedPercent, brandColor: brand, style: state.settings.quotaBarStyle, segments: 14, height: 6)
+                    HUDQuotaBar(
+                        percent: first.usedPercent,
+                        brandColor: firstExpired ? HUDTheme.textMuted : brand,
+                        style: state.settings.quotaBarStyle,
+                        segments: 14,
+                        height: 6
+                    )
+                    .opacity(firstExpired ? 0.55 : 1.0)
                     Spacer(minLength: 6)
                     if let second = quota.windows.dropFirst().first {
-                        HStack {
+                        let secondExpired = second.isExpired()
+                        HStack(spacing: 4) {
                             Text(L10n.localizedWindowLabel(second.label))
                                 .font(.system(size: 10))
-                                .foregroundColor(HUDTheme.textSecondary)
+                                .foregroundColor(secondExpired ? HUDTheme.textMuted : HUDTheme.textSecondary)
                                 .lineLimit(1)
-                            Spacer()
+                            Spacer(minLength: 2)
+                            if secondExpired {
+                                Text(L("待刷新", "待刷新", "Stale"))
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundColor(Color(hex: 0xF59E0B))
+                            }
                             Text(Formatters.percent(second.usedPercent))
                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
-                                .foregroundColor(second.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                                .foregroundColor(secondExpired ? HUDTheme.textMuted : (second.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary))
                         }
                         .frame(height: 13)
                         Spacer(minLength: 3)
                     }
+                    let anyExpired = quota.windows.prefix(2).contains { $0.isExpired() }
                     cardFooter(
-                        left: pausedMessage != nil ? L("已凍結", "已冻结", "Frozen") : (first.resetsAt != nil ? Formatters.shortReset(first.resetsAt) : L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))")),
+                        left: pausedMessage != nil
+                            ? L("已凍結", "已冻结", "Frozen")
+                            : (first.resetsAt != nil
+                               ? Formatters.shortReset(first.resetsAt)
+                               : (anyExpired ? L("待刷新", "待刷新", "Stale") : L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))"))),
                         right: "7d \(Formatters.tokens(tok7d))"
                     )
                 } else {

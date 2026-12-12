@@ -60,11 +60,20 @@ enum SubprocessRunner {
             }
         }
 
+        let pipeGroup = DispatchGroup()
+
         let outHandle = outPipe.fileHandleForReading
+        pipeGroup.enter()
+        var outClosed = false
         outHandle.readabilityHandler = { handle in
             let chunk = handle.availableData
             if chunk.isEmpty {
                 handle.readabilityHandler = nil
+                lock.lock()
+                let shouldLeave = !outClosed
+                outClosed = true
+                lock.unlock()
+                if shouldLeave { pipeGroup.leave() }
                 return
             }
             lock.lock()
@@ -73,15 +82,24 @@ enum SubprocessRunner {
         }
 
         let errHandle = errPipe?.fileHandleForReading
-        errHandle?.readabilityHandler = { handle in
-            let chunk = handle.availableData
-            if chunk.isEmpty {
-                handle.readabilityHandler = nil
-                return
+        var errClosed = (errHandle == nil)
+        if let errHandle {
+            pipeGroup.enter()
+            errHandle.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    lock.lock()
+                    let shouldLeave = !errClosed
+                    errClosed = true
+                    lock.unlock()
+                    if shouldLeave { pipeGroup.leave() }
+                    return
+                }
+                lock.lock()
+                appendBounded(&errData, chunk: chunk)
+                lock.unlock()
             }
-            lock.lock()
-            appendBounded(&errData, chunk: chunk)
-            lock.unlock()
         }
 
         let sema = DispatchSemaphore(value: 0)
@@ -89,6 +107,7 @@ enum SubprocessRunner {
             sema.signal()
         }
 
+        let deadline = Date().addingTimeInterval(max(0.2, timeout))
         do {
             try proc.run()
         } catch {
@@ -97,7 +116,8 @@ enum SubprocessRunner {
             return Output(stdout: "", stderr: error.localizedDescription, status: -1, timedOut: false)
         }
 
-        let waitResult = sema.wait(timeout: .now() + max(0.2, timeout))
+        let remainingForProc = max(0.05, deadline.timeIntervalSinceNow)
+        let waitResult = sema.wait(timeout: .now() + remainingForProc)
         var timedOut = false
         if waitResult == .timedOut {
             timedOut = true
@@ -106,19 +126,14 @@ enum SubprocessRunner {
                 kill(proc.processIdentifier, SIGKILL)
                 _ = sema.wait(timeout: .now() + 0.5)
             }
+        } else {
+            // 與主逾時共用同一截止時間等待管線 EOF（避免已退出的直接子程序留下的背景後代無限阻塞讀取）
+            let remainingForPipes = max(0.02, min(0.25, deadline.timeIntervalSinceNow))
+            _ = pipeGroup.wait(timeout: .now() + remainingForPipes)
         }
 
         outHandle.readabilityHandler = nil
         errHandle?.readabilityHandler = nil
-
-        if !timedOut {
-            let tailOut = outHandle.readDataToEndOfFile()
-            let tailErr = errHandle?.readDataToEndOfFile() ?? Data()
-            lock.lock()
-            appendBounded(&outData, chunk: tailOut)
-            appendBounded(&errData, chunk: tailErr)
-            lock.unlock()
-        }
 
         lock.lock()
         let outStr = String(data: outData, encoding: .utf8) ?? ""

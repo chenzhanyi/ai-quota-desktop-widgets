@@ -29,6 +29,7 @@ final class AppUpdater: ObservableObject {
     @Published var progressLog: [String] = []
     @Published var lastCheckedAt: Date?
     private var lastCheckedRepoURL: String = ""
+    private var checkRequestSeq: UInt64 = 0
 
     init() {
         // 若前次背景替換失敗並寫入錯誤紀錄，於下次開啟時主動提示並清理
@@ -42,12 +43,24 @@ final class AppUpdater: ObservableObject {
         }
     }
 
+    var isActivelyUpdating: Bool {
+        switch phase {
+        case .pulling, .building, .installing:
+            return true
+        default:
+            return false
+        }
+    }
+
     func invalidateIfRepoChanged(_ newRepoURL: String) {
         let norm = Self.normalizeRepoURL(newRepoURL)
-        guard !lastCheckedRepoURL.isEmpty, norm != lastCheckedRepoURL, !isBusy else { return }
+        guard !isActivelyUpdating else { return }
+        if !lastCheckedRepoURL.isEmpty && norm == lastCheckedRepoURL { return }
+        // 即使正在 checking 也要遞增序號並立即失效舊請求，防止延遲回覆把舊倉庫更新按鈕帶回畫面
+        checkRequestSeq &+= 1
+        lastCheckedRepoURL = norm
         phase = .idle
         progressLog = []
-        lastCheckedRepoURL = norm
     }
 
     var currentVersion: String {
@@ -92,8 +105,10 @@ final class AppUpdater: ObservableObject {
     // MARK: - 1. 檢查線上倉庫最新版本
 
     func checkForUpdates(repoURL: String) async {
-        guard !isBusy else { return }
+        guard !isActivelyUpdating else { return }
         let cleanRepo = Self.normalizeRepoURL(repoURL)
+        checkRequestSeq &+= 1
+        let mySeq = checkRequestSeq
         lastCheckedRepoURL = cleanRepo
         phase = .checking
 
@@ -102,6 +117,9 @@ final class AppUpdater: ObservableObject {
         if remoteInfo == nil {
             remoteInfo = await Self.fetchViaGitLsRemote(repoURL: cleanRepo)
         }
+
+        // 若檢查途中使用者已切換倉庫網址或啟動新檢查，直接丟棄過時結果
+        guard mySeq == checkRequestSeq, lastCheckedRepoURL == cleanRepo else { return }
 
         lastCheckedAt = Date()
 

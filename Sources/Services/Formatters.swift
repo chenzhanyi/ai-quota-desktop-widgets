@@ -234,18 +234,28 @@ enum Formatters {
         return raw
     }
 
-    /// 保留原有小數精度的設定編輯／顯示格式化（整數不補 .0，小數如 1.6 / 0.4 原樣保留，且永不因 Int 轉型溢位崩潰）
+    private static let exactDecimalFormatter: NumberFormatter = {
+        let nf = NumberFormatter()
+        nf.locale = Locale(identifier: "en_US_POSIX")
+        nf.numberStyle = .decimal
+        nf.usesGroupingSeparator = false
+        nf.minimumFractionDigits = 0
+        nf.maximumFractionDigits = 12
+        return nf
+    }()
+
+    /// 完整保留原有小數精度的設定編輯／顯示格式化（1.23456、0.00004 皆可無損往返，整數不補 .0，永不因 Int 溢位崩潰）
     static func editableDecimal(_ value: Double) -> String {
         guard value.isFinite else { return "0" }
         let roundedInt = value.rounded()
-        if abs(value - roundedInt) < 1e-6, abs(roundedInt) <= 999_999_999 {
+        if abs(value - roundedInt) < 1e-12, abs(roundedInt) <= 999_999_999 {
             return String(format: "%.0f", roundedInt)
         }
-        var s = String(format: "%.4f", value)
-        while s.contains(".") && (s.hasSuffix("0") || s.hasSuffix(".")) {
-            s.removeLast()
+        // 使用 POSIX DecimalFormatter 避免 0.00004 轉成科學記號並保留完整精度
+        if let formatted = exactDecimalFormatter.string(from: NSNumber(value: value)), !formatted.isEmpty {
+            return formatted
         }
-        return s.isEmpty ? "0" : s
+        return String(value)
     }
 
     static func parseUsageGB(_ raw: String) -> Double {

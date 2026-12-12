@@ -96,6 +96,21 @@ struct SessionRecord: Identifiable, Codable, Equatable {
 
 /// 依事件時間範圍動態彙總會話（確保熱力圖、用量頁會話數與會話列表在跨日會話下 100% 一致）
 enum SessionRangeAggregator {
+    static func canonicalRawSessionId(provider: ProviderKind, sessionRecordId: String) -> String {
+        let prefixes: [String]
+        switch provider {
+        case .antigravity: prefixes = ["agy-"]
+        case .claude: prefixes = ["claude-"]
+        case .codex: prefixes = ["codex-"]
+        case .deepseek: prefixes = ["dsh-"]
+        default: prefixes = []
+        }
+        for p in prefixes where sessionRecordId.hasPrefix(p) {
+            return String(sessionRecordId.dropFirst(p.count))
+        }
+        return sessionRecordId
+    }
+
     static func sessionsInRange(
         events: [TokenEventRecord],
         allSessions: [SessionRecord],
@@ -107,13 +122,13 @@ enum SessionRangeAggregator {
             var sessionId: String
         }
 
-        // 建立 (provider, rawSessionId) -> SessionRecord 對照表（處理 DeepSeek "dsh-" 前綴）
+        // 建立 (provider, rawSessionId) -> SessionRecord 對照表（統一還原四家掃描器前綴：agy- / claude- / codex- / dsh-）
         var metaByKey: [Key: SessionRecord] = [:]
         for s in allSessions {
             metaByKey[Key(provider: s.provider, sessionId: s.id)] = s
-            if s.provider == .deepseek && s.id.hasPrefix("dsh-") {
-                let stripped = String(s.id.dropFirst(4))
-                metaByKey[Key(provider: .deepseek, sessionId: stripped)] = s
+            let rawId = canonicalRawSessionId(provider: s.provider, sessionRecordId: s.id)
+            if rawId != s.id {
+                metaByKey[Key(provider: s.provider, sessionId: rawId)] = s
             }
         }
 

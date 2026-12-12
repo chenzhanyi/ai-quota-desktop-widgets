@@ -200,8 +200,31 @@ final class TrafficFetcher {
         case failure(String)
     }
 
-    /// 嚴格解析自訂 JSON 流量回應：必須含至少一個有效非負用量欄位（明確允許 used_gb: 0），業務錯誤或空物件一律回報失敗
+    /// 嚴格解析自訂 JSON 流量回應：先攔截明確錯誤訊號（即便同時帶 used_gb: 0 亦判定失敗），再要求至少一個有效非負用量欄位（單獨 {"used_gb":0} 有效）
     static func parseGenericJSON(_ json: [String: Any]) -> GenericJSONParseResult {
+        // 1. 先檢查契約中明確的業務錯誤訊號（不把一般成功回應中的 message 當成錯誤）
+        if let errText = (json["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !errText.isEmpty {
+            return .failure(L("自訂連結回傳錯誤：\(errText)", "自定义链接返回错误：\(errText)", "Custom URL error: \(errText)"))
+        }
+        if let errText = (json["err"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !errText.isEmpty {
+            return .failure(L("自訂連結回傳錯誤：\(errText)", "自定义链接返回错误：\(errText)", "Custom URL error: \(errText)"))
+        }
+        if let errText = (json["error_message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !errText.isEmpty {
+            return .failure(L("自訂連結回傳錯誤：\(errText)", "自定义链接返回错误：\(errText)", "Custom URL error: \(errText)"))
+        }
+        if let ok = json["ok"] as? Bool, !ok {
+            let msg = (json["message"] as? String) ?? "ok=false"
+            return .failure(L("自訂連結回傳錯誤：\(msg)", "自定义链接返回错误：\(msg)", "Custom URL error: \(msg)"))
+        }
+        if let success = json["success"] as? Bool, !success {
+            let msg = (json["message"] as? String) ?? "success=false"
+            return .failure(L("自訂連結回傳錯誤：\(msg)", "自定义链接返回错误：\(msg)", "Custom URL error: \(msg)"))
+        }
+        if let statusStr = (json["status"] as? String)?.lowercased(), statusStr == "error" || statusStr == "failed" {
+            let msg = (json["message"] as? String) ?? statusStr
+            return .failure(L("自訂連結回傳錯誤：\(msg)", "自定义链接返回错误：\(msg)", "Custom URL error: \(msg)"))
+        }
+
         func numericDouble(_ any: Any?) -> Double? {
             if let n = any as? NSNumber {
                 if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
@@ -224,7 +247,7 @@ final class TrafficFetcher {
         }
 
         guard let validUsed = usedGB else {
-            if let errText = (json["error"] as? String) ?? (json["err"] as? String) ?? (json["message"] as? String), !errText.isEmpty {
+            if let errText = (json["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !errText.isEmpty {
                 return .failure(L("自訂連結回傳錯誤：\(errText)", "自定义链接返回错误：\(errText)", "Custom URL error: \(errText)"))
             }
             return .failure(L("JSON 回傳缺少有效流量數值欄位（需含 used_gb / used / usage）", "JSON 返回缺少有效流量数值字段（需含 used_gb / used / usage）", "JSON response missing valid usage field (expected used_gb / used / usage)"))

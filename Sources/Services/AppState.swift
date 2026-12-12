@@ -2,6 +2,11 @@ import AppKit
 import Combine
 import Foundation
 
+enum RefreshOutcome<Snapshot> {
+    case applied(Snapshot)
+    case superseded
+}
+
 final class AtomicUInt64: @unchecked Sendable {
     private let lock = NSLock()
     private var value: UInt64
@@ -362,29 +367,28 @@ final class AppState: ObservableObject {
                settings.allowOfficialQuotaFetch,
                currentClaudeGeneration() == claudeGenAtStart,
                Self.detectClaudeDesktopRunning() {
-                applyClaudeQuotaResult(clRes)
+                applyClaudeQuotaResult(clRes, activeOrgId: localResult.claudeActiveOrgId)
             }
         }
 
         // 3. DeepSeek 餘額、流量與 Claude Ready（僅在已擺放小工具時隨自動刷新同步）
         let hasClaudeReadyWidget = settings.widgets.contains(where: { $0.provider == .claudeReady })
-        async let dsTask: Void = refreshDeepSeekOnly()
-        async let trTask: Void = refreshTrafficOnly()
+        async let dsTask = refreshDeepSeekOnly()
+        async let trTask = refreshTrafficOnly()
         async let crTask: Void = hasClaudeReadyWidget ? refreshClaudeReadyOnly(triggeredByNetworkChange: false) : ()
         _ = await (dsTask, trTask, crTask)
     }
 
-    /// 依組織 ID 嚴格套用 Claude 本機桌面版快照（若已切換組織且新組織尚無紀錄，清除舊組織百分比避免誤導）
-    private func applyClaudeLocalQuota(_ localQuota: ProviderQuotaSnapshot?, activeOrgId: String?) {
+    /// 依組織 ID 嚴格套用 Claude 本機桌面版快照（無論官方同步是否開啟，只要組織已切換且新組織尚無紀錄，皆立即清除舊組織數字）
+    func applyClaudeLocalQuota(_ localQuota: ProviderQuotaSnapshot?, activeOrgId: String?) {
         if let localQuota {
             let orgSwitched = activeOrgId != nil && claudeQuota.organizationId != activeOrgId
             if !settings.allowOfficialQuotaFetch || claudeQuota.windows.isEmpty || claudeQuota.isStale || orgSwitched {
                 self.claudeQuota = localQuota
             }
         } else if let activeOrgId, !activeOrgId.isEmpty,
-                  !settings.allowOfficialQuotaFetch,
                   claudeQuota.organizationId != activeOrgId {
-            // 使用者切換到尚無紀錄的新組織：清除舊組織數字，改顯示等待新組織資料
+            // 使用者已切換至尚無本機紀錄的新組織：無論是否開啟官方同步皆先清除舊組織百分比，避免官方查詢逾時／過期時沿用舊組織數值
             self.claudeQuota = ProviderQuotaSnapshot(
                 provider: .claude,
                 planLabel: "Desktop",
@@ -497,38 +501,43 @@ final class AppState: ObservableObject {
         if settings.allowOfficialQuotaFetch, currentClaudeGeneration() == gen, Self.detectClaudeDesktopRunning() {
             let res = await quotaFetcher.fetchClaudeQuota(shouldContinue: shouldContinue)
             if settings.allowOfficialQuotaFetch && currentClaudeGeneration() == gen && Self.detectClaudeDesktopRunning() {
-                applyClaudeQuotaResult(res)
+                applyClaudeQuotaResult(res, activeOrgId: clLocal.activeOrgId)
             }
         }
     }
 
-    private func applyClaudeQuotaResult(_ res: QuotaFetchResult) {
+    func applyClaudeQuotaResult(_ res: QuotaFetchResult, activeOrgId: String? = nil) {
+        let canKeepExisting = !claudeQuota.windows.isEmpty && (activeOrgId == nil || claudeQuota.organizationId == activeOrgId)
         switch res {
-        case .success(let snap):
+        case .success(var snap):
+            if snap.organizationId == nil {
+                snap.organizationId = activeOrgId
+            }
             self.claudeQuota = snap
         case .authExpired(let msg):
-            if !claudeQuota.windows.isEmpty {
+            if canKeepExisting {
                 var prev = claudeQuota
                 prev.isStale = true
                 prev.staleReason = L("本機桌面版紀錄（Claude Code 登入已過期，重登可看重置倒數）", "本地桌面版记录（Claude Code 登录已过期，重登可看重置倒计时）", "Local desktop cache (Claude Code login expired; re-login for reset countdown)")
                 self.claudeQuota = prev
             } else {
-                self.claudeQuota = ProviderQuotaSnapshot(provider: .claude, isStale: true, staleReason: msg)
+                self.claudeQuota = ProviderQuotaSnapshot(provider: .claude, organizationId: activeOrgId, isStale: true, staleReason: msg)
             }
         case .unavailable(let msg):
-            if !claudeQuota.windows.isEmpty {
+            if canKeepExisting {
                 var prev = claudeQuota
                 prev.isStale = true
                 if prev.staleReason == nil { prev.staleReason = msg }
                 self.claudeQuota = prev
             } else {
-                self.claudeQuota = ProviderQuotaSnapshot(provider: .claude, isStale: true, staleReason: msg)
+                self.claudeQuota = ProviderQuotaSnapshot(provider: .claude, organizationId: activeOrgId, isStale: true, staleReason: msg)
             }
         }
     }
 
-    func refreshTrafficOnly() async {
-        guard !isDemoDataMode else { return }
+    @discardableResult
+    func refreshTrafficOnly() async -> RefreshOutcome<TrafficSnapshot> {
+        guard !isDemoDataMode else { return .superseded }
         trafficRequestSeq &+= 1
         let mySeq = trafficRequestSeq
 
@@ -538,7 +547,7 @@ final class AppState: ObservableObject {
             snap.linkName = L("流量使用", "流量使用", "Traffic")
             snap.eSimStatusLabel = L("未設定連結", "未设置链接", "No Link")
             self.trafficSnapshot = snap
-            return
+            return .applied(snap)
         }
 
         let fetched = await trafficFetcher.fetch(config: active)
@@ -546,7 +555,7 @@ final class AppState: ObservableObject {
         guard mySeq == trafficRequestSeq,
               settings.allowTrafficFetch,
               settings.activeTrafficLink == active else {
-            return
+            return .superseded
         }
         if fetched.errorMessage != nil && self.trafficSnapshot.updatedAt != nil && self.trafficSnapshot.url == active.url {
             // 保留上次成功數值並標註非最新
@@ -556,8 +565,10 @@ final class AppState: ObservableObject {
             prev.isStale = true
             prev.errorMessage = fetched.errorMessage
             self.trafficSnapshot = prev
+            return .applied(fetched)
         } else {
             self.trafficSnapshot = fetched
+            return .applied(fetched)
         }
     }
 
@@ -644,21 +655,24 @@ final class AppState: ObservableObject {
         deepSeekSeqCounter.get()
     }
 
-    func refreshDeepSeekOnly() async {
-        guard !isDemoDataMode else { return }
+    @discardableResult
+    func refreshDeepSeekOnly() async -> RefreshOutcome<DeepSeekSnapshot> {
+        guard !isDemoDataMode else { return .superseded }
         let mySeq = nextDeepSeekSeq()
         guard let active = settings.activeDeepSeekAccount else {
             var empty = DeepSeekSnapshot()
             empty.isConfigured = false
             self.deepSeekSnapshot = empty
-            return
+            return .applied(empty)
         }
 
         let fetched = await deepSeekService.fetchBalance(account: active) { [weak self] in
             guard let self else { return false }
             return self.currentDeepSeekSeq() == mySeq
         }
-        guard currentDeepSeekSeq() == mySeq, settings.activeDeepSeekAccount == active else { return }
+        guard currentDeepSeekSeq() == mySeq, settings.activeDeepSeekAccount == active else {
+            return .superseded
+        }
         if fetched.errorMessage != nil && deepSeekSnapshot.updatedAt != nil && deepSeekSnapshot.accountID == active.id {
             var prev = self.deepSeekSnapshot
             prev.accountName = active.name.isEmpty ? "DeepSeek" : active.name
@@ -666,12 +680,14 @@ final class AppState: ObservableObject {
             prev.isStale = true
             prev.errorMessage = fetched.errorMessage
             self.deepSeekSnapshot = prev
+            return .applied(fetched)
         } else {
             self.deepSeekSnapshot = fetched
+            return .applied(fetched)
         }
     }
 
-    /// 儲存或更新 DeepSeek 帳號；若寫入鑰匙圈失敗，絕不改動現有設定、遮罩或發出查詢
+    /// 儲存或更新 DeepSeek 帳號；若寫入鑰匙圈失敗，絕不改動現有設定、遮罩或發出查詢；若改換成不同金鑰則重置餘額基準避免誤記跨帳號差額花費
     @discardableResult
     func upsertDeepSeekAccount(
         id: UUID = UUID(),
@@ -682,8 +698,11 @@ final class AppState: ObservableObject {
         select: Bool = true,
         autoRefresh: Bool = true
     ) -> Result<DeepSeekAccountConfig, Error> {
-        var masked = settings.deepSeekAccounts.first(where: { $0.id == id })?.maskedKey ?? "sk-••••"
+        let existingAccount = settings.deepSeekAccounts.first(where: { $0.id == id })
+        var masked = existingAccount?.maskedKey ?? "sk-••••"
+        var keyActuallyChanged = false
         if let raw = rawAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let previousKey = existingAccount != nil ? DeepSeekService.readAPIKey(for: id) : nil
             let status = DeepSeekService.saveAPIKeyWithStatus(raw, for: id)
             guard status == errSecSuccess else {
                 let err = NSError(
@@ -698,6 +717,13 @@ final class AppState: ObservableObject {
                 return .failure(err)
             }
             masked = DeepSeekService.maskKey(raw)
+            if existingAccount != nil && previousKey != raw {
+                keyActuallyChanged = true
+            }
+        }
+        if keyActuallyChanged {
+            // 新金鑰首次查詢僅建立餘額基準，避免原 UUID 改綁其他帳號時將差額誤算為今日花費（同時保留過往每日花費紀錄）
+            deepSeekService.resetBalanceBaseline(for: id.uuidString)
         }
         let cleanRef = AppSettings.sanitizeOptionalPositive(referenceTank)
         let cleanAlert = AppSettings.sanitizeNonNegative(lowAlert, fallback: 10.0)

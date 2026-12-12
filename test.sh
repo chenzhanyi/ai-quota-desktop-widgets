@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT_DIR"
+
+MOD_CACHE="/tmp/aiquota-swift-module-cache"
+OUT_DIR="/tmp/aiquota-tests-$$"
+mkdir -p "$MOD_CACHE" "$OUT_DIR"
+trap 'rm -rf "$OUT_DIR"' EXIT
+
+echo "==> [1/5] Shell 語法檢查 (build.sh & test.sh)..."
+bash -n "$ROOT_DIR/build.sh"
+bash -n "$ROOT_DIR/test.sh"
+
+echo "==> [2/5] ClaudeReadyTests..."
+CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
+  -parse-as-library \
+  -module-cache-path "$MOD_CACHE" \
+  -target arm64-apple-macosx14.0 \
+  -framework Network \
+  Sources/Models/*.swift \
+  Sources/Services/ClaudeReadyService.swift \
+  Sources/Services/SubprocessRunner.swift \
+  Sources/Services/Formatters.swift \
+  Sources/Services/Localization.swift \
+  Tests/ClaudeReadyTests.swift \
+  -o "$OUT_DIR/check-claudeready"
+"$OUT_DIR/check-claudeready"
+
+echo "==> [3/5] GrokBotScannerTests..."
+CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
+  -parse-as-library \
+  -module-cache-path "$MOD_CACHE" \
+  -target arm64-apple-macosx14.0 \
+  Sources/Models/*.swift \
+  Sources/Services/GrokBotScanner.swift \
+  Sources/Services/Formatters.swift \
+  Sources/Services/Localization.swift \
+  Tests/GrokBotScannerTests.swift \
+  -o "$OUT_DIR/check-grokbot"
+"$OUT_DIR/check-grokbot"
+
+echo "==> [4/5] DeepSeekHarnessScannerTests..."
+CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
+  -parse-as-library \
+  -module-cache-path "$MOD_CACHE" \
+  -target arm64-apple-macosx14.0 \
+  -lsqlite3 \
+  Sources/Models/*.swift \
+  Sources/Services/DeepSeekHarnessScanner.swift \
+  Sources/Services/GrokBotScanner.swift \
+  Sources/Services/LocalLogScanner.swift \
+  Sources/Services/Formatters.swift \
+  Sources/Services/Localization.swift \
+  Tests/DeepSeekHarnessScannerTests.swift \
+  -o "$OUT_DIR/check-harness"
+"$OUT_DIR/check-harness"
+
+echo "==> [5/5] CodeReviewRegressionTests..."
+CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
+  -parse-as-library \
+  -module-cache-path "$MOD_CACHE" \
+  -target arm64-apple-macosx14.0 \
+  -framework AppKit \
+  -framework SwiftUI \
+  -framework Combine \
+  -framework CoreGraphics \
+  -framework Network \
+  -framework Security \
+  -lsqlite3 \
+  Sources/Models/*.swift \
+  Sources/Services/*.swift \
+  Sources/Views/*.swift \
+  Sources/Windows/*.swift \
+  Tests/CodeReviewRegressionTests.swift \
+  -o "$OUT_DIR/check-regressions"
+"$OUT_DIR/check-regressions"
+
+echo "✅ 全部 5 項測試檢查皆通過！"

@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20编译-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.1-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.5.2-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -155,10 +155,8 @@ App 内置 **「偏好设置 → 数据来源」** 完整列出每项来源与�
 ## 开发者测试与截图自检
 
 ```bash
-# 运行本地扫描器、Claude Ready 与多语言单元测试
-swiftc -parse-as-library -framework Network Sources/Models/*.swift Sources/Services/{ClaudeReadyService,Formatters,Localization}.swift Tests/ClaudeReadyTests.swift -o /tmp/check-claudeready && /tmp/check-claudeready
-swiftc -parse-as-library Sources/Models/*.swift Sources/Services/{GrokBotScanner,Formatters,Localization}.swift Tests/GrokBotScannerTests.swift -o /tmp/check-grokbot && /tmp/check-grokbot
-swiftc -parse-as-library -lsqlite3 Sources/Models/*.swift Sources/Services/{DeepSeekHarnessScanner,GrokBotScanner,LocalLogScanner,Formatters,Localization}.swift Tests/DeepSeekHarnessScannerTests.swift -o /tmp/check-harness && /tmp/check-harness
+# 一键运行全部单元与回归测试（含 build.sh 语法检查、Claude Ready、Grok Bot、DeepSeek Harness 与回归套件）
+./test.sh
 
 # 离屏截图自检（支持 lang=zh-Hant|zh-Hans|en，不影响真实桌面与个人设置）
 BIN="build/AI 額度.app/Contents/MacOS/AIQuota"
