@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20編譯-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.3.1-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.4.0-4D6BFE?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
 [下載最新 DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) · [功能總覽](#支援項目一覽) · [效果截圖](#效果截圖) · [快速安裝](#安裝方式) · [隱私與資料來源](#資料來源與隱私原則) · [更新日誌](CHANGELOG.md)
