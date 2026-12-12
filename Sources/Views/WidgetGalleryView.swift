@@ -123,7 +123,7 @@ struct WidgetGalleryView: View {
 
                         // 小 + 中 並排預覽
                         HStack(alignment: .top, spacing: 20) {
-                            previewTile(size: .small, subtitle: "164 × 164")
+                            previewTile(size: .small, subtitle: "164×164")
                             previewTile(size: .medium, subtitle: "344 × 164")
                         }
 
@@ -177,23 +177,28 @@ struct WidgetGalleryView: View {
 
         return Button(action: placeAction) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                HStack(spacing: 5) {
                     Text("\(size.label)號")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(HUDTheme.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     Text(subtitle)
                         .font(.system(size: 10.5).monospacedDigit())
                         .foregroundColor(HUDTheme.textMuted)
-                    Spacer()
-                    Text("+ 點擊放置")
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(size == .small ? "+ 放置" : "+ 點擊放置")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(selectedProvider.brandColor)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(selectedProvider.brandColor.opacity(0.14))
                         .clipShape(Capsule())
                 }
-                .frame(width: size.fixedWidth)
+                .frame(width: size.fixedWidth, height: 22)
 
                 WidgetCardView(
                     state: state,

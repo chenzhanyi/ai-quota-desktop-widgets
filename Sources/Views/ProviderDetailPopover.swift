@@ -215,10 +215,12 @@ struct ProviderDetailPopover: View {
             }
 
             HStack(spacing: 10) {
-                if g.hasTrialCredits, let rem = g.trialCreditsRemainingCents {
+                if g.hasActiveTrialCredits, let rem = g.trialCreditsRemainingCents {
                     detailStatBox("加贈剩餘", usd(rem))
-                } else {
+                } else if g.prepaidBalanceCents > 0 {
                     detailStatBox("預付餘額", usd(g.prepaidBalanceCents))
+                } else {
+                    detailStatBox("今日互動", "\(g.todayMessages) 則")
                 }
                 detailStatBox("近 7 天互動", "\(g.messages7d) 則")
                 detailStatBox("活躍 Bot", "\(g.activeAgents7dCount) / \(g.totalAgentsCount)")

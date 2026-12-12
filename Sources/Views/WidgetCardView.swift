@@ -546,11 +546,12 @@ struct WidgetCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 cardHeader(title: title, badge: badge, badgeColor: badgeColor)
                 if let first = quota.windows.first {
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 5)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(first.label)
                             .font(.system(size: 10))
                             .foregroundColor(HUDTheme.textMuted)
+                            .lineLimit(1)
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text(Formatters.percent(first.usedPercent))
                                 .font(.system(size: 23, weight: .bold, design: .rounded).monospacedDigit())
@@ -560,7 +561,7 @@ struct WidgetCardView: View {
                                 .foregroundColor(HUDTheme.textMuted)
                         }
                     }
-                    Spacer(minLength: 5)
+                    Spacer(minLength: 6)
                     HUDQuotaBar(percent: first.usedPercent, brandColor: brand, style: state.settings.quotaBarStyle, segments: 14, height: 6)
                     Spacer(minLength: 6)
                     if let second = quota.windows.dropFirst().first {
@@ -574,6 +575,7 @@ struct WidgetCardView: View {
                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundColor(second.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
                         }
+                        .frame(height: 13)
                         Spacer(minLength: 3)
                     }
                     cardFooter(
@@ -1254,7 +1256,7 @@ struct WidgetCardView: View {
                     )
                     Spacer(minLength: 6)
                     HStack {
-                        if g.hasTrialCredits, let rem = g.trialCreditsRemainingCents {
+                        if g.hasActiveTrialCredits, let rem = g.trialCreditsRemainingCents {
                             Text("加贈餘額")
                                 .font(.system(size: 10))
                                 .foregroundColor(HUDTheme.textSecondary)
@@ -1270,12 +1272,20 @@ struct WidgetCardView: View {
                             Text(usdCents(g.prepaidBalanceCents))
                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundColor(HUDTheme.textPrimary)
-                        } else {
+                        } else if g.totalAgentsCount > 0 {
                             Text("活躍 Bot")
                                 .font(.system(size: 10))
                                 .foregroundColor(HUDTheme.textSecondary)
                             Spacer()
                             Text("\(g.activeAgents7dCount) / \(g.totalAgentsCount)")
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .foregroundColor(HUDTheme.textPrimary)
+                        } else {
+                            Text("今日互動")
+                                .font(.system(size: 10))
+                                .foregroundColor(HUDTheme.textSecondary)
+                            Spacer()
+                            Text("\(g.todayMessages) 則")
                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundColor(HUDTheme.textPrimary)
                         }
@@ -1325,26 +1335,34 @@ struct WidgetCardView: View {
                     Spacer(minLength: 9)
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 1.5) {
-                            if g.hasTrialCredits, let rem = g.trialCreditsRemainingCents, let tot = g.trialCreditsTotalCents {
+                            if g.hasActiveTrialCredits, let rem = g.trialCreditsRemainingCents, let tot = g.trialCreditsTotalCents {
                                 Text("加贈餘額 \(usdCents(rem)) / \(usdCents(tot))")
                                     .font(.system(size: 10, weight: .medium).monospacedDigit())
                                     .foregroundColor(HUDTheme.textSecondary)
+                                    .lineLimit(1)
+                                Text("近 7 天 \(g.messages7d) 則 · \(g.activeAgents7dCount) 活躍 Bot")
+                                    .font(.system(size: 9.5).monospacedDigit())
+                                    .foregroundColor(HUDTheme.textMuted)
                                     .lineLimit(1)
                             } else if g.prepaidBalanceCents > 0 {
                                 Text("預付餘額 \(usdCents(g.prepaidBalanceCents))")
                                     .font(.system(size: 10, weight: .medium).monospacedDigit())
                                     .foregroundColor(HUDTheme.textSecondary)
                                     .lineLimit(1)
+                                Text("近 7 天 \(g.messages7d) 則 · \(g.activeAgents7dCount) 活躍 Bot")
+                                    .font(.system(size: 9.5).monospacedDigit())
+                                    .foregroundColor(HUDTheme.textMuted)
+                                    .lineLimit(1)
                             } else {
                                 Text("近 7 天互動趨勢")
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundColor(HUDTheme.textSecondary)
                                     .lineLimit(1)
+                                Text("今日 \(g.todayMessages) 則 · \(g.activeAgents7dCount) 活躍 Bot")
+                                    .font(.system(size: 9.5).monospacedDigit())
+                                    .foregroundColor(HUDTheme.textMuted)
+                                    .lineLimit(1)
                             }
-                            Text("近 7 天 \(g.messages7d) 則 · \(g.activeAgents7dCount) 活躍 Bot")
-                                .font(.system(size: 9.5).monospacedDigit())
-                                .foregroundColor(HUDTheme.textMuted)
-                                .lineLimit(1)
                         }
                         Spacer(minLength: 4)
                         HUDMiniBarChart(values: vals7d, labels: labels7d, color: brand, height: 22, showLabels: false)
@@ -1355,10 +1373,10 @@ struct WidgetCardView: View {
                         ? "已達限額 · 暫停發送"
                         : (g.depletionEstimate ?? "純本機唯讀快取")
                     let rightFoot: String = {
-                        if g.hasTrialCredits, let exp = g.trialCreditsExpiresAt {
+                        if g.hasActiveTrialCredits, let exp = g.trialCreditsExpiresAt {
                             return "加贈 \(Formatters.monthDayChineseFormatter.string(from: exp)) 到期"
                         }
-                        return "今日 \(g.todayMessages) 則"
+                        return "近 7 天 \(g.messages7d) 則"
                     }()
                     cardFooter(left: leftFoot, right: rightFoot)
                 } else {
@@ -1398,7 +1416,7 @@ struct WidgetCardView: View {
                     quotaWindowRow(weeklyWin, brand: brand, compact: false)
 
                     HStack(spacing: 10) {
-                        if g.hasTrialCredits, let rem = g.trialCreditsRemainingCents {
+                        if g.hasActiveTrialCredits, let rem = g.trialCreditsRemainingCents {
                             statMiniBlock(label: "加贈剩餘", value: usdCents(rem))
                         } else if g.prepaidBalanceCents > 0 {
                             statMiniBlock(label: "預付餘額", value: usdCents(g.prepaidBalanceCents))
@@ -1409,7 +1427,7 @@ struct WidgetCardView: View {
                         statMiniBlock(label: "活躍 Bot", value: "\(g.activeAgents7dCount) / \(g.totalAgentsCount)")
                     }
 
-                    if g.hasTrialCredits, let rem = g.trialCreditsRemainingCents, let tot = g.trialCreditsTotalCents {
+                    if g.hasActiveTrialCredits, let rem = g.trialCreditsRemainingCents, let tot = g.trialCreditsTotalCents {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
                                 let expNote = g.trialCreditsExpiresAt.map { " · \(Formatters.monthDayChineseFormatter.string(from: $0)) 到期" } ?? ""
@@ -1784,10 +1802,11 @@ struct WidgetCardView: View {
                     Spacer(minLength: 2)
                     if let deepSeekTokens = provTotals.first(where: { $0.0 == .deepseek })?.1, deepSeekTokens > 0 {
                         Circle().fill(ProviderKind.deepseek.brandColor).frame(width: 5, height: 5)
-                        Text("DeepSeek \(pctOf(deepSeekTokens))")
+                        Text("DS \(pctOf(deepSeekTokens))")
                             .font(.system(size: 9.2).monospacedDigit())
                             .foregroundColor(HUDTheme.textSecondary)
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     } else {
                         Text("日均 \(Formatters.tokens(grandTotal / 7))")
                             .font(.system(size: 9.2, weight: .medium).monospacedDigit())
@@ -1860,17 +1879,20 @@ struct WidgetCardView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HUDStackedMiniBarChart(series: stacked, height: 64, showLabels: true)
                     HUDStackedRatioBar(segments: provTotals.map { ($0.0.brandColor, Double($0.1)) }, height: 6)
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         ForEach(provTotals, id: \.0) { prov, val in
                             let pct = grandTotal > 0 ? Double(val) / Double(grandTotal) * 100.0 : 0
-                            HStack(spacing: 4) {
-                                Circle().fill(prov.brandColor).frame(width: 6, height: 6)
-                                Text("\(prov.shortName) \(Formatters.percent(pct))")
-                                    .font(.system(size: 10).monospacedDigit())
+                            let labelName = (prov == .deepseek && provTotals.count >= 4) ? "DS" : prov.shortName
+                            HStack(spacing: 3.5) {
+                                Circle().fill(prov.brandColor).frame(width: 5.5, height: 5.5)
+                                Text("\(labelName) \(Formatters.percent(pct))")
+                                    .font(.system(size: 9.5).monospacedDigit())
                                     .foregroundColor(HUDTheme.textSecondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                         }
-                        Spacer()
+                        Spacer(minLength: 0)
                     }
                 }
 

@@ -75,6 +75,11 @@ enum GrokBotScannerTests {
         precondition(abs(snap.percentUsed - 24.5) < 0.01)
         precondition(snap.planName == "Premium")
         precondition(snap.trialCreditsRemainingCents == 59 && snap.trialCreditsTotalCents == 250)
+        precondition(snap.hasActiveTrialCredits(at: now))
+        precondition(!snap.hasActiveTrialCredits(at: now.addingTimeInterval(6 * 86400))) // 過期後自動隱藏
+        var depleted = snap
+        depleted.trialCreditsRemainingCents = 0
+        precondition(!depleted.hasActiveTrialCredits(at: now)) // 用完後自動隱藏
         precondition(snap.totalAgentsCount == 2 && snap.activeAgents7dCount == 2)
         precondition(snap.messages7d == 3 && snap.todayMessages == 2)
         precondition(snap.topAgents.first?.name == "Research Bot" && snap.topAgents.first?.recentMessages7d == 2)

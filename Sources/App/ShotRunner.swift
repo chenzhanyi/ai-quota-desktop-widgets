@@ -124,6 +124,11 @@ enum ShotRunner {
                     isStale: false,
                     errorMessage: nil
                 )
+            case "grokbotregular":
+                // 模擬常態無加贈餘額（或加贈已過期／用完）的 Grok Bot 場景
+                state.grokBotSnapshot.trialCreditsRemainingCents = nil
+                state.grokBotSnapshot.trialCreditsTotalCents = nil
+                state.grokBotSnapshot.trialCreditsExpiresAt = nil
             case "codexplus":
                 // 模擬 Codex Plus：同時回傳 5 小時與每週兩個限額視窗
                 let now = Date()

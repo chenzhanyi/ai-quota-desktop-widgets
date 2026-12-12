@@ -257,9 +257,23 @@ struct GrokBotSnapshot: Codable, Equatable {
         wouldRefuseSend || percentUsed >= 85.0
     }
 
-    var hasTrialCredits: Bool {
-        guard let tot = trialCreditsTotalCents, tot > 0 else { return false }
+    /// 僅在「確實有加贈額度、仍有剩餘且尚未過期」時才顯示加贈區塊；過期、用完或無加贈時自動隱藏並切回常態指標
+    func hasActiveTrialCredits(at now: Date = Date()) -> Bool {
+        guard let rem = trialCreditsRemainingCents,
+              let tot = trialCreditsTotalCents,
+              tot > 0, rem > 0 else { return false }
+        if let exp = trialCreditsExpiresAt, exp <= now {
+            return false
+        }
         return true
+    }
+
+    var hasActiveTrialCredits: Bool {
+        hasActiveTrialCredits(at: Date())
+    }
+
+    var hasTrialCredits: Bool {
+        hasActiveTrialCredits
     }
 
     var trialRemainingRatioPercent: Double {
