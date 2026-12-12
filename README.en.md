@@ -1,0 +1,168 @@
+<div align="center">
+
+# AIQuota · AI 額度
+
+**Native macOS Desktop Widgets — Monitor AI Quotas, API Balances, eSIM Traffic & Local Token Usage at a Glance**
+
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
+![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-No%20Xcode%20Required-F05138?style=flat-square&logo=swift&logoColor=white)
+![Version](https://img.shields.io/badge/version-v1.4.1-4D6BFE?style=flat-square)
+![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
+![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
+
+[繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**
+
+[Download Latest DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) · [Supported Providers](#supported-widgets) · [Screenshots](#screenshots) · [Installation](#installation) · [Privacy & Data Sources](#data-sources--privacy) · [Changelog](CHANGELOG.md)
+
+<br/>
+
+<img src="docs/images/en/overview-desktop.png" alt="AIQuota Desktop Overview" width="92%" />
+
+</div>
+
+---
+
+## Highlights
+
+- **True Native macOS Experience**: Built in pure SwiftUI + AppKit. Widgets sit directly on the desktop icon layer with a menu-bar-only footprint (no Dock icon), supporting multi-display placement, cross-screen drag & drop, and `16pt` magnetic edge/neighbor snapping with trackpad haptic feedback.
+- **Liquid Glass & Segmented HUD Design**: Defaults to native `.behindWindow` dark frosted glass (stays color-neutral even on bright wallpapers, with a single crisp hairline border) plus an instant Solid Dark surface toggle. Every quota bar uses unified segmented LED cells (or Solid Bar mode) that automatically turn warning red at **≥ 85%**.
+- **Privacy-First & Strictly Read-Only**: Most metrics are parsed read-only from local logs and caches; DeepSeek API keys are encrypted in macOS Keychain; when Claude Desktop closes, all Claude local & API reads pause immediately and values freeze cleanly.
+- **Live Multilingual Switching (繁體中文 / 简体中文 / English)**: Built-in localization engine with instant live switching (no restart needed) in **Settings → General → Language**, covering every widget, popover, summary chart, menu bar item, date/countdown formatter, and service status.
+- **Zero-Xcode Build & Built-in GitHub Updater**: Install directly from DMG or compile in seconds using system `swiftc`, with built-in commit comparison and background hot updates.
+
+---
+
+## Supported Widgets
+
+| Widget | What It Monitors | Data Source |
+|---|---|---|
+| **Antigravity** | **Gemini / Claude & GPT** 4-way Weekly & 5h remaining quotas, reset countdowns, plus local 7-day / today tokens, active sessions & model share | Local logs + official `agy usage --json` |
+| **Claude** | **5h Limit**, **Weekly Limit**, per-model weekly limits (Opus / Sonnet / Fable), reset countdown, depletion pace & 7-day tokens.<br>**Safety rule**: pauses all reads & dims/freezes immediately when Claude Desktop quits | Local cache + optional read-only OAuth sync |
+| **Codex** | **Plan-adaptive layout**: Plus shows **5h + Weekly** dual quota rows (matching Claude); Pro single-window mode adds a 7-day sparkline and three-part footer automatically | Local `~/.codex/sessions` + optional official sync |
+| **DeepSeek** | Total available balance (`CNY ¥` / `USD $`), **Top-up / Granted dual-color segmented gauge**, customizable low-balance alert, and a local **30-day daily spend chart** (tap any bar on Large for daily breakdown); also indexes **DeepSeek Harness** local sessions & tokens | Keychain key → `/user/balance` + local ledger & Harness logs |
+| **Grok Bot** | Shared Cursor **Premium Weekly Limit**, reset countdown, depletion estimate, **7-day daily activity chart**, and **Top Active Bots**; **adaptive Bonus Trial Credits** (auto-shown while active, auto-hidden once expired, depleted, or absent) | **100% Local Offline** read-only `sand-client-persistence` |
+| **Traffic (eSIM)** | Paste any custom usage URL (native BillionConnect / Trip support such as `flow-consumer-center.billionconnect.com/usageq/trip/...`, plus generic JSON/HTML GB fallback) to track data used, plan cap, remaining validity & daily regional breakdown | Queries only the user-provided URL |
+| **Token Overview** | Aggregates 7-day tokens across Antigravity, Claude, Codex & DeepSeek Harness with multi-color share & donut ring; click the top-left icon to open the full **AI Usage Summary** dashboard | 100% Local aggregation |
+
+---
+
+## Screenshots
+
+### DeepSeek Balance & 30-Day Spend Trend
+
+Small displays available balance and alert threshold; Medium combines a 30-day spend bar chart with a dual-color top-up/granted gauge (automatically switches to a clean breakdown layout before any spend is recorded); Large lists Today / 7d / 30d spend with clickable daily bars.
+
+<p align="center">
+  <img src="docs/images/en/deepseek-sizes.png" alt="DeepSeek Widget Sizes" width="88%" />
+</p>
+
+### Grok Bot Shared Weekly Quota & Activity (100% Local Offline)
+
+Reads local Grok Bot persistence blobs with zero network calls to show shared weekly usage, reset countdown, and 7-day bot leaderboard. When unexpired bonus trial credits are present, all three sizes automatically surface bonus progress and expiry, collapsing back cleanly once expired or depleted.
+
+<p align="center">
+  <img src="docs/images/en/grokbot-sizes.png" alt="Grok Bot Widget Sizes" width="88%" />
+</p>
+
+### Full Widget Matrix (Small `164×164` · Medium `344×164` · Large `344×Auto`)
+
+<details>
+<summary>Expand to view all 7 widgets × 3 sizes (21 cards)</summary>
+<br/>
+<p align="center">
+  <img src="docs/images/en/all-sizes.png" alt="All Widget Sizes" width="92%" />
+</p>
+</details>
+
+### Widget Gallery, Edit Mode & Usage Summary
+
+| Widget Gallery (Target Display Picker) | Desktop Edit Mode (Snapping & Resize) |
+| :---: | :---: |
+| <img src="docs/images/en/gallery.png" alt="Widget Gallery" width="100%" /> | <img src="docs/images/en/edit-mode.png" alt="Desktop Edit Mode" width="100%" /> |
+
+| Usage Summary (Yearly Heatmap & Stacked Chart) | Session Inspector & Token Breakdown |
+| :---: | :---: |
+| <img src="docs/images/en/summary-usage.png" alt="Usage Summary" width="100%" /> | <img src="docs/images/en/summary-sessions.png" alt="Sessions Inspector" width="100%" /> |
+
+### Settings & In-App GitHub Updater
+
+The Settings window smoothly animates its height per tab. The **Updates** tab compares the embedded `GitCommitSHA` against GitHub `main` first, and only pulls, compiles, and atomically relaunches when a newer commit exists.
+
+<p align="center">
+  <img src="docs/images/en/settings-update.png" alt="Updates Settings Tab" width="76%" />
+</p>
+
+---
+
+## Installation
+
+### Option 1: Direct DMG Install (Recommended)
+
+1. Download the latest `AIQuota-*-macOS-arm64.dmg` from [GitHub Releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) (Apple Silicon, macOS 14+).
+2. Open the DMG and drag **`AI 額度.app`** into `Applications`, then launch (quit any previous version from the menu bar before upgrading).
+
+### Option 2: Build from Source (No Xcode Required)
+
+Requires macOS 14+ (Apple Silicon) and Apple Command Line Tools (`swiftc` & `git`):
+
+```bash
+git clone https://github.com/chenzhanyi/ai-quota-desktop-widgets.git
+cd ai-quota-desktop-widgets
+chmod +x build.sh
+
+# Compile, install to /Applications/AI 額度.app, and launch
+./build.sh --install
+```
+
+---
+
+## Usage & Settings
+
+- **Desktop Controls**: Drag any widget directly without entering Edit Mode; widgets snap magnetically to screen edges and neighbors (hold `⌥ Option` to temporarily unsnap). Right-click any card to resize, move to another display, or switch between **Segmented / Solid Bar** and **Glass / Solid**.
+- **Official Quota Sync (Optional)**: Enable under **Menu Bar → Settings → General** (off by default; strictly read-only, never stores or refreshes credentials).
+  - **Claude**: Keep Claude Desktop open to read local `plan-usage-history.json`; for exact reset countdowns and per-model weekly limits, sign in via `claude` CLI once and click `↻`.
+  - **Antigravity**: Install and sign in to the official CLI (`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`) to display all four model remaining quotas.
+- **DeepSeek API Key**: **Menu Bar → Set DeepSeek API Key…** and paste `sk-...` (stored encrypted in macOS Keychain) with optional full-bar reference and low-balance alert threshold.
+- **Traffic Link**: **Menu Bar → Configure Traffic Link…** and paste your eSIM / roaming usage URL with optional plan cap (GB).
+- **Language Switching**: Choose **Auto / 简体中文 / 繁體中文 / English** in **Settings → General → Language** — takes effect instantly with no restart.
+- **In-App Updates**: **Menu Bar → Check for Updates…** compares against GitHub `main` and builds/relaunches in the background when a new commit is available (custom fork URLs supported).
+
+---
+
+## Data Sources & Privacy
+
+Every source and network behavior is transparently documented inside **Settings → Sources**:
+
+- **Antigravity**: Read-only `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` & `conversation_summaries.db`; runs `agy usage --json` only when enabled and installed.
+- **Claude**: Read-only `~/.claude/projects/**/*.jsonl` & `~/Library/Application Support/Claude/plan-usage-history.json`; queries official OAuth usage read-only only when enabled **and** Claude Desktop is running. **Immediately halts all reads when Claude closes.**
+- **Codex**: Read-only `~/.codex/sessions/**/*.jsonl` (tokens & `rate_limits`); optional read-only official sync.
+- **DeepSeek**: Harness sessions & tokens read-only from `~/.dsh/sessions/` (supports `DSH_HOME`); API key stored in macOS Keychain (`com.local.aiquota.deepseek`) for read-only `GET https://api.deepseek.com/user/balance`; daily delta ledger stored locally at `~/Library/Application Support/AIQuota/deepseek-ledger.json`.
+- **Grok Bot**: 100% local read-only `~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob` (weekly cache, bot roster & transcripts). **Zero network requests; never reads credentials or cookies.**
+- **Traffic**: URL saved locally in `~/Library/Application Support/AIQuota/settings.json`; sends read-only queries strictly to the URL you provide.
+
+---
+
+## Developer Tests & Offscreen Screenshot Self-Check
+
+```bash
+# Run local scanner & localization unit tests
+swiftc -parse-as-library Sources/Models/*.swift Sources/Services/{GrokBotScanner,Formatters,Localization}.swift Tests/GrokBotScannerTests.swift -o /tmp/check-grokbot && /tmp/check-grokbot
+swiftc -parse-as-library -lsqlite3 Sources/Models/*.swift Sources/Services/{DeepSeekHarnessScanner,GrokBotScanner,LocalLogScanner,Formatters,Localization}.swift Tests/DeepSeekHarnessScannerTests.swift -o /tmp/check-harness && /tmp/check-harness
+
+# Offscreen visual checks (supports lang=zh-Hant|zh-Hans|en without touching real desktop/settings)
+BIN="build/AI 額度.app/Contents/MacOS/AIQuota"
+QUOTA_SHOT="out_desktop.png demo lang=en" "$BIN"
+QUOTA_SHOT="out_sizes.png demo sizes=all lang=en" "$BIN"
+QUOTA_SHOT="out_gallery.png demo gallery lang=en" "$BIN"
+QUOTA_SHOT="out_summary.png demo summary=usage:30d lang=en" "$BIN"
+
+# Scenario simulations: Low DeepSeek / Codex Plus / Codex Pro / Grok Bot Regular (no bonus)
+QUOTA_SHOT="out_ds_low.png demo sizes=deepseek do=lowdeepseek lang=en" "$BIN"
+QUOTA_SHOT="out_codex_plus.png demo sizes=codex do=codexplus lang=en" "$BIN"
+QUOTA_SHOT="out_codex_pro.png demo sizes=codex do=codex1win lang=en" "$BIN"
+QUOTA_SHOT="out_grokbot_regular.png demo sizes=grokbot do=grokbotregular lang=en" "$BIN"
+```
+
+## License
+
+MIT

@@ -1,0 +1,168 @@
+<div align="center">
+
+# AI 额度 · AIQuota
+
+**原生 macOS 桌面小组件 — 一眼看清 AI 额度、账户余额、eSIM 流量与本地 Token 统计**
+
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
+![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20编译-F05138?style=flat-square&logo=swift&logoColor=white)
+![Version](https://img.shields.io/badge/version-v1.4.1-4D6BFE?style=flat-square)
+![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
+![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
+
+[繁體中文](README.md) · **简体中文** · [English](README.en.md)
+
+[下载最新 DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) · [功能总览](#支持项目一览) · [效果截图](#效果截图) · [快速安装](#安装方式) · [隐私与数据来源](#数据来源与隐私原则) · [更新日志](CHANGELOG.md)
+
+<br/>
+
+<img src="docs/images/zh-CN/overview-desktop.png" alt="AI 额度桌面总览" width="92%" />
+
+</div>
+
+---
+
+## 核心亮点
+
+- **原生桌面体验**：纯 SwiftUI + AppKit 打造，直接贴附在 macOS 桌面图标层之上、常驻顶部菜单栏（无 Dock 图标），支持双屏幕指定放置、跨屏幕自由拖拽与 `16pt` 磁吸对齐（触控板震动反馈）。
+- **液态玻璃＋分段方格美学**：默认采用原生 `.behindWindow` 深色毛玻璃（亮色壁纸不染色、单一微光细框），亦可一键切换为纯黑深色；全套卡片统一使用分段 LED 方格进度条（亦支持连续条），达 **85% 以上**自动转警示红。
+- **隐私优先、默认只读**：多数数据均由本地日志与缓存直接只读解析；DeepSeek API Key 加密存于 macOS 钥匙串；Claude 桌面版关闭即刻停止一切读取并冻结变暗。
+- **三语即时切换（繁體中文／简体中文／English）**：内置完整多语言引擎，可在「偏好设置 → 界面语言」选择跟随系统或手动切换，全套小组件、弹窗、汇总、菜单栏与日期倒计时即时生效免重启。
+- **免 Xcode 编译＆内置在线更新**：可下载 DMG 直接拖拽安装，亦可用系统 `swiftc` 一键编译，并内置 GitHub 版本比对与后台热更新。
+
+---
+
+## 支持项目一览
+
+| 卡片 | 监控重点 | 数据方式 |
+|---|---|---|
+| **Antigravity（反重力）** | **Gemini / Claude & GPT** 四项每周与 5 小时剩余额度、重置时间，以及本地近 7 天／今日 Token、活跃会话与模型分布 | 本地日志 + 官方 `agy usage --json` |
+| **Claude** | **5 小时限额**、**每周限额**与模型专属周限额（Opus / Sonnet / Fable）、重置倒计时、消耗速度预估与近 7 天 Token。<br>**安全规则**：Claude 桌面版一关闭即停止一切读取并冻结变暗，重开自动恢复 | 本地记录 + 可选官方 OAuth 同步 |
+| **Codex** | **按套餐自动切换版面**：Plus 显示 **5 小时＋每周**双列限额（与 Claude 一致）；Pro 单列每周限额时自动补齐近 7 天迷你趋势图与三段式底栏 | 本地 `~/.codex/sessions` + 可选官方同步 |
+| **DeepSeek** | 账户可用总余额（`CNY ¥` / `USD $`）、**充值／赠送双色分段水位**、自定义低余额预警，并在本地自动记录每日余额差值绘制**近 30 天花费趋势图**（大号可点击单日明细）；同时收录 **DeepSeek Harness** 本地会话与 Token | 钥匙串密钥查官方 `/user/balance` + 本地账本与 Harness 日志 |
+| **Grok Bot** | 显示与 Cursor 共用的 **Premium 每周限额**、重置倒计时、消耗速度预估，以及**近 7 天每日互动趋势与活跃 Bot 排行**；**赠送试用余额自动检测**（有有效余额时显示进度与到期日，过期／用完／无赠送时自动切回常态指标） | **纯本地免联网**只读解析 `sand-client-persistence` |
+| **流量使用（eSIM）** | 粘贴自定义查询网址即自动监控（原生支持 BillionConnect / Trip 格式如 `flow-consumer-center.billionconnect.com/usageq/trip/...`，兼容通用 JSON／网页 GB 数值），显示已用／总量上限、剩余有效期与地区每日明细 | 仅查询用户自填网址 |
+| **Token 用量总览** | 汇总 Antigravity、Claude、Codex 与 DeepSeek Harness 近 7 天 Token、多色占比与圆环图；点左上角图标打开完整 **Agent HUD 用量汇总窗口** | 纯本地汇总 |
+
+---
+
+## 效果截图
+
+### DeepSeek 余额与 30 天花费趋势
+
+小号呈现可用余额与预警门槛；中号整合 30 天花费柱状图与双色水位条（初次绑定尚无扣费记录时自动切换为精简构成版面）；大号列出今日／7 天／30 天花费并支持点击任一天柱子查看单日花费与结余。
+
+<p align="center">
+  <img src="docs/images/zh-CN/deepseek-sizes.png" alt="DeepSeek 余额三尺寸实样" width="88%" />
+</p>
+
+### Grok Bot 共用周额度与互动趋势（纯本地免联网）
+
+纯本地读取 Grok Bot 缓存，自动呈现每周共用限额、重置倒计时与近 7 天互动排行；若账户当下有未过期的赠送试用余额，小／中／大号皆会自动切换显示赠送余额与到期日，过期或用完后自动收合回常态版面。
+
+<p align="center">
+  <img src="docs/images/zh-CN/grokbot-sizes.png" alt="Grok Bot 三尺寸实样" width="88%" />
+</p>
+
+### 全系列小组件三尺寸总览（小 `164×164` · 中 `344×164` · 大 `344×自适应`）
+
+<details>
+<summary>展开查看 7 款小组件 × 3 种尺寸完整实样</summary>
+<br/>
+<p align="center">
+  <img src="docs/images/zh-CN/all-sizes.png" alt="全尺寸小组件实样" width="92%" />
+</p>
+</details>
+
+### 添加小组件、编辑模式与用量汇总窗口
+
+| 添加小组件（多屏幕指定放置） | 桌面编辑模式（磁吸对齐＋尺寸切换） |
+| :---: | :---: |
+| <img src="docs/images/zh-CN/gallery.png" alt="添加小组件窗口" width="100%" /> | <img src="docs/images/zh-CN/edit-mode.png" alt="桌面编辑模式" width="100%" /> |
+
+| 用量汇总（年度热力图＋堆叠柱状图） | 会话查看与 Token 拆解 |
+| :---: | :---: |
+| <img src="docs/images/zh-CN/summary-usage.png" alt="用量汇总页" width="100%" /> | <img src="docs/images/zh-CN/summary-sessions.png" alt="会话查看与 Token 拆解" width="100%" /> |
+
+### 偏好设置与 GitHub 在线热更新
+
+设置窗口切换分页时会按内容高度平滑伸缩；切入「版本更新」时会先比对本地 `GitCommitSHA` 与远端 `main` 分支，确认有新 Commit 才触发增量拉取、后台编译与原子替换重启。
+
+<p align="center">
+  <img src="docs/images/zh-CN/settings-update.png" alt="版本更新设置页" width="76%" />
+</p>
+
+---
+
+## 安装方式
+
+### 方式一：DMG 直接安装（推荐）
+
+1. 前往 [Releases 发行页](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下载最新的 `AIQuota-*-macOS-arm64.dmg`（支持 Apple Silicon M 系列、macOS 14+）。
+2. 打开 DMG，将 **`AI 額度.app`** 拖拽至「应用程序」文件夹后启动即可（升级前请先从顶部菜单栏退出旧版）。
+
+### 方式二：从源码一键编译（免 Xcode）
+
+需要 macOS 14+（Apple Silicon）与 Command Line Tools（系统内置 `swiftc` 与 `git`）：
+
+```bash
+git clone https://github.com/chenzhanyi/ai-quota-desktop-widgets.git
+cd ai-quota-desktop-widgets
+chmod +x build.sh
+
+# 编译并自动安装至 /Applications/AI 額度.app 后启动
+./build.sh --install
+```
+
+---
+
+## 常用设置与操作
+
+- **桌面交互**：无需进入编辑模式即可直接拖拽小组件；靠近其他小组件或屏幕边缘会自动磁吸（按住 `⌥` 暂时取消）；在任意卡片按右键可切换尺寸、移至另一屏幕、切换「分段方格／连续条」或「液态玻璃／纯黑深色」。
+- **官方额度授权（可选）**：点菜单栏 → **「偏好设置 → 常规与授权」** 开启官方额度查询（默认关闭，严格只读不保存凭证、不自动续登）。
+  - **Claude**：保持 Claude 桌面版开启即可读取本地 `plan-usage-history.json`；若要显示精确重置倒计时与模型周限额，在终端执行一次 `claude` 登录后点右上角 `↻` 即可。
+  - **Antigravity**：安装并登录官方 CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`）即可自动显示四项模型剩余额度。
+- **DeepSeek 密钥**：菜单栏 → **「设置 DeepSeek 余额密钥…」** 粘贴 `sk-...`（安全存于 macOS 钥匙串），可选填满格基准金额与低余额预警门槛。
+- **流量链接**：菜单栏 → **「设置流量查询链接…」** 粘贴 eSIM／漫游查询网址，并可选填套餐总量（GB）。
+- **语言切换**：在「偏好设置 → 常规与授权 → 界面语言」选择 **跟随系统 / 简体中文 / 繁體中文 / English**，立即生效免重启。
+- **在线自动更新**：菜单栏 → **「检查在线更新…」**，自动比对 GitHub `main` 最新 Commit，有新版时一键后台编译并重启（亦支持自定义 Fork 仓库地址）。
+
+---
+
+## 数据来源与隐私原则
+
+App 内置 **「偏好设置 → 数据来源」** 完整列出每项来源与网络行为：
+
+- **Antigravity**：只读 `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`、`conversation_summaries.db`；开启授权且已装 `agy` 时调用 `agy usage --json`。
+- **Claude**：只读 `~/.claude/projects/**/*.jsonl` 与 `~/Library/Application Support/Claude/plan-usage-history.json`；仅在开启授权且 Claude 桌面版运行中时只读查官方 OAuth 用量。**Claude 关闭即立刻停止一切读取**。
+- **Codex**：只读 `~/.codex/sessions/**/*.jsonl`（含 Token 与 `rate_limits`）；开启授权时只读同步官方接口。
+- **DeepSeek**：会话与 Token 只读自 `~/.dsh/sessions/`（支持 `DSH_HOME`）；API Key 存于系统钥匙串（`com.local.aiquota.deepseek`），仅查 `GET https://api.deepseek.com/user/balance`；本地每日差值账本存于 `~/Library/Application Support/AIQuota/deepseek-ledger.json`。
+- **Grok Bot**：纯本地只读 `~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob`（周额度缓存、Bot 名册与对话副本）；**完全不联网、不读凭证或 Cookie**。
+- **流量使用**：链接仅存于 `~/Library/Application Support/AIQuota/settings.json`，仅向用户自填网址发出只读查询。
+
+---
+
+## 开发者测试与截图自检
+
+```bash
+# 运行本地扫描器与多语言单元测试
+swiftc -parse-as-library Sources/Models/*.swift Sources/Services/{GrokBotScanner,Formatters,Localization}.swift Tests/GrokBotScannerTests.swift -o /tmp/check-grokbot && /tmp/check-grokbot
+swiftc -parse-as-library -lsqlite3 Sources/Models/*.swift Sources/Services/{DeepSeekHarnessScanner,GrokBotScanner,LocalLogScanner,Formatters,Localization}.swift Tests/DeepSeekHarnessScannerTests.swift -o /tmp/check-harness && /tmp/check-harness
+
+# 离屏截图自检（支持 lang=zh-Hant|zh-Hans|en，不影响真实桌面与个人设置）
+BIN="build/AI 額度.app/Contents/MacOS/AIQuota"
+QUOTA_SHOT="out_desktop.png demo lang=zh-Hans" "$BIN"
+QUOTA_SHOT="out_sizes.png demo sizes=all lang=zh-Hans" "$BIN"
+QUOTA_SHOT="out_gallery.png demo gallery lang=zh-Hans" "$BIN"
+QUOTA_SHOT="out_summary.png demo summary=usage:30d lang=zh-Hans" "$BIN"
+
+# 场景模拟：DeepSeek 低余额无扣费 / Codex Plus / Codex Pro / Grok Bot 常态无赠送
+QUOTA_SHOT="out_ds_low.png demo sizes=deepseek do=lowdeepseek lang=zh-Hans" "$BIN"
+QUOTA_SHOT="out_codex_plus.png demo sizes=codex do=codexplus lang=zh-Hans" "$BIN"
+QUOTA_SHOT="out_codex_pro.png demo sizes=codex do=codex1win lang=zh-Hans" "$BIN"
+QUOTA_SHOT="out_grokbot_regular.png demo sizes=grokbot do=grokbotregular lang=zh-Hans" "$BIN"
+```
+
+## License
+
+MIT

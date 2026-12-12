@@ -10,6 +10,8 @@
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
+**繁體中文** · [简体中文](README.zh-CN.md) · [English](README.en.md)
+
 [下載最新 DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) · [功能總覽](#支援項目一覽) · [效果截圖](#效果截圖) · [快速安裝](#安裝方式) · [隱私與資料來源](#資料來源與隱私原則) · [更新日誌](CHANGELOG.md)
 
 <br/>
