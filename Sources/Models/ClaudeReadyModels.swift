@@ -70,7 +70,7 @@ enum ClaudeReadyIPCategory: String, Codable, Equatable {
     var shortLabel: String {
         switch self {
         case .residentialISP: return L("住宅 ISP", "住宅 ISP", "ISP")
-        case .businessOrEdu: return L("商業網路", "商业网络", "Business")
+        case .businessOrEdu: return L("商業／骨幹", "商业／骨干", "Business")
         case .datacenter: return L("機房 VPS", "机房 VPS", "Datacenter")
         case .warpOrProxy: return L("WARP/代理", "WARP/代理", "Proxy")
         case .unknown: return L("未知屬性", "未知属性", "Unknown")
@@ -80,7 +80,7 @@ enum ClaudeReadyIPCategory: String, Codable, Equatable {
     var fullLabel: String {
         switch self {
         case .residentialISP: return L("住宅／本地寬頻 ISP", "住宅／本地宽带 ISP", "Residential / Eyeball ISP")
-        case .businessOrEdu: return L("商業／教育骨幹網路", "商业／教育骨干网络", "Business / Academic")
+        case .businessOrEdu: return L("商業／國際骨幹網路", "商业／国际骨干网络", "Business / Transit Carrier")
         case .datacenter: return L("雲端機房／VPS 出口", "云端机房／VPS 出口", "Datacenter / Cloud VPS")
         case .warpOrProxy: return L("Cloudflare WARP／共享代理", "Cloudflare WARP／共享代理", "WARP / Shared Proxy")
         case .unknown: return L("未能辨識網路屬性", "未能识别网络属性", "Unclassified Network")

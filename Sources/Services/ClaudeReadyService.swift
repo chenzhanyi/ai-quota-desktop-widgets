@@ -55,7 +55,34 @@ enum ClaudeReadyKnowledgeBase {
         "AS29802",                                 // HVC / Hostwinds
         "AS174",                                   // Cogent
         "AS3257",                                  // GTT
-        "AS20940"                                  // Akamai
+        "AS20940",                                 // Akamai
+        "AS3214", "AS9312", "AS4785",              // xTom
+        "AS57695",                                 // Misaka
+        "AS199524", "AS202422",                    // GCore
+        "AS24115",                                 // Equinix
+        "AS210644",                                // Kirino
+        "AS138915",                                // Kaopu / Cloudie
+        "AS35916",                                 // Multacom
+        "AS63473",                                 // HostHatch
+        "AS135377",                                // UCloud
+        "AS137409",                                // GSL Networks
+        "AS396356"                                 // Maxihost / Latitude
+    ]
+
+    /// 國際骨幹／跨國傳輸營運商 ASN（非本地家寬，亦非典型公有雲 VPS）
+    static let transitCarrierASNs: Set<String> = [
+        "AS58453",                                 // China Mobile International (CMI)
+        "AS23764", "AS4809",                       // China Telecom Global / CN2
+        "AS10099",                                 // China Unicom Global (CUG)
+        "AS3491",                                  // PCCW Global
+        "AS6939",                                  // Hurricane Electric
+        "AS2914",                                  // NTT Global IP Network
+        "AS1299",                                  // Arelion / Telia Carrier
+        "AS3356",                                  // Lumen / Level3
+        "AS4637",                                  // Telstra Global
+        "AS6461",                                  // Zayo
+        "AS9304",                                  // HGC Global Communications
+        "AS9269"                                   // HKBN Enterprise
     ]
 
     /// 知名公共代理／VPN／WARP ASN
@@ -77,8 +104,18 @@ enum ClaudeReadyKnowledgeBase {
         "clouvider", "leaseweb", "frantech", "buyvm", "racknerd", "colocrossing",
         "bandwagon", "it7", "zenlayer", "dmit", "packethub", "cdn77",
         "quadranet", "kamatera", "hostinger", "netcup", "sakura", "gmo internet",
-        "worldstream", "vultr", "sharktech", "psychz", "cogent", "choopa",
-        "fastly", "cloudflare", "bunnyway", "dedipath", "greencloud"
+        "worldstream", "sharktech", "psychz", "cogent", "xtom", "misaka",
+        "gcore", "equinix", "kirino", "layerstack", "krypt", "cloudie",
+        "hosthatch", "ucloud", "clawcloud", "lightnode", "byteplus", "volcengine",
+        "idc", "fastly", "cloudflare", "bunnyway", "dedipath", "greencloud"
+    ]
+
+    /// 國際骨幹／商業傳輸關鍵字（優先於住宅 ISP 判斷，避免將 CMI/CTG/CUG 誤判成家寬）
+    static let transitCarrierKeywords: [String] = [
+        "china mobile international", "cmi-int", "china telecom global", "china unicom global",
+        "pccw global", "telstra global", "hurricane electric", "arelion", "telia carrier",
+        "level 3", "zayo", "ntt america", "global ip network", "hgc global",
+        "international", "transit", "backbone", "global communications"
     ]
 
     /// 組織名稱中的公共 VPN／代理關鍵字
@@ -168,10 +205,16 @@ enum ClaudeReadyKnowledgeBase {
         if datacenterKeywords.contains(where: { lowerOrg.contains($0) }) {
             return .datacenter
         }
+        if !normalizedASN.isEmpty && transitCarrierASNs.contains(normalizedASN) {
+            return .businessOrEdu
+        }
+        if transitCarrierKeywords.contains(where: { lowerOrg.contains($0) }) {
+            return .businessOrEdu
+        }
         if residentialISPKeywords.contains(where: { lowerOrg.contains($0) }) {
             return .residentialISP
         }
-        if lowerOrg.contains("university") || lowerOrg.contains("college") || lowerOrg.contains("institute") || lowerOrg.contains("corp") || lowerOrg.contains("inc") || lowerOrg.contains("ltd") {
+        if !lowerOrg.isEmpty || !normalizedASN.isEmpty {
             return .businessOrEdu
         }
         return .unknown
@@ -816,21 +859,34 @@ final class ClaudeReadyService {
         }
     }
 
-    // MARK: - Standard Protocol ASN & Org Lookup (Team Cymru DNS -> Official RIR RDAP Fallback)
+    // MARK: - Standard Protocol ASN & Org Lookup (RFC 8484 DoH + Team Cymru DNS -> Official RIR RDAP Fallback)
 
     private func lookupASNAndOrg(ip: String) async -> (asn: String?, orgName: String?) {
-        // 優先：Team Cymru 標準 DNS TXT 查詢（純 DNS，毫秒級、無 HTTP 第三方網站依賴）
-        let dnsResult = await Task.detached(priority: .utility) {
-            Self.queryTeamCymruDNS(ip: ip)
-        }.value
-        if dnsResult.asn != nil || dnsResult.orgName != nil {
-            return dnsResult
+        // 1. 優先透過標準 RFC 8484 DoH（走系統代理通道，零 UDP 丟包）查詢 Team Cymru ASN 與組織名
+        var resolvedASN: String? = nil
+        var resolvedOrg: String? = nil
+
+        let dohRes = await queryTeamCymruViaDoH(ip: ip)
+        resolvedASN = dohRes.asn
+        resolvedOrg = dohRes.orgName
+
+        // 2. 若 DoH 未取得完整資訊，回退本機 dig 標準 DNS 查詢
+        if resolvedASN == nil || resolvedOrg == nil {
+            let digRes = await Task.detached(priority: .utility) {
+                Self.queryTeamCymruDNS(ip: ip)
+            }.value
+            if resolvedASN == nil { resolvedASN = digRes.asn }
+            if resolvedOrg == nil { resolvedOrg = digRes.orgName }
         }
 
-        // 回退：官方 RIR RDAP (RFC 7480, ARIN 自動轉址至 RIPE/APNIC/LACNIC/AFRINIC)
+        if resolvedASN != nil && resolvedOrg != nil {
+            return (resolvedASN, resolvedOrg)
+        }
+
+        // 3. 回退：官方 RIR RDAP (RFC 7480, ARIN 自動轉址至 RIPE/APNIC/LACNIC/AFRINIC)
         guard let encoded = ip.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "https://rdap.arin.net/registry/ip/\(encoded)") else {
-            return (nil, nil)
+            return (resolvedASN, resolvedOrg)
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
@@ -840,7 +896,7 @@ final class ClaudeReadyService {
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return (nil, nil)
+                return (resolvedASN, resolvedOrg)
             }
             var orgName = (json["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let entities = json["entities"] as? [[String: Any]] {
@@ -863,15 +919,80 @@ final class ClaudeReadyService {
             if let cidrList = json["arin_originas0_originautnums"] as? [Int], let first = cidrList.first {
                 asn = "AS\(first)"
             }
-            return (asn, orgName)
+            return (resolvedASN ?? asn, resolvedOrg ?? orgName)
         } catch {
+            return (resolvedASN, resolvedOrg)
+        }
+    }
+
+    private func queryTeamCymruViaDoH(ip: String) async -> (asn: String?, orgName: String?) {
+        guard let queryHost = Self.cymruOriginQueryHost(for: ip),
+              let originTXT = await queryDoHTXT(name: queryHost) else {
             return (nil, nil)
         }
+        let cleaned = originTXT.replacingOccurrences(of: "\"", with: "")
+        let fields = cleaned.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let rawASN = fields.first?.split(separator: " ").first.map(String.init),
+              !rawASN.isEmpty, Int(rawASN) != nil else {
+            return (nil, nil)
+        }
+        let asn = "AS\(rawASN)"
+        var orgName: String? = nil
+        if let descTXT = await queryDoHTXT(name: "\(asn).asn.cymru.com") {
+            orgName = Self.parseCymruOrgName(from: descTXT)
+        }
+        return (asn, orgName)
+    }
+
+    private func queryDoHTXT(name: String) async -> String? {
+        guard let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://cloudflare-dns.com/dns-query?name=\(encoded)&type=TXT") else {
+            return nil
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("application/dns-json", forHTTPHeaderField: "Accept")
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let answers = json["Answer"] as? [[String: Any]] else {
+                return nil
+            }
+            for ans in answers {
+                if let txt = ans["data"] as? String, !txt.isEmpty {
+                    return txt
+                }
+            }
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    static func parseCymruOrgName(from rawTXT: String) -> String? {
+        let cleaned = rawTXT.replacingOccurrences(of: "\"", with: "")
+        let firstLine = cleaned.split(separator: "\n").first.map(String.init) ?? ""
+        let fields = firstLine.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard fields.count >= 5 else { return nil }
+        var org = fields[4]
+        // 清理常見格式如 "CMI-INT-HK - China Mobile International Limited, HK" -> "China Mobile International Limited"
+        if let dashRange = org.range(of: " - ") {
+            let suffix = String(org[dashRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if !suffix.isEmpty { org = suffix }
+        }
+        if let commaIdx = org.lastIndex(of: ",") {
+            let tail = org[org.index(after: commaIdx)...].trimmingCharacters(in: .whitespaces)
+            if tail.count == 2 && tail == tail.uppercased() {
+                org = String(org[..<commaIdx]).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return org.isEmpty ? nil : org
     }
 
     private static func queryTeamCymruDNS(ip: String) -> (asn: String?, orgName: String?) {
         guard let queryHost = cymruOriginQueryHost(for: ip) else { return (nil, nil) }
-        guard let originTXT = runDig(args: ["+short", "+time=3", "+tries=1", "TXT", queryHost]), !originTXT.isEmpty else {
+        guard let originTXT = runDig(args: ["+short", "+time=3", "+tries=2", "TXT", queryHost]), !originTXT.isEmpty else {
             return (nil, nil)
         }
         // 格式："15169 | 8.8.8.0/24 | US | arin | 2023-12-28"
@@ -884,13 +1005,8 @@ final class ClaudeReadyService {
         }
         let asn = "AS\(rawASN)"
         var orgName: String? = nil
-        if let descTXT = runDig(args: ["+short", "+time=3", "+tries=1", "TXT", "\(asn).asn.cymru.com"]) {
-            let descClean = descTXT.replacingOccurrences(of: "\"", with: "")
-            let descLine = descClean.split(separator: "\n").first.map(String.init) ?? ""
-            let descFields = descLine.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
-            if descFields.count >= 5 {
-                orgName = descFields[4]
-            }
+        if let descTXT = runDig(args: ["+short", "+time=3", "+tries=2", "TXT", "\(asn).asn.cymru.com"]) {
+            orgName = parseCymruOrgName(from: descTXT)
         }
         return (asn, orgName)
     }

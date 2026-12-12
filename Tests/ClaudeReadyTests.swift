@@ -78,10 +78,14 @@ enum ClaudeReadyTests {
         precondition(!ClaudeReadyKnowledgeBase.isValidDNSBLHit(ipAnswer: "127.0.0.11", zone: "zen.spamhaus.org"))
         precondition(ClaudeReadyKnowledgeBase.isValidDNSBLHit(ipAnswer: "127.0.0.2", zone: "zen.spamhaus.org"))
 
-        // 7. Reverse IPv4 & IPv6 Cymru host generation
+        // 7. Reverse IPv4 & IPv6 Cymru host generation + Org parsing & carrier classification
         precondition(ClaudeReadyService.reverseIPv4("73.162.48.109") == "109.48.162.73")
         precondition(ClaudeReadyService.cymruOriginQueryHost(for: "8.8.8.8") == "8.8.8.8.origin.asn.cymru.com")
         precondition(ClaudeReadyService.cymruOriginQueryHost(for: "2001:4860:4860::8888")?.hasSuffix(".origin6.asn.cymru.com") == true)
+        let parsedOrg = ClaudeReadyService.parseCymruOrgName(from: "\"58453 | HK | apnic | 2011-11-15 | CMI-INT-HK - China Mobile International Limited, HK\"")
+        precondition(parsedOrg == "China Mobile International Limited", "Unexpected parsed org: \(parsedOrg ?? "nil")")
+        precondition(ClaudeReadyKnowledgeBase.classifyIP(asn: "AS58453", orgName: parsedOrg, isWarp: false) == .businessOrEdu)
+        precondition(ClaudeReadyKnowledgeBase.classifyIP(asn: nil, orgName: nil, isWarp: false) == .unknown)
 
         // 8. History store persistence (isolated temp file)
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("claude-ready-test-\(UUID().uuidString).json")
