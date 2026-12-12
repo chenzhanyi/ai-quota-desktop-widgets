@@ -31,9 +31,19 @@ final class AppUpdater: ObservableObject {
     private var lastCheckedRepoURL: String = ""
     private var checkRequestSeq: UInt64 = 0
 
-    init() {
+    typealias RemoteLookup = @MainActor (String) async -> RemoteCommitInfo?
+    private let lookupRemote: RemoteLookup
+
+    init(lookupRemote: RemoteLookup? = nil) {
+        self.lookupRemote = lookupRemote ?? { repo in
+            if let info = await Self.fetchGitHubCommitAPI(repoURL: repo) { return info }
+            return await Self.fetchViaGitLsRemote(repoURL: repo)
+        }
+    }
+
+    func consumeLastSwapError(at errorURL: URL? = nil) {
         // 若前次背景替換失敗並寫入錯誤紀錄，於下次開啟時主動提示並清理
-        let errLog = Self.lastSwapErrorLogURL
+        let errLog = errorURL ?? Self.lastSwapErrorLogURL
         if let raw = try? String(contentsOf: errLog, encoding: .utf8) {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -113,10 +123,7 @@ final class AppUpdater: ObservableObject {
         phase = .checking
 
         // 優先查詢 GitHub REST API（可拿到 commit 訊息與時間），若遇限流回退 git ls-remote
-        var remoteInfo = await Self.fetchGitHubCommitAPI(repoURL: cleanRepo)
-        if remoteInfo == nil {
-            remoteInfo = await Self.fetchViaGitLsRemote(repoURL: cleanRepo)
-        }
+        let remoteInfo = await lookupRemote(cleanRepo)
 
         // 若檢查途中使用者已切換倉庫網址或啟動新檢查，直接丟棄過時結果
         guard mySeq == checkRequestSeq, lastCheckedRepoURL == cleanRepo else { return }
@@ -148,10 +155,10 @@ final class AppUpdater: ObservableObject {
         // 先比對遠端與本機 Commit SHA，若已一致直接顯示「已是最新版本」；若遠端已前進超過使用者確認的 SHA，先提示新版本讓使用者重新確認
         if !force {
             phase = .checking
-            var remoteInfo = await Self.fetchGitHubCommitAPI(repoURL: cleanRepo)
-            if remoteInfo == nil {
-                remoteInfo = await Self.fetchViaGitLsRemote(repoURL: cleanRepo)
-            }
+            checkRequestSeq &+= 1
+            let sequence = checkRequestSeq
+            let remoteInfo = await lookupRemote(cleanRepo)
+            guard sequence == checkRequestSeq, lastCheckedRepoURL == cleanRepo else { return }
             lastCheckedAt = Date()
 
             if var remote = remoteInfo, !remote.sha.isEmpty {
@@ -194,7 +201,8 @@ final class AppUpdater: ObservableObject {
                 try fm.createDirectory(at: repoDir.deletingLastPathComponent(), withIntermediateDirectories: true)
 
                 if fm.fileExists(atPath: gitDir.path) {
-                    _ = Self.runShell("/usr/bin/git", args: ["-C", repoDir.path, "remote", "set-url", "origin", cleanRepo], timeout: 15)
+                    let change = Self.runShell("/usr/bin/git", args: ["-C", repoDir.path, "remote", "set-url", "origin", cleanRepo], timeout: 15)
+                    guard change.status == 0 else { return .failure(Self.err(change.stderr)) }
                     let fetch = Self.runShell("/usr/bin/git", args: ["-C", repoDir.path, "fetch", "--depth=1", "origin", "main"], timeout: 60)
                     if fetch.status != 0 {
                         // 快取損毀時重建 clone

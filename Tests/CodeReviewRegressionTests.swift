@@ -5,7 +5,7 @@ import Foundation
 @main
 enum CodeReviewRegressionTests {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("aiquota-reg-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
@@ -36,36 +36,40 @@ enum CodeReviewRegressionTests {
         }
 
         // 2. Review #06, #07 & #22: DeepSeek empty/missing payload vs explicit 0, in-lock shouldPersist, and key-swap baseline reset
-        precondition(DeepSeekService.parseBalancePayload(["balance_infos": []]) == nil)
-        precondition(DeepSeekService.parseBalancePayload(["balance_infos": [["currency": "CNY"]]]) == nil)
-        precondition(DeepSeekService.parseBalancePayload(["balance_infos": [["currency": "CNY", "total_balance": "NaN"]]]) == nil)
+        precondition(DeepSeekService.parseBalancePayload(["balance_infos": []]).isEmpty)
+        precondition(DeepSeekService.parseBalancePayload(["balance_infos": [["currency": "CNY"]]]).isEmpty)
+        precondition(DeepSeekService.parseBalancePayload(["balance_infos": [["currency": "CNY", "total_balance": "NaN"]]]).isEmpty)
         let explicitZero = DeepSeekService.parseBalancePayload(["balance_infos": [["currency": "CNY", "total_balance": "0.00", "topped_up_balance": "0", "granted_balance": "0"]]])
-        precondition(explicitZero != nil && explicitZero?.total == 0.0)
+        precondition(explicitZero.first?.total == 0.0)
 
         let ledgerFile = tmp.appendingPathComponent("ds-ledger.json")
         let dsSvc = DeepSeekService(ephemeral: false, ledgerURL: ledgerFile)
         let dayNow = Date(timeIntervalSince1970: 1_797_100_000)
-        _ = dsSvc.recordAndComputeLedger(accountId: "acct-1", newBalance: 50.0, currency: "CNY", manualReference: nil, lowBalanceAlert: 10, persist: true, now: dayNow)
-        let r50 = dsSvc.recordAndComputeLedger(accountId: "acct-1", newBalance: 50.0, currency: "CNY", manualReference: nil, lowBalanceAlert: 10, persist: true, now: dayNow)
+        func record(_ service: DeepSeekService, _ account: String, _ balance: Double, shouldPersist: () -> Bool = { true }) throws -> DeepSeekWallet {
+            try service.recordBalances([DeepSeekWallet(currency: "CNY", total: balance)], accountId: account,
+                                       manualReference: nil, lowBalanceAlert: 10, shouldPersist: shouldPersist, now: dayNow)[0]
+        }
+        _ = try record(dsSvc, "acct-1", 50.0)
+        let r50 = try record(dsSvc, "acct-1", 50.0)
         precondition(abs(r50.today - 0.0) < 0.001)
-        let r0 = dsSvc.recordAndComputeLedger(accountId: "acct-1", newBalance: 0.0, currency: "CNY", manualReference: nil, lowBalanceAlert: 10, persist: true, now: dayNow)
+        let r0 = try record(dsSvc, "acct-1", 0.0)
         precondition(abs(r0.today - 50.0) < 0.001)
 
         // #07: Superseded write (shouldPersist returns false inside lock) must not alter persisted ledger
-        _ = dsSvc.recordAndComputeLedger(accountId: "acct-seq", newBalance: 100.0, currency: "CNY", manualReference: nil, lowBalanceAlert: 10, persist: true, shouldPersist: { true }, now: dayNow)
-        _ = dsSvc.recordAndComputeLedger(accountId: "acct-seq", newBalance: 10.0, currency: "CNY", manualReference: nil, lowBalanceAlert: 10, persist: true, shouldPersist: { false }, now: dayNow)
+        _ = try record(dsSvc, "acct-seq", 100.0, shouldPersist: { true })
+        _ = try record(dsSvc, "acct-seq", 10.0, shouldPersist: { false })
         let dsSvcReload = DeepSeekService(ephemeral: false, ledgerURL: ledgerFile)
-        let rSeqCheck = dsSvcReload.recordAndComputeLedger(accountId: "acct-seq", newBalance: 95.0, currency: "CNY", manualReference: nil, lowBalanceAlert: 10, persist: true, now: dayNow)
+        let rSeqCheck = try record(dsSvcReload, "acct-seq", 95.0)
         precondition(abs(rSeqCheck.today - 5.0) < 0.001, "Superseded write must not have mutated lastBalance; expected 5 spend, got \(rSeqCheck.today)")
 
         // #22: Replacing API key resets lastBalance baseline without wiping historical dailySpend
-        _ = dsSvc.recordAndComputeLedger(accountId: "acct-swap", newBalance: 50.0, currency: "CNY", manualReference: nil, lowBalanceAlert: 10, persist: true, now: dayNow)
-        let beforeSwap = dsSvc.recordAndComputeLedger(accountId: "acct-swap", newBalance: 40.0, currency: "CNY", manualReference: nil, lowBalanceAlert: 10, persist: true, now: dayNow)
+        _ = try record(dsSvc, "acct-swap", 50.0)
+        let beforeSwap = try record(dsSvc, "acct-swap", 40.0)
         precondition(abs(beforeSwap.today - 10.0) < 0.001)
         dsSvc.resetBalanceBaseline(for: "acct-swap")
-        let afterSwapFirst = dsSvc.recordAndComputeLedger(accountId: "acct-swap", newBalance: 5.0, currency: "CNY", manualReference: nil, lowBalanceAlert: 10, persist: true, now: dayNow)
+        let afterSwapFirst = try record(dsSvc, "acct-swap", 5.0)
         precondition(abs(afterSwapFirst.today - 10.0) < 0.001, "Key swap must NOT count 40->5 as 35 spend; got \(afterSwapFirst.today)")
-        let afterSwapSpend = dsSvc.recordAndComputeLedger(accountId: "acct-swap", newBalance: 3.0, currency: "CNY", manualReference: nil, lowBalanceAlert: 10, persist: true, now: dayNow)
+        let afterSwapSpend = try record(dsSvc, "acct-swap", 3.0)
         precondition(abs(afterSwapSpend.today - 12.0) < 0.001, "Subsequent spend on new key must still accumulate; got \(afterSwapSpend.today)")
 
         // 3. Review #10: Claude org switch must clear org-A snapshot even when official sync is ON
@@ -119,8 +123,9 @@ enum CodeReviewRegressionTests {
             allEvents.append(contentsOf: [e1, e2])
             allSessions.append(s)
         }
-        let day1All = SessionRangeAggregator.sessionsInRange(events: allEvents, allSessions: allSessions, since: d1Start, until: d2Start)
-        let day2All = SessionRangeAggregator.sessionsInRange(events: allEvents, allSessions: allSessions, since: d2Start, until: d3Start)
+        let index = UsageAnalytics(events: allEvents, sessions: allSessions, now: d3Start)
+        let day1All = index.report(since: d1Start, until: d2Start).sessions
+        let day2All = index.report(since: d2Start, until: d3Start).sessions
         precondition(day1All.count == 4 && day2All.count == 4, "All 4 providers sharing raw ID must remain isolated (got \(day1All.count) / \(day2All.count))")
         for (prov, _) in providerPrefixes {
             let s1 = day1All.first { $0.provider == prov }
@@ -216,6 +221,7 @@ enum CodeReviewRegressionTests {
         )
         precondition(chosen == rightScr, "Widget with 224pt on right screen must restore to right screen, got \(chosen)")
 
+        try await AuditRepairTests.run(in: tmp)
         print("CodeReviewRegressionTests PASSED")
     }
 }

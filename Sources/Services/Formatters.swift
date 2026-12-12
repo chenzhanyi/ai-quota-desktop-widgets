@@ -5,7 +5,7 @@ enum Formatters {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .current
+        f.timeZone = .autoupdatingCurrent
         return f
     }()
 
@@ -30,18 +30,6 @@ enum Formatters {
         return f
     }()
 
-    static let isoFormatterWithFractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    static let isoFormatterPlain: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
-
     static let chinaDateTimeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
@@ -52,7 +40,17 @@ enum Formatters {
 
     static func parseISO(_ str: String?) -> Date? {
         guard let str, !str.isEmpty else { return nil }
-        return isoFormatterWithFractional.date(from: str) ?? isoFormatterPlain.date(from: str)
+        // Preserve the millisecond precision of existing logs and their range boundaries.
+        var value = str
+        let dot = value.firstIndex(of: ".")
+        if let dot {
+            let digits = value[value.index(after: dot)...].prefix(while: \.isNumber)
+            value.removeSubrange(digits.dropFirst(3).startIndex..<digits.endIndex)
+        }
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: dot != nil)
+        guard let date = try? format.parse(value) else { return nil }
+        let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded()
+        return Date(timeIntervalSince1970: milliseconds / 1_000)
     }
 
     static func tokens(_ value: Int64) -> String {
@@ -229,11 +227,6 @@ enum Formatters {
         return L("\(d) 天前", "\(d) 天前", "\(d)d ago")
     }
 
-    static func prettyModelName(_ raw: String) -> String {
-        if raw.isEmpty { return L("未知模型", "未知模型", "Unknown Model") }
-        return raw
-    }
-
     private static let exactDecimalFormatter: NumberFormatter = {
         let nf = NumberFormatter()
         nf.locale = Locale(identifier: "en_US_POSIX")
@@ -256,10 +249,6 @@ enum Formatters {
             return formatted
         }
         return String(value)
-    }
-
-    static func parseUsageGB(_ raw: String) -> Double {
-        parseUsageGBStrict(raw) ?? 0
     }
 
     /// 嚴格解析流量字串（支援 0GB / 1.5GB / 500MB / 1TB 等）；無有效數字或未知單位時回傳 nil

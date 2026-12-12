@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-No%20Xcode%20Required-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.2-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.5.3-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -40,7 +40,7 @@
 | **Claude** | **5h Limit**, **Weekly Limit**, per-model weekly limits (Opus / Sonnet / Fable), reset countdown, depletion pace & 7-day tokens.<br>**Safety rule**: pauses all reads & dims/freezes immediately when Claude Desktop quits | Local cache + optional read-only OAuth sync |
 | **Claude Ready** | **Local Network Safety Guard (Zero Third-Party Websites)**: 0–100 safety score, egress region compliance, Residential vs Datacenter ASN classification, Cloudflare shield probe, Web/API split-tunnel check, local IPv6/DNS leak check, egress drift sentinel & `NWPathMonitor` auto-check on network change | Direct `claude.ai` probes + standard DNS (Team Cymru / DNSBL) / RIR RDAP + local OS diagnostics |
 | **Codex** | **Plan-adaptive layout**: Plus shows **5h + Weekly** dual quota rows (matching Claude); Pro single-window mode adds a 7-day sparkline and three-part footer automatically | Local `~/.codex/sessions` + optional official sync |
-| **DeepSeek** | Total available balance (`CNY ¥` / `USD $`), **Top-up / Granted dual-color segmented gauge**, customizable low-balance alert, and a local **30-day daily spend chart** (tap any bar on Large for daily breakdown); also indexes **DeepSeek Harness** local sessions & tokens | Keychain key → `/user/balance` + local ledger & Harness logs |
+| **DeepSeek** | Separate balances and spending histories for `CNY ¥` and `USD $`, with automatic migration of existing ledgers, **Top-up / Granted dual-color segmented gauge**, customizable low-balance alert, and a local **30-day daily spend chart** (tap any bar on Large for daily breakdown); also indexes **DeepSeek Harness** local sessions & tokens | Keychain key → `/user/balance` + local ledger & Harness logs |
 | **Grok Bot** | Shared Cursor **Premium Weekly Limit**, reset countdown, depletion estimate, **7-day daily activity chart**, and **Top Active Bots**; **adaptive Bonus Trial Credits** (auto-shown while active, auto-hidden once expired, depleted, or absent) | **100% Local Offline** read-only `sand-client-persistence` |
 | **Traffic (eSIM)** | Paste any custom usage URL (native BillionConnect / Trip support such as `flow-consumer-center.billionconnect.com/usageq/trip/...`, plus generic JSON/HTML GB fallback) to track data used, plan cap, remaining validity & daily regional breakdown | Queries only the user-provided URL |
 | **Token Overview** | Aggregates 7-day tokens across Antigravity, Claude, Codex & DeepSeek Harness with multi-color share & donut ring; click the top-left icon to open the full **AI Usage Summary** dashboard | 100% Local aggregation |

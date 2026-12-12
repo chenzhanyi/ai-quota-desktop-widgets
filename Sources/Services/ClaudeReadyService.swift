@@ -547,7 +547,9 @@ final class ClaudeReadyHistoryStore {
 
     private let fileURL: URL
 
-    init(fileURL: URL? = nil) {
+    private var memory: PersistedState?
+    init(fileURL: URL? = nil, ephemeral: Bool = false) {
+        if ephemeral { memory = PersistedState() }
         if let fileURL {
             self.fileURL = fileURL
         } else {
@@ -558,6 +560,7 @@ final class ClaudeReadyHistoryStore {
     }
 
     func load() -> PersistedState {
+        if let memory { return memory }
         guard let data = try? Data(contentsOf: fileURL),
               let state = try? JSONDecoder().decode(PersistedState.self, from: data) else {
             return PersistedState()
@@ -566,6 +569,7 @@ final class ClaudeReadyHistoryStore {
     }
 
     func save(_ state: PersistedState) {
+        if memory != nil { memory = state; return }
         let dir = fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(state) {
@@ -602,15 +606,15 @@ final class ClaudeReadyHistoryStore {
 
 // MARK: - Live Service (Pure Standard Protocols + Local macOS Probes)
 
-final class ClaudeReadyService {
+final class ClaudeReadyService: Sendable {
     private let session: URLSession
-    private let historyStore: ClaudeReadyHistoryStore
-    private var pathMonitor: NWPathMonitor?
+    @MainActor private let historyStore: ClaudeReadyHistoryStore
+    @MainActor private var pathMonitor: NWPathMonitor?
+    @MainActor private var monitorGeneration = 0
+    @MainActor private var receivedFirstPath = false
     private let monitorQueue = DispatchQueue(label: "com.local.aiquota.claudeready.nwpath", qos: .utility)
-    private var debounceWorkItem: DispatchWorkItem?
-    private var lastPathSignature: String = ""
 
-    init(historyStore: ClaudeReadyHistoryStore = ClaudeReadyHistoryStore()) {
+    @MainActor init(historyStore: ClaudeReadyHistoryStore = ClaudeReadyHistoryStore()) {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 8
         cfg.timeoutIntervalForResource = 14
@@ -619,41 +623,30 @@ final class ClaudeReadyService {
         self.historyStore = historyStore
     }
 
-    func startNetworkMonitor(onNetworkChanged: @escaping @Sendable () -> Void) {
+    @MainActor func startNetworkMonitor(onNetworkChanged: @escaping @MainActor @Sendable () async -> Void) {
         stopNetworkMonitor()
+        let generation = monitorGeneration
         let monitor = NWPathMonitor()
-        monitor.pathUpdateHandler = { [weak self] path in
-            guard let self else { return }
-            let ifaces = path.availableInterfaces.map { "\($0.name):\($0.type)" }.sorted().joined(separator: ",")
-            let sig = "\(path.status)|\(ifaces)|\(path.isExpensive)"
-            if self.lastPathSignature.isEmpty {
-                // 首次啟動回呼不重複觸發
-                self.lastPathSignature = sig
-                return
+        monitor.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.monitorGeneration == generation else { return }
+                let isChange = self.receivedFirstPath
+                self.receivedFirstPath = true
+                if isChange { await onNetworkChanged() }
             }
-            guard sig != self.lastPathSignature else { return }
-            self.lastPathSignature = sig
-            guard path.status == .satisfied else { return }
-
-            self.debounceWorkItem?.cancel()
-            let item = DispatchWorkItem {
-                onNetworkChanged()
-            }
-            self.debounceWorkItem = item
-            self.monitorQueue.asyncAfter(deadline: .now() + 2.5, execute: item)
         }
+        pathMonitor = monitor
         monitor.start(queue: monitorQueue)
-        self.pathMonitor = monitor
     }
 
-    func stopNetworkMonitor() {
-        debounceWorkItem?.cancel()
-        debounceWorkItem = nil
+    @MainActor func stopNetworkMonitor() {
+        monitorGeneration &+= 1
         pathMonitor?.cancel()
         pathMonitor = nil
+        receivedFirstPath = false
     }
 
-    func pinBaseline(from snap: ClaudeReadySnapshot) -> ClaudeReadySnapshot {
+    @MainActor func pinBaseline(from snap: ClaudeReadySnapshot) -> ClaudeReadySnapshot {
         guard !snap.egressIP.isEmpty else { return snap }
         let rec = ClaudeReadyEgressRecord(
             timestamp: snap.checkedAt ?? Date(),
@@ -675,14 +668,14 @@ final class ClaudeReadyService {
         return updated
     }
 
-    func clearPinnedBaseline(from snap: ClaudeReadySnapshot) -> ClaudeReadySnapshot {
+    @MainActor func clearPinnedBaseline(from snap: ClaudeReadySnapshot) -> ClaudeReadySnapshot {
         _ = historyStore.pinBaseline(nil)
         var updated = snap
         updated.isBaselinePinned = false
         return updated
     }
 
-    func runCheck() async -> ClaudeReadySnapshot {
+    func probe() async -> ClaudeReadyProbeInput {
         // 1. 並發執行核心網路直測與本機系統診斷（完全不呼叫第三方聚合檢測站）
         async let claudeTraceTask = fetchCloudflareTrace(urlString: "https://claude.ai/cdn-cgi/trace")
         async let cfTraceTask = fetchCloudflareTrace(urlString: "https://1.1.1.1/cdn-cgi/trace")
@@ -731,7 +724,11 @@ final class ClaudeReadyService {
             input.dnsblHits = dnsblHits
         }
 
-        // 3. 讀取歷史基準並評估
+        return input
+    }
+
+    @MainActor func finishCheck(_ input: ClaudeReadyProbeInput) -> ClaudeReadySnapshot {
+        // Read and commit only after the caller accepts this network generation.
         let persistedBefore = historyStore.load()
         let evaluated = ClaudeReadyEvaluator.evaluate(
             input: input,

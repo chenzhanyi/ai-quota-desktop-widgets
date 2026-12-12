@@ -5,9 +5,11 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
 
 MOD_CACHE="/tmp/aiquota-swift-module-cache"
-OUT_DIR="/tmp/aiquota-tests-$$"
+OUT_DIR="$(mktemp -d "/tmp/aiquota-tests.XXXXXX")"
 mkdir -p "$MOD_CACHE" "$OUT_DIR"
 trap 'rm -rf "$OUT_DIR"' EXIT
+mkdir -p "$OUT_DIR/home"
+export CFFIXED_USER_HOME="$OUT_DIR/home" DSH_HOME="$OUT_DIR/home/.dsh" GROKBOT_PERSISTENCE_DIR="$OUT_DIR/home/grok"
 
 echo "==> [1/5] Shell 語法檢查 (build.sh & test.sh)..."
 bash -n "$ROOT_DIR/build.sh"
@@ -50,6 +52,7 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   Sources/Models/*.swift \
   Sources/Services/DeepSeekHarnessScanner.swift \
   Sources/Services/GrokBotScanner.swift \
+  Sources/Services/IncrementalJSONLog.swift \
   Sources/Services/LocalLogScanner.swift \
   Sources/Services/Formatters.swift \
   Sources/Services/Localization.swift \
@@ -59,6 +62,7 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
 
 echo "==> [5/5] CodeReviewRegressionTests..."
 CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
+  -swift-version 5 -strict-concurrency=complete -warnings-as-errors \
   -parse-as-library \
   -module-cache-path "$MOD_CACHE" \
   -target arm64-apple-macosx14.0 \
@@ -73,6 +77,7 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   Sources/Services/*.swift \
   Sources/Views/*.swift \
   Sources/Windows/*.swift \
+  Tests/AuditRepairTests.swift \
   Tests/CodeReviewRegressionTests.swift \
   -o "$OUT_DIR/check-regressions"
 "$OUT_DIR/check-regressions"

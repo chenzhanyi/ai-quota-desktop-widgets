@@ -7,7 +7,7 @@ enum QuotaFetchResult {
     case unavailable(String)
 }
 
-final class QuotaFetcher {
+final class QuotaFetcher: Sendable {
     private let session: URLSession
 
     init() {
@@ -85,6 +85,7 @@ final class QuotaFetcher {
             let snap = ProviderQuotaSnapshot(
                 provider: .claude,
                 planLabel: cred.planLabel ?? "Claude",
+                organizationId: json["organization_id"] as? String ?? json["organization_uuid"] as? String,
                 windows: windows,
                 updatedAt: Date(),
                 isStale: false,

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// 零死鎖子程序執行器：啟動前即並行消費 stdout / stderr，限制緩衝上限並於逾時時強制回收（解決大輸出管線阻塞）
 enum SubprocessRunner {
@@ -8,6 +9,38 @@ enum SubprocessRunner {
         var stderr: String
         var status: Int32
         var timedOut: Bool
+    }
+
+    private final class Capture: Sendable {
+        private struct Buffer {
+            var data = Data()
+            var closed = false
+        }
+
+        private let buffer = OSAllocatedUnfairLock(initialState: Buffer())
+
+        func listen(to handle: FileHandle, limit: Int, group: DispatchGroup) {
+            group.enter()
+            handle.readabilityHandler = { [self] handle in
+                let chunk = handle.availableData
+                let finished = buffer.withLock { state in
+                    if chunk.isEmpty {
+                        guard !state.closed else { return false }
+                        state.closed = true
+                        return true
+                    }
+                    let remaining = max(0, limit - state.data.count)
+                    state.data.append(chunk.prefix(remaining))
+                    return false
+                }
+                if finished {
+                    handle.readabilityHandler = nil
+                    group.leave()
+                }
+            }
+        }
+
+        var string: String { buffer.withLock { String(data: $0.data, encoding: .utf8) ?? "" } }
     }
 
     static func run(
@@ -44,63 +77,13 @@ enum SubprocessRunner {
             proc.standardError = FileHandle.nullDevice
         }
 
-        let lock = NSLock()
-        var outData = Data()
-        var errData = Data()
-
-        func appendBounded(_ storage: inout Data, chunk: Data) {
-            guard !chunk.isEmpty else { return }
-            if storage.count < maxBytes {
-                let remaining = maxBytes - storage.count
-                if chunk.count <= remaining {
-                    storage.append(chunk)
-                } else {
-                    storage.append(chunk.prefix(remaining))
-                }
-            }
-        }
-
         let pipeGroup = DispatchGroup()
-
+        let stdout = Capture()
+        let stderr = Capture()
         let outHandle = outPipe.fileHandleForReading
-        pipeGroup.enter()
-        var outClosed = false
-        outHandle.readabilityHandler = { handle in
-            let chunk = handle.availableData
-            if chunk.isEmpty {
-                handle.readabilityHandler = nil
-                lock.lock()
-                let shouldLeave = !outClosed
-                outClosed = true
-                lock.unlock()
-                if shouldLeave { pipeGroup.leave() }
-                return
-            }
-            lock.lock()
-            appendBounded(&outData, chunk: chunk)
-            lock.unlock()
-        }
-
         let errHandle = errPipe?.fileHandleForReading
-        var errClosed = (errHandle == nil)
-        if let errHandle {
-            pipeGroup.enter()
-            errHandle.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if chunk.isEmpty {
-                    handle.readabilityHandler = nil
-                    lock.lock()
-                    let shouldLeave = !errClosed
-                    errClosed = true
-                    lock.unlock()
-                    if shouldLeave { pipeGroup.leave() }
-                    return
-                }
-                lock.lock()
-                appendBounded(&errData, chunk: chunk)
-                lock.unlock()
-            }
-        }
+        stdout.listen(to: outHandle, limit: maxBytes, group: pipeGroup)
+        if let errHandle { stderr.listen(to: errHandle, limit: maxBytes, group: pipeGroup) }
 
         let sema = DispatchSemaphore(value: 0)
         proc.terminationHandler = { _ in
@@ -135,14 +118,9 @@ enum SubprocessRunner {
         outHandle.readabilityHandler = nil
         errHandle?.readabilityHandler = nil
 
-        lock.lock()
-        let outStr = String(data: outData, encoding: .utf8) ?? ""
-        let errStr = String(data: errData, encoding: .utf8) ?? ""
-        lock.unlock()
-
         return Output(
-            stdout: outStr,
-            stderr: timedOut ? L("執行逾時", "执行超时", "Timed out") : errStr,
+            stdout: stdout.string,
+            stderr: timedOut ? L("執行逾時", "执行超时", "Timed out") : stderr.string,
             status: timedOut ? -1 : proc.terminationStatus,
             timedOut: timedOut
         )

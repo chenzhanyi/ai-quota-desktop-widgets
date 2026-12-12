@@ -19,7 +19,27 @@ struct QuotaWindow: Codable, Equatable, Identifiable {
     }
 }
 
-struct DailyTokenPoint: Identifiable, Codable, Equatable {
+protocol TokenBuckets {
+    var inputTokens: Int64 { get set }
+    var cacheCreationTokens: Int64 { get set }
+    var cacheReadTokens: Int64 { get set }
+    var outputTokens: Int64 { get set }
+}
+
+extension TokenBuckets {
+    func tokens(includeCacheRead: Bool) -> Int64 {
+        inputTokens + cacheCreationTokens + outputTokens + (includeCacheRead ? cacheReadTokens : 0)
+    }
+
+    mutating func addTokens(from other: some TokenBuckets) {
+        inputTokens += other.inputTokens
+        cacheCreationTokens += other.cacheCreationTokens
+        cacheReadTokens += other.cacheReadTokens
+        outputTokens += other.outputTokens
+    }
+}
+
+struct DailyTokenPoint: TokenBuckets, Identifiable, Codable, Equatable {
     var id: String { dateKey }
     var dateKey: String // yyyy-MM-dd (local)
     var date: Date
@@ -27,16 +47,9 @@ struct DailyTokenPoint: Identifiable, Codable, Equatable {
     var cacheCreationTokens: Int64
     var cacheReadTokens: Int64
     var outputTokens: Int64
-
-    func tokens(includeCacheRead: Bool) -> Int64 {
-        if includeCacheRead {
-            return inputTokens + cacheCreationTokens + cacheReadTokens + outputTokens
-        }
-        return inputTokens + cacheCreationTokens + outputTokens
-    }
 }
 
-struct ModelUsageBreakdown: Identifiable, Codable, Equatable {
+struct ModelUsageBreakdown: TokenBuckets, Identifiable, Codable, Equatable {
     var id: String { "\(provider.rawValue)::\(model)" }
     var provider: ProviderKind
     var model: String
@@ -45,16 +58,9 @@ struct ModelUsageBreakdown: Identifiable, Codable, Equatable {
     var cacheReadTokens: Int64
     var outputTokens: Int64
     var requestCount: Int
-
-    func tokens(includeCacheRead: Bool) -> Int64 {
-        if includeCacheRead {
-            return inputTokens + cacheCreationTokens + cacheReadTokens + outputTokens
-        }
-        return inputTokens + cacheCreationTokens + outputTokens
-    }
 }
 
-struct TokenEventRecord: Codable, Equatable {
+struct TokenEventRecord: TokenBuckets, Codable, Equatable {
     var provider: ProviderKind
     var sessionId: String
     var model: String
@@ -63,16 +69,12 @@ struct TokenEventRecord: Codable, Equatable {
     var cacheCreationTokens: Int64
     var cacheReadTokens: Int64
     var outputTokens: Int64
-
-    func tokens(includeCacheRead: Bool) -> Int64 {
-        if includeCacheRead {
-            return inputTokens + cacheCreationTokens + cacheReadTokens + outputTokens
-        }
-        return inputTokens + cacheCreationTokens + outputTokens
-    }
+    // Older records represent one completed response per token event.
+    var completedResponses: Int? = nil
+    var responseCount: Int { completedResponses ?? 1 }
 }
 
-struct SessionRecord: Identifiable, Codable, Equatable {
+struct SessionRecord: TokenBuckets, Identifiable, Codable, Equatable {
     var id: String
     var provider: ProviderKind
     var title: String
@@ -85,13 +87,6 @@ struct SessionRecord: Identifiable, Codable, Equatable {
     var cacheCreationTokens: Int64
     var cacheReadTokens: Int64
     var outputTokens: Int64
-
-    func tokens(includeCacheRead: Bool) -> Int64 {
-        if includeCacheRead {
-            return inputTokens + cacheCreationTokens + cacheReadTokens + outputTokens
-        }
-        return inputTokens + cacheCreationTokens + outputTokens
-    }
 }
 
 /// 依事件時間範圍動態彙總會話（確保熱力圖、用量頁會話數與會話列表在跨日會話下 100% 一致）
@@ -111,76 +106,47 @@ enum SessionRangeAggregator {
         return sessionRecordId
     }
 
-    static func sessionsInRange(
-        events: [TokenEventRecord],
-        allSessions: [SessionRecord],
-        since: Date,
-        until: Date
-    ) -> [SessionRecord] {
-        struct Key: Hashable {
-            var provider: ProviderKind
-            var sessionId: String
+    struct Key: Hashable, Sendable {
+        let provider: ProviderKind
+        let sessionId: String
+    }
+
+    static func metadata(_ sessions: [SessionRecord]) -> [Key: SessionRecord] {
+        var result: [Key: SessionRecord] = [:]
+        for s in sessions {
+            let raw = canonicalRawSessionId(provider: s.provider, sessionRecordId: s.id)
+            result[Key(provider: s.provider, sessionId: raw)] = s
+        }
+        return result
+    }
+
+    struct Totals {
+        var record: SessionRecord
+        var models: [String: Int64] = [:]
+
+        init(event: TokenEventRecord, metadata: SessionRecord?) {
+            record = SessionRecord(id: metadata?.id ?? "\(event.provider.rawValue)-\(event.sessionId)",
+                provider: event.provider, title: metadata?.title ?? "\(event.provider.displayName) \(event.sessionId.prefix(8))",
+                workspace: metadata?.workspace ?? "", primaryModel: event.model,
+                startedAt: metadata?.startedAt ?? event.timestamp, lastActivityAt: event.timestamp,
+                messageCount: 0, inputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, outputTokens: 0)
         }
 
-        // 建立 (provider, rawSessionId) -> SessionRecord 對照表（統一還原四家掃描器前綴：agy- / claude- / codex- / dsh-）
-        var metaByKey: [Key: SessionRecord] = [:]
-        for s in allSessions {
-            metaByKey[Key(provider: s.provider, sessionId: s.id)] = s
-            let rawId = canonicalRawSessionId(provider: s.provider, sessionRecordId: s.id)
-            if rawId != s.id {
-                metaByKey[Key(provider: s.provider, sessionId: rawId)] = s
-            }
+        mutating func add(_ event: TokenEventRecord) {
+            record.addTokens(from: event)
+            record.startedAt = min(record.startedAt, event.timestamp)
+            record.lastActivityAt = max(record.lastActivityAt, event.timestamp)
+            record.messageCount += event.responseCount
+            models[event.model, default: 0] += event.tokens(includeCacheRead: true)
         }
 
-        var grouped: [Key: [TokenEventRecord]] = [:]
-        for ev in events where ev.timestamp >= since && ev.timestamp < until {
-            grouped[Key(provider: ev.provider, sessionId: ev.sessionId), default: []].append(ev)
+        func finish() -> SessionRecord {
+            var result = record
+            result.primaryModel = models.max { a, b in
+                a.value == b.value ? a.key > b.key : a.value < b.value
+            }?.key ?? record.primaryModel
+            return result
         }
-
-        var out: [SessionRecord] = []
-        for (key, evs) in grouped {
-            var inp: Int64 = 0
-            var cc: Int64 = 0
-            var cr: Int64 = 0
-            var outTok: Int64 = 0
-            var firstAt = evs[0].timestamp
-            var lastAt = evs[0].timestamp
-            var modelTotals: [String: Int64] = [:]
-
-            for e in evs {
-                inp += e.inputTokens
-                cc += e.cacheCreationTokens
-                cr += e.cacheReadTokens
-                outTok += e.outputTokens
-                if e.timestamp < firstAt { firstAt = e.timestamp }
-                if e.timestamp > lastAt { lastAt = e.timestamp }
-                modelTotals[e.model, default: 0] += e.tokens(includeCacheRead: true)
-            }
-
-            let meta = metaByKey[key]
-            let topModel = modelTotals.max(by: { $0.value < $1.value })?.key ?? meta?.primaryModel ?? evs[0].model
-            let record = SessionRecord(
-                id: meta?.id ?? "\(key.provider.rawValue)-\(key.sessionId)",
-                provider: key.provider,
-                title: meta?.title ?? "\(key.provider.displayName) \(key.sessionId.prefix(8))",
-                workspace: meta?.workspace ?? "",
-                primaryModel: topModel,
-                startedAt: meta?.startedAt ?? firstAt,
-                lastActivityAt: lastAt,
-                messageCount: evs.count,
-                inputTokens: inp,
-                cacheCreationTokens: cc,
-                cacheReadTokens: cr,
-                outputTokens: outTok
-            )
-            out.append(record)
-        }
-
-        // 若示範模式或僅有 SessionRecord 而無對應時間內 events，不遺漏無事件的會話
-        if out.isEmpty && events.isEmpty {
-            return allSessions.filter { $0.lastActivityAt >= since && $0.lastActivityAt < until }
-        }
-        return out
     }
 }
 
@@ -247,6 +213,19 @@ struct DeepSeekDailySpendPoint: Identifiable, Codable, Equatable {
     var closingBalance: Double?
 }
 
+struct DeepSeekWallet: Codable, Identifiable, Equatable {
+    var id: String { currency }
+    var currency: String
+    var total: Double
+    var topped: Double = 0
+    var granted: Double = 0
+    var today: Double = 0
+    var days7: Double = 0
+    var days30: Double = 0
+    var referenceTank: Double = 0
+    var series30d: [DeepSeekDailySpendPoint] = []
+}
+
 struct DeepSeekSnapshot: Codable, Equatable {
     var accountID: UUID?
     var accountName: String = "DeepSeek"
@@ -268,6 +247,13 @@ struct DeepSeekSnapshot: Codable, Equatable {
     var updatedAt: Date?
     var isStale: Bool = false
     var errorMessage: String?
+
+    var otherWallets: [DeepSeekWallet]? = nil
+
+    var hasBalanceReading: Bool { isConfigured && updatedAt != nil }
+    var pendingBalanceLabel: String {
+        errorMessage == nil ? L("正在查詢餘額…", "正在查询余额…", "Fetching balance…") : L("查詢失敗", "查询失败", "Balance unavailable")
+    }
 
     var currencySymbol: String {
         switch currency.uppercased() {
@@ -294,7 +280,7 @@ struct DeepSeekSnapshot: Codable, Equatable {
     }
 
     var isDanger: Bool {
-        guard isConfigured else { return false }
+        guard hasBalanceReading else { return false }
         return !isAvailable || totalBalance <= lowBalanceThreshold || remainingTankPercent <= 15.0
     }
 
@@ -367,10 +353,6 @@ struct GrokBotSnapshot: Codable, Equatable {
 
     var hasActiveTrialCredits: Bool {
         hasActiveTrialCredits(at: Date())
-    }
-
-    var hasTrialCredits: Bool {
-        hasActiveTrialCredits
     }
 
     var trialRemainingRatioPercent: Double {
@@ -446,13 +428,10 @@ enum SummaryTimeRange: String, CaseIterable, Identifiable {
         }
     }
 
-    var cutoffDate: Date {
-        switch self {
-        case .hours24: return Date().addingTimeInterval(-86400)
-        case .days7: return Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: Date())) ?? Date()
-        case .days30: return Calendar.current.date(byAdding: .day, value: -29, to: Calendar.current.startOfDay(for: Date())) ?? Date()
-        case .days90: return Calendar.current.date(byAdding: .day, value: -89, to: Calendar.current.startOfDay(for: Date())) ?? Date()
-        }
+
+    func cutoff(at now: Date, calendar: Calendar) -> Date {
+        if self == .hours24 { return now.addingTimeInterval(-86400) }
+        return calendar.date(byAdding: .day, value: 1 - dayCount, to: calendar.startOfDay(for: now)) ?? now
     }
 }
 

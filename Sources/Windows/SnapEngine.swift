@@ -246,8 +246,4 @@ enum SnapEngine {
         CGPoint(x: topLeft.x, y: screen.maxY - topLeft.y - height)
     }
 
-    /// AppKit 左下角座標轉左上角座標（用於持久化）
-    static func appKitOriginToTopLeft(_ origin: CGPoint, height: CGFloat, screen: CGRect) -> CGPoint {
-        CGPoint(x: origin.x, y: screen.maxY - origin.y - height)
-    }
 }

@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20編譯-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.2-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.5.3-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -40,7 +40,7 @@
 | **Claude** | **5 小時限額**、**每週限額**與模型專屬週限額（Opus / Sonnet / Fable）、重置倒數、消耗速度推估與近 7 天 Token。<br>**安全規矩**：Claude 桌面版一關閉即停止一切讀取並凍結變暗，重開自動恢復 | 本機紀錄 + 可選官方 OAuth 同步 |
 | **Claude Ready** | **本地網路安全體檢（不依賴第三方檢測站）**：0–100 安全評分、出口地區合規、住宅／機房 ASN 辨識、Cloudflare 盾預檢、Web/API 分流一致性、本機 IPv6/DNS 防洩漏、出口漂移哨兵與 `NWPathMonitor` 切網自動自檢 | 直測 `claude.ai` + 標準 DNS (Team Cymru / DNSBL) / RDAP + 本機系統診斷 |
 | **Codex** | **依方案自動切換版面**：Plus 顯示 **5 小時＋每週**雙列限額（與 Claude 一致）；Pro 單列每週限額時自動補齊近 7 天迷你趨勢圖與三段式底欄 | 本機 `~/.codex/sessions` + 可選官方同步 |
-| **DeepSeek** | 帳戶可用總餘額（`CNY ¥` / `USD $`）、**充值／贈送雙色分段水位**、自訂低餘額警示，並於本機自動記錄每日餘額差值繪製**近 30 天花費趨勢圖**（大號可點擊單日明細）；同時收錄 **DeepSeek Harness** 本機會話與 Token | Keychain 金鑰查官方 `/user/balance` + 本機帳本與 Harness 日誌 |
+| **DeepSeek** | 依幣別顯示可用餘額及花費（`CNY ¥` / `USD $`），舊帳本會自動遷移、**充值／贈送雙色分段水位**、自訂低餘額警示，並於本機自動記錄每日餘額差值繪製**近 30 天花費趨勢圖**（大號可點擊單日明細）；同時收錄 **DeepSeek Harness** 本機會話與 Token | Keychain 金鑰查官方 `/user/balance` + 本機帳本與 Harness 日誌 |
 | **Grok Bot** | 顯示與 Cursor 共用的 **Premium 每週限額**、重置倒數、消耗速度推估，以及**近 7 天每日互動趨勢與活躍 Bot 排行**；**加贈試用餘額自動偵測**（有有效餘額時顯示進度與到期日，過期／用完／無加贈時自動切回常態指標） | **純本機免聯網**唯讀解析 `sand-client-persistence` |
 | **流量使用（eSIM）** | 貼上自訂查詢網址即自動監控（原生支援 BillionConnect / Trip 格式如 `flow-consumer-center.billionconnect.com/usageq/trip/...`，相容一般 JSON／網頁 GB 數值），顯示已用／總量上限、剩餘效期與地區每日明細 | 僅查詢使用者自填網址 |
 | **Token 用量總覽** | 彙總 Antigravity、Claude、Codex 與 DeepSeek Harness 近 7 天 Token、多色占比與圓環圖；點左上角圖示開啟完整 **Agent HUD 用量匯總視窗** | 純本機彙總 |

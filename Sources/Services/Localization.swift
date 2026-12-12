@@ -1,3 +1,4 @@
+import os
 import Foundation
 
 /// 使用者選擇的介面語言（可即時切換，無須重啟 App）
@@ -36,20 +37,13 @@ enum ResolvedLanguage: String, Equatable {
 }
 
 enum L10n {
-    private static let lock = NSLock()
-    private static var _resolved: ResolvedLanguage = detectSystemLanguage()
+    private static let language = OSAllocatedUnfairLock(initialState: detectSystemLanguage())
 
-    static var current: ResolvedLanguage {
-        lock.lock()
-        defer { lock.unlock() }
-        return _resolved
-    }
+    static var current: ResolvedLanguage { language.withLock { $0 } }
 
-    static func apply(_ language: AppLanguage) {
-        let r = language.resolved
-        lock.lock()
-        _resolved = r
-        lock.unlock()
+    static func apply(_ selection: AppLanguage) {
+        let resolved = selection.resolved
+        language.withLock { $0 = resolved }
     }
 
     static func detectSystemLanguage() -> ResolvedLanguage {

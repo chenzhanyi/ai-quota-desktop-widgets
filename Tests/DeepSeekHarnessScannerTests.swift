@@ -1,7 +1,6 @@
 import Foundation
 
-// From the repository root:
-// swiftc -parse-as-library -lsqlite3 Sources/Models/*.swift Sources/Services/{DeepSeekHarnessScanner,LocalLogScanner,GrokBotScanner,Formatters,Localization}.swift Tests/DeepSeekHarnessScannerTests.swift -o /tmp/check-harness && /tmp/check-harness
+// Run via ./test.sh.
 @main
 enum DeepSeekHarnessScannerTests {
     static func main() throws {

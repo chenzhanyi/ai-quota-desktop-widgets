@@ -1,0 +1,286 @@
+import Foundation
+
+private final class TrafficFixture: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        let body: String
+        switch url.host {
+        case "api.deepseek.com":
+            body = #"{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"100","topped_up_balance":"90","granted_balance":"10"},{"currency":"CNY","total_balance":"4.83","topped_up_balance":"4.83","granted_balance":"0"}]}"#
+        case "zero.billionconnect.com":
+            body = #"{"tradeCode":1000,"tradeData":{"packageInfoList":[{"usageDetailList":[{"usage":"0MB"}]}]}}"#
+        case "partial.billionconnect.com":
+            body = #"{"tradeCode":1000,"tradeData":{"packageInfoList":[{"usageDetailList":[{"usage":"3GB"},{}]}]}}"#
+        case "empty.billionconnect.com": body = #"{"tradeCode":1000,"tradeData":{}}"#
+        default: body = "<script>used 99 GB</script><p>方案 50 GB</p><b>已用流量</b> 2&nbsp;GB"
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// Lets tests deliver results on either side of a configuration or network change.
+private actor ProbeGate {
+    private var waiting: CheckedContinuation<ClaudeReadyProbeInput, Never>?
+    private var arrivals = 0
+
+    func probe() async -> ClaudeReadyProbeInput {
+        arrivals += 1
+        return await withCheckedContinuation { waiting = $0 }
+    }
+    func wait(for count: Int) async {
+        let deadline = Date().addingTimeInterval(10)
+        while arrivals < count && Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        precondition(arrivals == count && waiting != nil, "Probe did not arrive")
+    }
+    func finish(_ ip: String) {
+        let continuation = waiting
+        waiting = nil
+        continuation?.resume(returning: ClaudeReadyProbeInput(egressIP: ip, countryCode: "US"))
+    }
+}
+
+enum AuditRepairTests {
+    @MainActor static func run(in tmp: URL) async throws {
+        try ledgers(in: tmp)
+        try logs(in: tmp)
+        try ranges(in: tmp)
+        await httpResponses()
+        try await refreshes(in: tmp)
+    }
+
+    private static func ledgers(in tmp: URL) throws {
+        let file = tmp.appendingPathComponent("legacy.json")
+        let now = Date()
+        let day = Formatters.dayKeyFormatter.string(from: now)
+        let old = #"{"accounts":{"abc":{"currency":"CNY","lastBalance":40,"peakBalance":50,"dailySpend":{"DAY":10},"dailyClosing":{"DAY":40}}}}"#
+        try Data(old.replacingOccurrences(of: "DAY", with: day).utf8).write(to: file)
+        func record(_ pairs: [(String, Double)]) throws -> [DeepSeekWallet] {
+            try DeepSeekService(ledgerURL: file).recordBalances(pairs.map { DeepSeekWallet(currency: $0.0, total: $0.1) },
+                accountId: "abc", manualReference: nil, lowBalanceAlert: 10, now: now)
+        }
+        let first = try record([("USD", 100), ("CNY", 35)])
+        precondition(first.map(\.today) == [0, 15])
+        let dollars = try record([("USD", 97)])
+        precondition(dollars[0].days30 == 3)
+        let both = try record([("CNY", 34), ("USD", 96)])
+        precondition(both.map(\.days7) == [16, 4] && both[0].series30d.last?.closingBalance == 34)
+        DeepSeekService(ledgerURL: file).resetBalanceBaseline(for: "abc")
+        let reset = try record([("CNY", 1), ("USD", 0)])
+        precondition(reset.map(\.today) == [16, 4])
+        let corrupt = Data("broken ledger".utf8)
+        try corrupt.write(to: file)
+        do { _ = try record([("CNY", 2)]); preconditionFailure("Unreadable ledger was overwritten") }
+        catch { let retained = try Data(contentsOf: file); precondition(retained == corrupt) }
+        var balance = DeepSeekSnapshot(isConfigured: true, errorMessage: "offline")
+        precondition(!balance.hasBalanceReading && !balance.isDanger)
+        balance.updatedAt = now
+        precondition(balance.hasBalanceReading && balance.isDanger)
+    }
+
+    private static func logs(in tmp: URL) throws {
+        let fm = FileManager.default
+        func fixture(_ relative: String, _ body: String) throws -> URL {
+            let file = tmp.appendingPathComponent(relative)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(body.utf8).write(to: file)
+            return file
+        }
+        func append(_ line: String, to file: URL) throws {
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(line.utf8))
+        }
+        let check = try fixture("checkpoint", "{\"n\":1}\n{\"n\":2}")
+        var cache = IncrementalJSONLog<[Int]>()
+        var reads = 0
+        func read() -> [Int]? {
+            cache.read(check.path, initial: []) { state, row, _ in state.append(row["n"] as! Int); reads += 1 }
+        }
+        precondition(read() == [1, 2] && reads == 2)
+        precondition(read() == [1, 2] && reads == 2)
+        try append("\n{\"n\":", to: check)
+        precondition(read() == [1, 2] && reads == 3)
+        try append("3}\n", to: check)
+        precondition(read() == [1, 2, 3] && reads == 4)
+        try Data("{\"n\":9}\n".utf8).write(to: check)
+        precondition(read() == [9])
+        let attrs = try fm.attributesOfItem(atPath: check.path)
+        try Data("{\"n\":7}\n".utf8).write(to: check, options: .atomic)
+        try fm.setAttributes([.modificationDate: attrs[.modificationDate]!], ofItemAtPath: check.path)
+        precondition(read() == [7])
+
+        let codex = try fixture(".codex/sessions/live.jsonl", """
+        {"type":"session_meta","payload":{"id":"shared","cwd":"/tmp/project"}}
+        {"type":"turn_context","payload":{"model":"codex-fixture"}}
+        {"type":"event_msg","timestamp":"2026-01-01T12:00:00Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":5,"total_tokens":15}},"rate_limits":{"primary":{"used_percent":23,"window_minutes":300}}}}
+        """)
+        let claude = try fixture(".claude/projects/project/session.jsonl", """
+        {"type":"user","sessionId":"c","message":{"content":"First title"}}
+        {"sessionId":"c","timestamp":"2026-01-01T12:00:00Z","requestId":"s","message":{"model":"claude-fixture","usage":{"output_tokens":1}}}
+        """)
+        let ag = try fixture(".gemini/antigravity/brain/a/.system_generated/logs/transcript.jsonl", """
+        {"type":"USER_INPUT","content":"A question"}
+        {"type":"PLANNER_RESPONSE","created_at":"2026-01-01T12:00:00Z","input_tokens":5}
+        """)
+        let scanner = LocalLogScanner(home: tmp)
+        let one = scanner.scanAll(includeClaude: true)
+        precondition(one.events.count == 3 && one.sessions.count == 3 && one.codexLocalQuota?.windows.first?.usedPercent == 23)
+        try append("\n" + #"{"type":"event_msg","timestamp":"2026-01-02T12:00:00Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":20,"cached_input_tokens":10,"output_tokens":10,"total_tokens":30}}}}"#, to: codex)
+        try append("\n" + #"{"sessionId":"c","timestamp":"2026-01-02T12:00:00Z","requestId":"s","message":{"model":"claude-fixture","usage":{"output_tokens":19}}}"#, to: claude)
+        try append("\n" + #"{"type":"PLANNER_RESPONSE","created_at":"2026-01-02T12:00:00Z","input_tokens":7}"#, to: ag)
+        let two = scanner.scanAll(includeClaude: true)
+        precondition(two.events.count == 5)
+        let delta = two.events.last { $0.provider == .codex }
+        precondition(delta?.inputTokens == 4 && delta?.cacheReadTokens == 6 && delta?.outputTokens == 5 && delta?.model == "codex-fixture")
+        precondition(two.sessions.first { $0.provider == .claude }?.title == "First title" && two.events.first { $0.provider == .claude }?.outputTokens == 19)
+        precondition(two.sessions.first { $0.provider == .antigravity }?.inputTokens == 12)
+        let archive = tmp.appendingPathComponent(".codex/archived_sessions/backup.jsonl")
+        try fm.createDirectory(at: archive.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: codex, to: archive)
+        precondition(scanner.scanAll(includeClaude: false).events.count == 4)
+        let original = try String(contentsOf: archive, encoding: .utf8)
+        try Data(original.replacingOccurrences(of: "codex-fixture", with: "older-model").utf8).write(to: archive, options: .atomic)
+        precondition(scanner.scanAll(includeClaude: false).events.last { $0.provider == .codex }?.model == "codex-fixture")
+        try Data(original.utf8).write(to: archive, options: .atomic)
+        try fm.removeItem(at: codex)
+        let moved = scanner.scanAll(includeClaude: true)
+        precondition(moved.events == two.events && moved.codexLocalQuota == two.codexLocalQuota)
+        precondition(!scanner.scanClaudeOnly(shouldContinue: { false }).completed)
+        precondition(scanner.scanAll(includeClaude: false).events.allSatisfy { $0.provider != .claude })
+        precondition(scanner.scanClaudeOnly().events.count == 1)
+    }
+
+    private static func ranges(in tmp: URL) throws {
+        let dir = tmp.appendingPathComponent(".dsh/sessions/workspace/day")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let log = """
+        {"type":"session","id":"d","createdAt":100000}
+        {"type":"assistant/attempt","seq":1,"time":86399000,"data":{"turn":1,"step":0,"usage":{"inputTokens":7,"cacheReadTokens":5}}}
+        {"type":"assistant/attempt","seq":2,"time":86399500,"data":{"turn":2,"step":0,"usage":{"inputTokens":3}}}
+        {"type":"assistant/message","seq":3,"time":86401000,"data":{"turn":1,"step":0}}
+        """
+        try Data(log.utf8).write(to: dir.appendingPathComponent("session.v4.jsonl"))
+        let source = DeepSeekHarnessScanner(home: tmp.appendingPathComponent(".dsh")).scan()
+        precondition(source.sessions.first?.messageCount == 1 && source.events.count == 3)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let legacyISO = ISO8601DateFormatter()
+        legacyISO.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        for stamp in ["2026-03-08T13:00:00.123Z", "2026-03-08T13:00:00.123999+08:00", "2026-03-08T13:00:00.9999999+0800"] {
+            precondition(Formatters.parseISO(stamp) == legacyISO.date(from: stamp))
+        }
+        let midnight = Date(timeIntervalSince1970: 86400), end = midnight.addingTimeInterval(86400)
+        let index = UsageAnalytics(events: source.events, sessions: source.sessions, now: end, calendar: calendar)
+        let early = index.report(since: midnight.addingTimeInterval(-86400), until: midnight)
+        let late = index.report(since: midnight, until: end)
+        precondition(early.sessions.first?.messageCount == 0 && early.tokens(for: .deepseek, includeCacheRead: true) == 15)
+        precondition(early.tokens(for: .deepseek, includeCacheRead: false) == 10 && late.sessions.first?.messageCount == 1)
+        precondition(late.tokens(for: .deepseek, includeCacheRead: true) == 0)
+        precondition(index.yearHeatmap(includeCacheRead: true)["1970-01-01"] == 15)
+        let boundary = midnight.addingTimeInterval(86399)
+        let rolling = index.report(since: SummaryTimeRange.hours24.cutoff(at: boundary, calendar: calendar), until: boundary)
+        precondition(rolling.tokens(for: .deepseek, includeCacheRead: true) == 15 && index.nextRollingChange(after: boundary) == boundary)
+        let advanced = boundary.addingTimeInterval(0.25)
+        precondition(index.report(since: advanced.addingTimeInterval(-86400), until: advanced).tokens(for: .deepseek, includeCacheRead: true) == 3)
+        let unchanged = UsageAnalytics.updated(from: index, events: source.events, sessions: source.sessions, now: end, calendar: calendar)
+        precondition(unchanged === index)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let shifted = UsageAnalytics.updated(from: index, events: source.events, sessions: source.sessions, now: end, calendar: calendar)
+        precondition(shifted !== index && shifted.yearHeatmap(includeCacheRead: true)["1970-01-02"] == nil)
+        let dst = Formatters.parseISO("2026-03-09T07:00:00Z")!
+        let weekStart = SummaryTimeRange.days7.cutoff(at: dst, calendar: calendar)
+        precondition(dst.timeIntervalSince(weekStart) == (6 * 24 - 1) * 3600)
+    }
+
+    private static func httpResponses() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [TrafficFixture.self]
+        let balance = DeepSeekService(ephemeral: true, configuration: config, readKey: { _ in "fixture" })
+        let result = await balance.fetchBalance(account: DeepSeekAccountConfig(name: "Test", maskedKey: "fixture"))
+        precondition(result.hasBalanceReading && result.currency == "CNY" && result.totalBalance == 4.83)
+        precondition(result.otherWallets?.first?.currency == "USD" && result.otherWallets?.first?.total == 100)
+        let fetcher = TrafficFetcher(configuration: config)
+        func fetch(_ host: String) async -> TrafficSnapshot {
+            await fetcher.fetch(config: .init(name: "", url: "https://\(host)/usage?token=fixture"))
+        }
+        let html = await fetch("example.invalid")
+        precondition(html.updatedAt != nil && html.totalUsedGB == 2)
+        precondition(TrafficFetcher.usedDataInHTML("Data allowance: 50 GB") == nil)
+        precondition(TrafficFetcher.usedDataInHTML("Plan 50 GB Used: —") == nil)
+        precondition(TrafficFetcher.usedDataInHTML("2 GB used of 50 GB") == 2)
+        for host in ["empty.billionconnect.com", "partial.billionconnect.com"] {
+            let result = await fetch(host)
+            precondition(result.updatedAt == nil && result.errorMessage != nil)
+        }
+        let zero = await fetch("zero.billionconnect.com")
+        precondition(zero.updatedAt != nil && zero.totalUsedGB == 0)
+    }
+
+    @MainActor private static func refreshes(in tmp: URL) async throws {
+        var lookup: CheckedContinuation<RemoteCommitInfo?, Never>?
+        let updater = AppUpdater { _ in await withCheckedContinuation { lookup = $0 } }
+        let update = Task { await updater.performUpdate(repoURL: "https://github.com/example/old", expectedSHA: "old") }
+        while lookup == nil { await Task.yield() }
+        updater.invalidateIfRepoChanged("https://github.com/example/new")
+        lookup?.resume(returning: RemoteCommitInfo(sha: "changed"))
+        await update.value
+        precondition(updater.phase == .idle && updater.lastCheckedAt == nil && updater.progressLog.isEmpty)
+
+        let gate = ProbeGate()
+        let state = AppState(ephemeralShotMode: true, scanner: LocalLogScanner(home: tmp), readyProbe: { await gate.probe() })
+        let errorFile = tmp.appendingPathComponent("update-error.log")
+        try Data("swap failed".utf8).write(to: errorFile)
+        precondition(state.updater.phase == .idle)
+        state.updater.consumeLastSwapError(at: errorFile)
+        precondition(state.updater.phase == .failed("swap failed") && !FileManager.default.fileExists(atPath: errorFile.path))
+
+        state.settings.allowOfficialQuotaFetch = true
+        let local = ProviderQuotaSnapshot(provider: .claude, organizationId: "desktop", windows: [QuotaWindow(label: "desktop", usedPercent: 12, windowMinutes: 300)])
+        state.applyClaudeLocalQuota(local, activeOrgId: "desktop")
+        var cli = ProviderQuotaSnapshot(provider: .claude, windows: [QuotaWindow(label: "CLI", usedPercent: 95, windowMinutes: 300)])
+        for org in [nil, "other"] as [String?] {
+            cli.organizationId = org
+            state.applyClaudeQuotaResult(.success(cli), activeOrgId: "desktop")
+            precondition(state.claudeCardQuota == local && state.claudeOfficialQuota?.organizationId == org)
+        }
+        cli.organizationId = "desktop"
+        state.applyClaudeQuotaResult(.success(cli), activeOrgId: "desktop")
+        precondition(state.claudeCardQuota.windows == cli.windows && state.claudeQuota == local)
+        state.settings.allowOfficialQuotaFetch = false
+        state.invalidateClaudeWork()
+        precondition(state.claudeCardQuota == local && state.claudeOfficialQuota == nil)
+
+        let check = Task { await state.refreshClaudeReadyOnly() }
+        await gate.wait(for: 1)
+        await state.refreshClaudeReadyOnly(triggeredByNetworkChange: true)
+        await state.refreshClaudeReadyOnly(triggeredByNetworkChange: true)
+        await gate.finish("192.0.2.1")
+        await gate.wait(for: 2)
+        precondition(state.claudeReadySnapshot.recentHistory.isEmpty)
+        await gate.finish("192.0.2.2")
+        await check.value
+        precondition(state.claudeReadySnapshot.recentHistory.map(\.ip) == ["192.0.2.2"])
+
+        state.settings.widgets = [WidgetInstance(provider: .claudeReady, size: .small)]
+        let refresh = Task { await state.refreshAll() }
+        await gate.wait(for: 3)
+        await state.refreshAll(fromTimer: true)
+        let manual = Task { await state.refreshAll() }
+        await Task.yield()
+        await gate.finish("192.0.2.3")
+        await gate.wait(for: 4)
+        precondition(state.isRefreshing && state.lastRefreshAt != nil)
+        await state.refreshAll(fromTimer: true)
+        await gate.finish("192.0.2.4")
+        await manual.value
+        await refresh.value
+        precondition(!state.isRefreshing)
+    }
+}

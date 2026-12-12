@@ -10,6 +10,16 @@ struct UsageSummaryView: View {
     @State private var sessionProviderFilter: ProviderKind? = nil
     @State private var selectedSessionId: String? = nil
 
+    private struct RangeSelection: Hashable {
+        let snapshot: UUID
+        let bounds: Range<Int>
+        let day: String?
+        let timeRange: SummaryTimeRange
+        let metadataCutoff: Date?
+    }
+    @State private var asOf = Date()
+    @State private var loaded: (selection: RangeSelection, report: UsageReport)?
+
     init(state: AppState, initialTab: SummaryTab = .usage, initialRange: SummaryTimeRange = .days30) {
         self.state = state
         _activeTab = State(initialValue: initialTab)
@@ -22,24 +32,50 @@ struct UsageSummaryView: View {
 
     private var effectiveRangeDates: (start: Date, end: Date) {
         if let dayKey = selectedHeatmapDay, let day = Formatters.dayKeyFormatter.date(from: dayKey),
-           let nextDay = Calendar.current.date(byAdding: .day, value: 1, to: day) {
+           let nextDay = state.usage.calendar.date(byAdding: .day, value: 1, to: day) {
             return (day, nextDay)
         }
-        return (timeRange.cutoffDate, Date())
+        let now = max(asOf, state.usage.createdAt)
+        return (timeRange.cutoff(at: now, calendar: state.usage.calendar), now)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let index = state.usage
+        let range = effectiveRangeDates
+        let bounds = index.bounds(since: range.start, until: range.end)
+        let selection = RangeSelection(snapshot: index.id, bounds: bounds, day: selectedHeatmapDay,
+                                       timeRange: timeRange, metadataCutoff: index.hasOnlyMetadata ? range.start : nil)
+        let ready = index.cached(bounds)
+        let report = ready ?? (loaded?.selection == selection ? loaded?.report : nil)
+        return VStack(spacing: 0) {
             topToolbar
             Divider().background(HUDTheme.subtleDivider)
 
-            switch activeTab {
-            case .usage:
-                usageTabBody
-            case .sessions:
-                sessionsTabBody
+            if let report {
+                switch activeTab {
+                case .usage: usageTabBody(report: report)
+                case .sessions: sessionsTabBody(report: report)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .task(id: selection) {
+            if ready == nil {
+                let result = await Task.detached(priority: .userInitiated) {
+                    index.report(since: range.start, until: range.end)
+                }.value
+                guard !Task.isCancelled else { return }
+                loaded = (selection, result)
+            }
+            if selectedHeatmapDay == nil, timeRange == .hours24,
+               let next = index.nextRollingChange(after: range.end) {
+                do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow) + 0.001)) }
+                catch { return }
+                asOf = Date()
+            }
+        }
+        .onAppear { asOf = Date() }
         .frame(minWidth: 900, minHeight: 620)
         .background(HUDTheme.windowBackground)
         .preferredColorScheme(.dark)
@@ -84,6 +120,7 @@ struct UsageSummaryView: View {
                     let active = r == timeRange && selectedHeatmapDay == nil
                     Button(action: {
                         selectedHeatmapDay = nil
+                        asOf = Date()
                         timeRange = r
                     }) {
                         Text(r.label)
@@ -141,17 +178,11 @@ struct UsageSummaryView: View {
 
     // MARK: - Usage Tab
 
-    private var usageTabBody: some View {
+    private func usageTabBody(report: UsageReport) -> some View {
         let range = effectiveRangeDates
-        let provTotals = state.providerTotals(since: range.start, until: range.end, includeCacheRead: includeCache)
+        let provTotals = report.providerTotals(includeCacheRead: includeCache)
         let grandTotal = provTotals.reduce(Int64(0)) { $0 + $1.1 }
-        let models = state.modelBreakdown(since: range.start, until: range.end, includeCacheRead: includeCache)
-        let matchingSessions = SessionRangeAggregator.sessionsInRange(
-            events: state.events,
-            allSessions: state.sessions,
-            since: range.start,
-            until: range.end
-        )
+        let models = report.models(includeCacheRead: includeCache)
         let divisor = selectedHeatmapDay != nil ? 1 : max(1, timeRange.dayCount)
         let dailyAvg = grandTotal / Int64(divisor)
         let topModel = models.first?.model ?? "—"
@@ -181,24 +212,25 @@ struct UsageSummaryView: View {
                 let rangeDesc = L("近 \(timeRange.label)", "近 \(timeRange.label)", "Last \(timeRange.label)")
                 HStack(spacing: 12) {
                     kpiCard(title: L("總 Token", "总 Token", "Total Tokens"), value: Formatters.tokens(grandTotal), sub: includeCache ? L("包含快取讀取", "包含缓存读取", "Incl. cache read") : L("不含快取讀取", "不含缓存读取", "Excl. cache read"))
-                    kpiCard(title: L("會話數", "会话数", "Sessions"), value: "\(matchingSessions.count)", sub: selectedHeatmapDay ?? rangeDesc)
+                    kpiCard(title: L("會話數", "会话数", "Sessions"), value: "\(report.sessions.count)", sub: selectedHeatmapDay ?? rangeDesc)
                     kpiCard(title: L("日均 Token", "日均 Token", "Daily Avg"), value: Formatters.tokens(dailyAvg), sub: L("平均每日消耗", "平均每日消耗", "Average per day"))
                     kpiCard(title: L("最常用模型", "最常用模型", "Top Model"), value: topModel, sub: models.first.map { Formatters.tokens($0.tokens(includeCacheRead: includeCache)) } ?? L("尚無紀錄", "暂无记录", "No records"))
                 }
 
                 if state.deepSeekSnapshot.isConfigured, state.deepSeekSnapshot.accountID == state.settings.activeDeepSeekAccount?.id {
                     deepSeekAccountCard(state.deepSeekSnapshot)
+                    OtherDeepSeekWallets(snapshot: state.deepSeekSnapshot)
                 }
 
                 // 一年使用熱力圖（點某一天只看那天）
                 YearHeatmapCard(
-                    dailyTotals: state.yearHeatmap(includeCacheRead: includeCache),
+                    dailyTotals: state.usage.yearHeatmap(includeCacheRead: includeCache),
                     selectedDay: $selectedHeatmapDay
                 )
 
                 // 各家堆疊柱狀圖
                 StackedUsageChartCard(
-                    series: state.stackedDailySeries(since: range.start, until: range.end, includeCacheRead: includeCache),
+                    series: state.usage.stackedSeries(report, since: range.start, until: range.end, includeCacheRead: includeCache),
                     rangeLabel: selectedHeatmapDay ?? rangeDesc
                 )
 
@@ -227,7 +259,7 @@ struct UsageSummaryView: View {
                 }
             }
             Spacer()
-            if snapshot.updatedAt != nil {
+            if snapshot.hasBalanceReading {
                 VStack(alignment: .trailing, spacing: 4) {
                     Text("\(L("充值", "充值", "Top-up"))  \(Formatters.currency(snapshot.toppedUpBalance, symbol: snapshot.currencySymbol))")
                     Text("\(L("贈送", "赠送", "Granted"))  \(Formatters.currency(snapshot.grantedBalance, symbol: snapshot.currencySymbol))")
@@ -243,7 +275,7 @@ struct UsageSummaryView: View {
                         .foregroundColor(HUDTheme.textSecondary)
                 }
             } else {
-                Text(snapshot.errorMessage ?? L("正在查詢餘額…", "正在查询余额…", "Fetching balance…")).font(.caption).foregroundColor(HUDTheme.textSecondary)
+                Text(snapshot.errorMessage ?? snapshot.pendingBalanceLabel).font(.caption).foregroundColor(HUDTheme.textSecondary)
             }
         }
         .padding(14)
@@ -431,15 +463,8 @@ struct UsageSummaryView: View {
 
     // MARK: - Sessions Tab
 
-    private var filteredSessions: [SessionRecord] {
-        let range = effectiveRangeDates
+    private func filteredSessions(_ ranged: [SessionRecord]) -> [SessionRecord] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let ranged = SessionRangeAggregator.sessionsInRange(
-            events: state.events,
-            allSessions: state.sessions,
-            since: range.start,
-            until: range.end
-        )
         let base = ranged.filter { s in
             if let pf = sessionProviderFilter, s.provider != pf { return false }
             if !q.isEmpty {
@@ -450,14 +475,14 @@ struct UsageSummaryView: View {
         }
         switch sessionSort {
         case .recent:
-            return base.sorted { $0.lastActivityAt > $1.lastActivityAt }
+            return base
         case .usage:
             return base.sorted { $0.tokens(includeCacheRead: includeCache) > $1.tokens(includeCacheRead: includeCache) }
         }
     }
 
-    private var sessionsTabBody: some View {
-        let list = filteredSessions
+    private func sessionsTabBody(report: UsageReport) -> some View {
+        let list = filteredSessions(report.sessions)
         let selected = list.first(where: { $0.id == selectedSessionId }) ?? list.first
 
         return VStack(spacing: 0) {
@@ -876,5 +901,25 @@ private struct StackedUsageChartCard: View {
         .background(HUDTheme.cardBackground)
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+struct OtherDeepSeekWallets: View {
+    let snapshot: DeepSeekSnapshot
+
+    var body: some View {
+        ForEach(snapshot.otherWallets ?? []) { wallet in
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(wallet.currency) · \(L("可用餘額", "可用余额", "Balance"))  \(Formatters.currency(wallet.total, symbol: ""))")
+                    .font(.headline.monospacedDigit())
+                HStack {
+                    Text(L("充值", "充值", "Top-up") + " " + Formatters.currency(wallet.topped, symbol: ""))
+                    Text(L("贈送", "赠送", "Granted") + " " + Formatters.currency(wallet.granted, symbol: ""))
+                    Text(L("近 30 天花費", "近 30 天花费", "30d spend") + " " + Formatters.currency(wallet.days30, symbol: ""))
+                }
+                .font(.caption.monospacedDigit()).foregroundColor(HUDTheme.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import Foundation
 
-enum RefreshOutcome<Snapshot> {
+enum RefreshOutcome<Snapshot: Sendable>: Sendable {
     case applied(Snapshot)
     case superseded
 }
@@ -39,10 +39,18 @@ final class AppState: ObservableObject {
     @Published var requestedSettingsTab: SettingsTab? = nil
 
     // 各家資料快照
-    @Published var events: [TokenEventRecord] = []
-    @Published var sessions: [SessionRecord] = []
+    @Published private(set) var usage = UsageAnalytics()
+    private var usageBuildVersion: UInt64 = 0
+    private var events: [TokenEventRecord] = []
+    private var sessions: [SessionRecord] = []
     @Published var antigravityQuota: AntigravityQuotaSnapshot = AntigravityQuotaSnapshot()
     @Published var claudeQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .claude)
+    @Published private(set) var claudeOfficialQuota: ProviderQuotaSnapshot?
+    var claudeCardQuota: ProviderQuotaSnapshot {
+        guard settings.allowOfficialQuotaFetch, let official = claudeOfficialQuota else { return claudeQuota }
+        if let org = claudeQuota.organizationId, official.organizationId == org { return official }
+        return claudeQuota.windows.isEmpty ? official : claudeQuota
+    }
     @Published var claudeReadySnapshot: ClaudeReadySnapshot = ClaudeReadySnapshot()
     @Published var codexQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .codex)
     @Published var deepSeekSnapshot: DeepSeekSnapshot = DeepSeekSnapshot()
@@ -60,13 +68,15 @@ final class AppState: ObservableObject {
     let isEphemeralShotMode: Bool
     var isDemoDataMode: Bool = false
 
-    private let scanner = LocalLogScanner()
+    private let scanner: LocalLogScanner
     private let quotaFetcher = QuotaFetcher()
     private let trafficFetcher = TrafficFetcher()
     private let deepSeekService: DeepSeekService
-    private let claudeReadyService = ClaudeReadyService()
-    private var refreshTimer: Timer?
-    private var workspaceObservers: [NSObjectProtocol] = []
+    private let claudeReadyService: ClaudeReadyService
+    private let readyProbe: @Sendable () async -> ClaudeReadyProbeInput
+    private var networkGeneration: UInt64 = 0
+    private var refreshTimer: AnyCancellable?
+    private var systemObservers = Set<AnyCancellable>()
 
     // 並發安全與過時回應防護
     private var activeRefreshTask: Task<Void, Never>?
@@ -87,7 +97,11 @@ final class AppState: ObservableObject {
         return dir.appendingPathComponent("settings.json")
     }
 
-    init(ephemeralShotMode: Bool = false) {
+    init(ephemeralShotMode: Bool = false, scanner: LocalLogScanner = LocalLogScanner(), readyProbe: (@Sendable () async -> ClaudeReadyProbeInput)? = nil) {
+        self.scanner = scanner
+        let service = ClaudeReadyService(historyStore: ClaudeReadyHistoryStore(ephemeral: ephemeralShotMode))
+        self.claudeReadyService = service
+        self.readyProbe = readyProbe ?? { await service.probe() }
         self.isEphemeralShotMode = ephemeralShotMode
         self.deepSeekService = DeepSeekService(ephemeral: ephemeralShotMode)
         if ephemeralShotMode {
@@ -101,6 +115,12 @@ final class AppState: ObservableObject {
             self?.objectWillChange.send()
         }
         if !ephemeralShotMode {
+            updater.consumeLastSwapError()
+            for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] {
+                NotificationCenter.default.publisher(for: name).receive(on: RunLoop.main)
+                    .sink { [weak self] _ in Task { @MainActor in await self?.rebuildUsage() } }
+                    .store(in: &systemObservers)
+            }
             setupClaudeWorkspaceMonitor()
             updateClaudeReadyNetworkMonitor()
             restartTimer()
@@ -114,11 +134,8 @@ final class AppState: ObservableObject {
     }
 
     deinit {
-        refreshTimer?.invalidate()
-        claudeReadyService.stopNetworkMonitor()
-        for obs in workspaceObservers {
-            NSWorkspace.shared.notificationCenter.removeObserver(obs)
-        }
+        let service = claudeReadyService
+        Task { @MainActor in service.stopNetworkMonitor() }
     }
 
     // MARK: - Persistence
@@ -164,17 +181,11 @@ final class AppState: ObservableObject {
 
     private func setupClaudeWorkspaceMonitor() {
         let nc = NSWorkspace.shared.notificationCenter
-        let launchObs = nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleClaudeRunningStateChange()
-            }
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            nc.publisher(for: name).receive(on: RunLoop.main)
+                .sink { [weak self] _ in self?.handleClaudeRunningStateChange() }
+                .store(in: &systemObservers)
         }
-        let termObs = nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleClaudeRunningStateChange()
-            }
-        }
-        workspaceObservers = [launchObs, termObs]
     }
 
     private func bumpClaudeGeneration() -> UInt64 {
@@ -187,6 +198,7 @@ final class AppState: ObservableObject {
 
     func invalidateClaudeWork() {
         _ = bumpClaudeGeneration()
+        if !settings.allowOfficialQuotaFetch { claudeOfficialQuota = nil }
         activeClaudeOnlyTask?.cancel()
         activeClaudeOnlyTask = nil
     }
@@ -211,12 +223,12 @@ final class AppState: ObservableObject {
     // MARK: - Timer & Refresh
 
     func restartTimer() {
-        refreshTimer?.invalidate()
+        refreshTimer?.cancel()
         guard !isEphemeralShotMode else { return }
         let interval = max(60, TimeInterval(settings.refreshIntervalSeconds))
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        refreshTimer = Timer.publish(every: interval, on: .main, in: .common).autoconnect().sink { [weak self] _ in
             Task { @MainActor [weak self] in
-                await self?.refreshAll()
+                await self?.refreshAll(fromTimer: true)
             }
         }
     }
@@ -234,6 +246,7 @@ final class AppState: ObservableObject {
         let demo = DemoDataFactory.make()
         events = demo.events
         sessions = demo.sessions
+        usage = UsageAnalytics(events: events, sessions: sessions)
         antigravityQuota = demo.antigravityQuota
         claudeQuota = demo.claudeQuota
         claudeReadySnapshot = demo.claudeReady
@@ -246,9 +259,10 @@ final class AppState: ObservableObject {
     }
 
     /// 單飛合併刷新：正在刷新時重用同一個任務，額外觸發合併為最多一次補刷（杜絕背景資料競爭與提早結束）
-    func refreshAll() async {
+    func refreshAll(fromTimer: Bool = false) async {
         guard !isDemoDataMode else { return }
         if let existing = activeRefreshTask {
+            guard !fromTimer else { return }
             pendingFollowUpRefresh = true
             await existing.value
             return
@@ -259,12 +273,12 @@ final class AppState: ObservableObject {
             self.isRefreshing = true
             defer {
                 self.isRefreshing = false
-                self.lastRefreshAt = Date()
                 self.activeRefreshTask = nil
             }
             repeat {
                 self.pendingFollowUpRefresh = false
                 await self.performSingleRefreshAll()
+                self.lastRefreshAt = Date()
             } while self.pendingFollowUpRefresh && !self.isDemoDataMode
         }
         activeRefreshTask = task
@@ -318,6 +332,7 @@ final class AppState: ObservableObject {
             }
         }
         self.grokBotSnapshot = localResult.grokBotSnapshot
+        await rebuildUsage()
 
         // 2. 官方額度（僅在使用者明確開啟授權時查詢；發起 Claude 查詢前再次確認 Claude 仍在執行且代號未失效）
         if settings.allowOfficialQuotaFetch {
@@ -382,10 +397,7 @@ final class AppState: ObservableObject {
     /// 依組織 ID 嚴格套用 Claude 本機桌面版快照（無論官方同步是否開啟，只要組織已切換且新組織尚無紀錄，皆立即清除舊組織數字）
     func applyClaudeLocalQuota(_ localQuota: ProviderQuotaSnapshot?, activeOrgId: String?) {
         if let localQuota {
-            let orgSwitched = activeOrgId != nil && claudeQuota.organizationId != activeOrgId
-            if !settings.allowOfficialQuotaFetch || claudeQuota.windows.isEmpty || claudeQuota.isStale || orgSwitched {
-                self.claudeQuota = localQuota
-            }
+            claudeQuota = localQuota
         } else if let activeOrgId, !activeOrgId.isEmpty,
                   claudeQuota.organizationId != activeOrgId {
             // 使用者已切換至尚無本機紀錄的新組織：無論是否開啟官方同步皆先清除舊組織百分比，避免官方查詢逾時／過期時沿用舊組織數值
@@ -407,12 +419,10 @@ final class AppState: ObservableObject {
         guard !isEphemeralShotMode else { return }
         if settings.claudeReadyAutoCheckOnNetworkChange {
             claudeReadyService.startNetworkMonitor { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard let self, !self.isDemoDataMode else { return }
-                    let hasWidget = self.settings.widgets.contains(where: { $0.provider == .claudeReady })
-                    guard hasWidget || self.claudeReadySnapshot.isAvailable else { return }
-                    await self.refreshClaudeReadyOnly(triggeredByNetworkChange: true)
-                }
+                guard let self, !self.isDemoDataMode else { return }
+                let hasWidget = self.settings.widgets.contains(where: { $0.provider == .claudeReady })
+                guard hasWidget || self.claudeReadySnapshot.isAvailable || self.claudeReadySnapshot.isChecking else { return }
+                await self.refreshClaudeReadyOnly(triggeredByNetworkChange: true)
             }
         } else {
             claudeReadyService.stopNetworkMonitor()
@@ -421,18 +431,26 @@ final class AppState: ObservableObject {
 
     func refreshClaudeReadyOnly(triggeredByNetworkChange: Bool = false) async {
         guard !isDemoDataMode else { return }
+        if triggeredByNetworkChange { networkGeneration &+= 1 }
         guard !claudeReadySnapshot.isChecking else { return }
         let prevGrade = claudeReadySnapshot.grade
         let prevCountry = claudeReadySnapshot.countryCode
         claudeReadySnapshot.isChecking = true
 
-        let result = await claudeReadyService.runCheck()
+        let startedGeneration = networkGeneration
+        var checkedGeneration = startedGeneration
+        var input = await readyProbe()
+        while checkedGeneration != networkGeneration {
+            checkedGeneration = networkGeneration
+            input = await readyProbe()
+        }
+        let result = claudeReadyService.finishCheck(input)
         claudeReadySnapshot = result
 
         // 若開啟高危提醒，且切網後進入高危或發生跨國出口漂移，發送 macOS 系統通知
         if settings.claudeReadyNotifyOnRisk && !isEphemeralShotMode {
             let becameBlocked = result.grade == .blocked && prevGrade != .blocked
-            let countryDrifted = triggeredByNetworkChange && result.driftDetected && !prevCountry.isEmpty && prevCountry != result.countryCode
+            let countryDrifted = (triggeredByNetworkChange || startedGeneration != checkedGeneration) && result.driftDetected && !prevCountry.isEmpty && prevCountry != result.countryCode
             if becameBlocked {
                 ClaudeReadyService.sendRiskNotification(
                     title: L("Claude Ready · 高危網路警示", "Claude Ready · 高危网络预警", "Claude Ready · High-Risk Network"),
@@ -497,6 +515,7 @@ final class AppState: ObservableObject {
         self.events = otherEvents + clLocal.events
         self.sessions = (otherSessions + clLocal.sessions).sorted { $0.lastActivityAt > $1.lastActivityAt }
         applyClaudeLocalQuota(clLocal.localQuota, activeOrgId: clLocal.activeOrgId)
+        await rebuildUsage()
 
         if settings.allowOfficialQuotaFetch, currentClaudeGeneration() == gen, Self.detectClaudeDesktopRunning() {
             let res = await quotaFetcher.fetchClaudeQuota(shouldContinue: shouldContinue)
@@ -507,30 +526,16 @@ final class AppState: ObservableObject {
     }
 
     func applyClaudeQuotaResult(_ res: QuotaFetchResult, activeOrgId: String? = nil) {
-        let canKeepExisting = !claudeQuota.windows.isEmpty && (activeOrgId == nil || claudeQuota.organizationId == activeOrgId)
+        applyClaudeLocalQuota(nil, activeOrgId: activeOrgId)
         switch res {
         case .success(var snap):
-            if snap.organizationId == nil {
-                snap.organizationId = activeOrgId
-            }
-            self.claudeQuota = snap
-        case .authExpired(let msg):
-            if canKeepExisting {
-                var prev = claudeQuota
-                prev.isStale = true
-                prev.staleReason = L("本機桌面版紀錄（Claude Code 登入已過期，重登可看重置倒數）", "本地桌面版记录（Claude Code 登录已过期，重登可看重置倒计时）", "Local desktop cache (Claude Code login expired; re-login for reset countdown)")
-                self.claudeQuota = prev
-            } else {
-                self.claudeQuota = ProviderQuotaSnapshot(provider: .claude, organizationId: activeOrgId, isStale: true, staleReason: msg)
-            }
-        case .unavailable(let msg):
-            if canKeepExisting {
-                var prev = claudeQuota
-                prev.isStale = true
-                if prev.staleReason == nil { prev.staleReason = msg }
-                self.claudeQuota = prev
-            } else {
-                self.claudeQuota = ProviderQuotaSnapshot(provider: .claude, organizationId: activeOrgId, isStale: true, staleReason: msg)
+            snap.planLabel = "CLI · " + (snap.planLabel ?? "Claude Code")
+            claudeOfficialQuota = snap
+        case .authExpired(let message), .unavailable(let message):
+            claudeOfficialQuota = nil
+            if claudeQuota.windows.isEmpty {
+                claudeQuota.staleReason = message
+                claudeQuota.isStale = true
             }
         }
     }
@@ -723,6 +728,8 @@ final class AppState: ObservableObject {
         }
         if keyActuallyChanged {
             // 新金鑰首次查詢僅建立餘額基準，避免原 UUID 改綁其他帳號時將差額誤算為今日花費（同時保留過往每日花費紀錄）
+            _ = nextDeepSeekSeq()
+            if deepSeekSnapshot.accountID == id { deepSeekSnapshot = DeepSeekSnapshot() }
             deepSeekService.resetBalanceBaseline(for: id.uuidString)
         }
         let cleanRef = AppSettings.sanitizeOptionalPositive(referenceTank)
@@ -760,139 +767,16 @@ final class AppState: ObservableObject {
         Task { await refreshDeepSeekOnly() }
     }
 
-    // MARK: - Analytics & Queries
-
-    func dailyPoints(for provider: ProviderKind?, days: Int = 7) -> [DailyTokenPoint] {
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        var buckets: [String: DailyTokenPoint] = [:]
-        var orderedKeys: [String] = []
-
-        for offset in stride(from: -(days - 1), through: 0, by: 1) {
-            guard let d = cal.date(byAdding: .day, value: offset, to: today) else { continue }
-            let key = Formatters.dayKeyFormatter.string(from: d)
-            orderedKeys.append(key)
-            buckets[key] = DailyTokenPoint(
-                dateKey: key, date: d,
-                inputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, outputTokens: 0
-            )
-        }
-
-        for ev in events {
-            if let provider, ev.provider != provider { continue }
-            let key = Formatters.dayKeyFormatter.string(from: ev.timestamp)
-            if var pt = buckets[key] {
-                pt.inputTokens += ev.inputTokens
-                pt.cacheCreationTokens += ev.cacheCreationTokens
-                pt.cacheReadTokens += ev.cacheReadTokens
-                pt.outputTokens += ev.outputTokens
-                buckets[key] = pt
-            }
-        }
-
-        return orderedKeys.compactMap { buckets[$0] }
-    }
-
-    func totalTokens(for provider: ProviderKind?, days: Int = 7, includeCacheRead: Bool? = nil) -> Int64 {
-        let inc = includeCacheRead ?? settings.includeCacheReads
-        let cal = Calendar.current
-        let cutoff = cal.date(byAdding: .day, value: -(days - 1), to: cal.startOfDay(for: Date())) ?? Date()
-        return events.reduce(Int64(0)) { acc, ev in
-            if let provider, ev.provider != provider { return acc }
-            guard ev.timestamp >= cutoff else { return acc }
-            return acc + ev.tokens(includeCacheRead: inc)
-        }
-    }
-
-    func todayTokens(for provider: ProviderKind?, includeCacheRead: Bool? = nil) -> Int64 {
-        let inc = includeCacheRead ?? settings.includeCacheReads
-        let start = Calendar.current.startOfDay(for: Date())
-        return events.reduce(Int64(0)) { acc, ev in
-            if let provider, ev.provider != provider { return acc }
-            guard ev.timestamp >= start else { return acc }
-            return acc + ev.tokens(includeCacheRead: inc)
-        }
-    }
-
-    func modelBreakdown(
-        for provider: ProviderKind? = nil,
-        since cutoff: Date,
-        until endDate: Date? = nil,
-        includeCacheRead: Bool
-    ) -> [ModelUsageBreakdown] {
-        var map: [String: ModelUsageBreakdown] = [:]
-        for ev in events {
-            if let provider, ev.provider != provider { continue }
-            guard ev.timestamp >= cutoff else { continue }
-            if let endDate, ev.timestamp >= endDate { continue }
-            let key = "\(ev.provider.rawValue)::\(ev.model)"
-            if var existing = map[key] {
-                existing.inputTokens += ev.inputTokens
-                existing.cacheCreationTokens += ev.cacheCreationTokens
-                existing.cacheReadTokens += ev.cacheReadTokens
-                existing.outputTokens += ev.outputTokens
-                existing.requestCount += 1
-                map[key] = existing
-            } else {
-                map[key] = ModelUsageBreakdown(
-                    provider: ev.provider,
-                    model: ev.model,
-                    inputTokens: ev.inputTokens,
-                    cacheCreationTokens: ev.cacheCreationTokens,
-                    cacheReadTokens: ev.cacheReadTokens,
-                    outputTokens: ev.outputTokens,
-                    requestCount: 1
-                )
-            }
-        }
-        return map.values.sorted { $0.tokens(includeCacheRead: includeCacheRead) > $1.tokens(includeCacheRead: includeCacheRead) }
-    }
-
-    func providerTotals(since cutoff: Date, until endDate: Date? = nil, includeCacheRead: Bool) -> [(ProviderKind, Int64)] {
-        var sums: [ProviderKind: Int64] = [:]
-        for ev in events {
-            guard ev.timestamp >= cutoff else { continue }
-            if let endDate, ev.timestamp >= endDate { continue }
-            sums[ev.provider, default: 0] += ev.tokens(includeCacheRead: includeCacheRead)
-        }
-        return ProviderKind.aiProviders.map { ($0, sums[$0] ?? 0) }
-    }
-
-    func yearHeatmap(includeCacheRead: Bool) -> [String: Int64] {
-        let cal = Calendar.current
-        let cutoff = cal.date(byAdding: .day, value: -365, to: cal.startOfDay(for: Date())) ?? Date()
-        var map: [String: Int64] = [:]
-        for ev in events where ev.timestamp >= cutoff {
-            let key = Formatters.dayKeyFormatter.string(from: ev.timestamp)
-            map[key, default: 0] += ev.tokens(includeCacheRead: includeCacheRead)
-        }
-        return map
-    }
-
-    func stackedDailySeries(since start: Date, until end: Date, includeCacheRead: Bool) -> [(dateKey: String, date: Date, byProvider: [ProviderKind: Int64])] {
-        guard start < end else { return [] }
-        let cal = Calendar.current
-        var totals: [Date: [ProviderKind: Int64]] = [:]
-        for ev in events where ev.timestamp >= start && ev.timestamp < end {
-            let day = cal.startOfDay(for: ev.timestamp)
-            totals[day, default: [:]][ev.provider, default: 0] += ev.tokens(includeCacheRead: includeCacheRead)
-        }
-
-        var series: [(dateKey: String, date: Date, byProvider: [ProviderKind: Int64])] = []
-        var day = cal.startOfDay(for: start)
-        while day < end {
-            series.append((Formatters.dayKeyFormatter.string(from: day), day, totals[day] ?? [:]))
-            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
-            day = next
-        }
-        return series
-    }
-
-    func recentSessionCount(for provider: ProviderKind?, days: Int = 7) -> Int {
-        let cutoff = Calendar.current.date(byAdding: .day, value: -(days - 1), to: Calendar.current.startOfDay(for: Date())) ?? Date()
-        return sessions.filter { s in
-            if let provider, s.provider != provider { return false }
-            return s.lastActivityAt >= cutoff
-        }.count
+    private func rebuildUsage() async {
+        usageBuildVersion &+= 1
+        let version = usageBuildVersion
+        let events = self.events, sessions = self.sessions
+        let previous = usage
+        let index = await Task.detached(priority: .utility) {
+            UsageAnalytics.updated(from: previous, events: events, sessions: sessions)
+        }.value
+        guard version == usageBuildVersion else { return }
+        self.events = index.events
+        if previous !== index { usage = index }
     }
 }

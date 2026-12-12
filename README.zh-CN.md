@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20编译-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.2-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.5.3-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -40,7 +40,7 @@
 | **Claude** | **5 小时限额**、**每周限额**与模型专属周限额（Opus / Sonnet / Fable）、重置倒计时、消耗速度预估与近 7 天 Token。<br>**安全规则**：Claude 桌面版一关闭即停止一切读取并冻结变暗，重开自动恢复 | 本地记录 + 可选官方 OAuth 同步 |
 | **Claude Ready** | **本地网络安全体检（不依赖第三方检测站）**：0–100 安全评分、出口地区合规、住宅／机房 ASN 识别、Cloudflare 盾预检、Web/API 分流一致性、本机 IPv6/DNS 防泄露、出口漂移哨兵与 `NWPathMonitor` 切网自动自检 | 直测 `claude.ai` + 标准 DNS (Team Cymru / DNSBL) / RDAP + 本机系统诊断 |
 | **Codex** | **按套餐自动切换版面**：Plus 显示 **5 小时＋每周**双列限额（与 Claude 一致）；Pro 单列每周限额时自动补齐近 7 天迷你趋势图与三段式底栏 | 本地 `~/.codex/sessions` + 可选官方同步 |
-| **DeepSeek** | 账户可用总余额（`CNY ¥` / `USD $`）、**充值／赠送双色分段水位**、自定义低余额预警，并在本地自动记录每日余额差值绘制**近 30 天花费趋势图**（大号可点击单日明细）；同时收录 **DeepSeek Harness** 本地会话与 Token | 钥匙串密钥查官方 `/user/balance` + 本地账本与 Harness 日志 |
+| **DeepSeek** | 按币种显示可用余额及花费（`CNY ¥` / `USD $`），旧账本会自动迁移、**充值／赠送双色分段水位**、自定义低余额预警，并在本地自动记录每日余额差值绘制**近 30 天花费趋势图**（大号可点击单日明细）；同时收录 **DeepSeek Harness** 本地会话与 Token | 钥匙串密钥查官方 `/user/balance` + 本地账本与 Harness 日志 |
 | **Grok Bot** | 显示与 Cursor 共用的 **Premium 每周限额**、重置倒计时、消耗速度预估，以及**近 7 天每日互动趋势与活跃 Bot 排行**；**赠送试用余额自动检测**（有有效余额时显示进度与到期日，过期／用完／无赠送时自动切回常态指标） | **纯本地免联网**只读解析 `sand-client-persistence` |
 | **流量使用（eSIM）** | 粘贴自定义查询网址即自动监控（原生支持 BillionConnect / Trip 格式如 `flow-consumer-center.billionconnect.com/usageq/trip/...`，兼容通用 JSON／网页 GB 数值），显示已用／总量上限、剩余有效期与地区每日明细 | 仅查询用户自填网址 |
 | **Token 用量总览** | 汇总 Antigravity、Claude、Codex 与 DeepSeek Harness 近 7 天 Token、多色占比与圆环图；点左上角图标打开完整 **Agent HUD 用量汇总窗口** | 纯本地汇总 |

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 final class AppIconLoader {
     static let shared = AppIconLoader()
     private var cache: [ProviderKind: NSImage] = [:]

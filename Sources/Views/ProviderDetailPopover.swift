@@ -58,7 +58,14 @@ struct ProviderDetailPopover: View {
             case .antigravity:
                 aiDetailContent(for: .antigravity, quota: nil)
             case .claude:
-                aiDetailContent(for: .claude, quota: state.claudeQuota)
+                aiDetailContent(for: .claude, quota: state.claudeCardQuota)
+                if state.settings.allowOfficialQuotaFetch, let cli = state.claudeOfficialQuota,
+                   cli != state.claudeCardQuota {
+                    Text("Claude Code · CLI").font(.headline)
+                    ForEach(cli.windows) { window in
+                        detailStatBox(L10n.localizedWindowLabel(window.label), Formatters.percent(window.usedPercent) + " · " + Formatters.resetCountdown(window.resetsAt))
+                    }
+                }
             case .claudeReady:
                 claudeReadyDetailContent
             case .codex:
@@ -262,7 +269,7 @@ struct ProviderDetailPopover: View {
         let ds = state.deepSeekSnapshot
         let sym = ds.currencySymbol
 
-        if ds.isConfigured {
+        if ds.hasBalanceReading {
             HStack(spacing: 10) {
                 detailStatBox(L("可用總餘額", "可用总余额", "Total Balance"), Formatters.currency(ds.totalBalance, symbol: sym))
                 detailStatBox(L("充值餘額", "充值余额", "Topped-up"), Formatters.currency(ds.toppedUpBalance, symbol: sym))
@@ -273,11 +280,17 @@ struct ProviderDetailPopover: View {
                 detailStatBox(L("近 7 天", "近 7 天", "7d Spend"), Formatters.currency(ds.spend7d, symbol: sym))
                 detailStatBox(L("近 30 天", "近 30 天", "30d Spend"), Formatters.currency(ds.spend30d, symbol: sym))
             }
+            OtherDeepSeekWallets(snapshot: ds)
+            if ds.isStale, let updated = ds.updatedAt {
+                Text(L("上次成功查詢", "上次成功查询", "Last fetched") + " " + Formatters.dateTimeFormatter.string(from: updated)).font(.caption)
+            }
             if let err = ds.errorMessage {
                 Text(err)
                     .font(.system(size: 10.5))
                     .foregroundColor(HUDTheme.dangerRed)
             }
+        } else if ds.isConfigured {
+            Text(ds.errorMessage ?? ds.pendingBalanceLabel).font(.caption)
         }
 
         VStack(alignment: .leading, spacing: 7) {
@@ -426,9 +439,9 @@ struct ProviderDetailPopover: View {
     @ViewBuilder
     private func aiDetailContent(for kind: ProviderKind, quota: ProviderQuotaSnapshot?) -> some View {
         let inc = state.settings.includeCacheReads
-        let tok7d = state.totalTokens(for: kind, days: 7, includeCacheRead: inc)
-        let tokToday = state.todayTokens(for: kind, includeCacheRead: inc)
-        let models = state.modelBreakdown(for: kind, since: SummaryTimeRange.days7.cutoffDate, includeCacheRead: inc)
+        let tok7d = state.usage.week.tokens(for: kind, includeCacheRead: inc)
+        let tokToday = state.usage.todayTokens(for: kind, includeCacheRead: inc)
+        let models = state.usage.week.models(for: kind, includeCacheRead: inc)
 
         if kind == .antigravity {
             let agq = state.antigravityQuota
@@ -548,7 +561,7 @@ struct ProviderDetailPopover: View {
         HStack(spacing: 10) {
             detailStatBox(L("今日 Token", "今日 Token", "Today"), Formatters.tokens(tokToday))
             detailStatBox(L("近 7 天 Token", "近 7 天 Token", "7d Tokens"), Formatters.tokens(tok7d))
-            detailStatBox(L("近 7 天會話", "近 7 天会话", "7d Chats"), "\(state.recentSessionCount(for: kind, days: 7))")
+            detailStatBox(L("近 7 天會話", "近 7 天会话", "7d Chats"), "\(state.usage.week.sessionCount(for: kind))")
         }
 
         if !models.isEmpty {
@@ -576,13 +589,19 @@ struct ProviderDetailPopover: View {
     private var trafficDetailContent: some View {
         let t = state.trafficSnapshot
 
-        if t.isConfigured {
+        if t.isConfigured && t.updatedAt == nil, let error = t.errorMessage {
+            Text(error).font(.caption).foregroundColor(HUDTheme.textSecondary)
+        } else if t.isConfigured {
             HStack(spacing: 10) {
                 detailStatBox(L("已用流量", "已用流量", "Data Used"), Formatters.dataGB(t.totalUsedGB))
                 detailStatBox(L("eSIM 狀態", "eSIM 状态", "eSIM Status"), L10n.localizedTrafficStatus(t.eSimStatusLabel))
                 detailStatBox(L("剩餘效期", "剩余有效期", "Validity"), t.remainingDays.map { L("\($0) 天", "\($0) 天", "\($0)d") } ?? "—")
             }
 
+            if t.isStale, let updated = t.updatedAt {
+                Text(L("上次成功查詢", "上次成功查询", "Last fetched") + " " + Formatters.dateTimeFormatter.string(from: updated))
+                    .font(.caption).foregroundColor(HUDTheme.textSecondary)
+            }
             if let err = t.errorMessage {
                 Text(err)
                     .font(.system(size: 10.5))

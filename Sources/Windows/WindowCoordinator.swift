@@ -30,8 +30,9 @@ final class WindowCoordinator: NSObject {
         }
 
         // 當資料更新時，讓大號自適應高度的小工具重新量測高度
-        state.$events.combineLatest(state.$trafficSnapshot, state.$claudeQuota, state.$codexQuota)
+        state.$usage.combineLatest(state.$trafficSnapshot, state.$claudeQuota, state.$codexQuota)
             .combineLatest(state.$antigravityQuota, state.$deepSeekSnapshot, state.$claudeReadySnapshot)
+            .combineLatest(state.$claudeOfficialQuota)
             .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
             .sink { [weak self] _ in
                 self?.refreshLargeWidgetHeights()

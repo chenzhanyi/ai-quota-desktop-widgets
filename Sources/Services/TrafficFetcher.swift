@@ -1,10 +1,10 @@
 import Foundation
 
-final class TrafficFetcher {
+final class TrafficFetcher: Sendable {
     private let session: URLSession
 
-    init() {
-        let cfg = URLSessionConfiguration.ephemeral
+    init(configuration: URLSessionConfiguration = .ephemeral) {
+        let cfg = configuration
         cfg.timeoutIntervalForRequest = 15
         cfg.timeoutIntervalForResource = 25
         self.session = URLSession(configuration: cfg)
@@ -21,7 +21,7 @@ final class TrafficFetcher {
             return empty
         }
 
-        if let host = parsedURL.host?.lowercased(), host.contains("billionconnect.com") {
+        if let host = parsedURL.host?.lowercased(), (host == "billionconnect.com" || host.hasSuffix(".billionconnect.com")) {
             return await fetchBillionConnect(url: parsedURL, config: config)
         } else {
             return await fetchGenericURL(url: parsedURL, config: config)
@@ -95,40 +95,47 @@ final class TrafficFetcher {
             snap.eSimStatusLabel = Self.eSimStatusText(eSimCode)
             snap.installTime = Self.parseChinaDate(tradeData["installTime"] as? String)
 
-            if let pkgs = tradeData["packageInfoList"] as? [[String: Any]], let pkg = pkgs.first {
-                let pkgCode = (pkg["status"] as? NSNumber)?.intValue
-                snap.packageStatusCode = pkgCode
-                snap.packageStatusLabel = Self.packageStatusText(pkgCode)
-                snap.activationTime = Self.parseChinaDate(pkg["activationTime"] as? String)
-                snap.expirationTime = Self.parseChinaDate(pkg["expirationTime"] as? String)
-                snap.delayClaim = pkg["delayClaim"] as? String
+            guard let packages = tradeData["packageInfoList"] as? [[String: Any]], let pkg = packages.first,
+                  let list = pkg["usageDetailList"] as? [[String: Any]], !list.isEmpty else {
+                snap.errorMessage = L("套餐尚無可判讀的用量明細", "套餐尚无可判读的用量明细", "No usage details available for this plan")
+                return snap
+            }
+            let pkgCode = (pkg["status"] as? NSNumber)?.intValue
+            snap.packageStatusCode = pkgCode
+            snap.packageStatusLabel = Self.packageStatusText(pkgCode)
+            snap.activationTime = Self.parseChinaDate(pkg["activationTime"] as? String)
+            snap.expirationTime = Self.parseChinaDate(pkg["expirationTime"] as? String)
+            snap.delayClaim = pkg["delayClaim"] as? String
 
-                var details: [TrafficUsageDetail] = []
-                var totalGB: Double = 0
-                if let list = pkg["usageDetailList"] as? [[String: Any]] {
-                    for item in list {
-                        let region = (item["region"] as? String) ?? L("漫遊地區", "漫游地区", "Roaming")
-                        let usageRaw = (item["usage"] as? String) ?? "0MB"
-                        let gb = Formatters.parseUsageGB(usageRaw)
-                        let dateRaw = (item["dateGmt8"] as? String) ?? (item["days"] as? String) ?? ""
-                        let dateLabel = Self.formatDayString(dateRaw)
-                        details.append(TrafficUsageDetail(
-                            region: region,
-                            dateLabel: dateLabel,
-                            usageRaw: usageRaw,
-                            usageGB: gb
-                        ))
-                        totalGB += gb
-                    }
+            var details: [TrafficUsageDetail] = []
+            var totalGB: Double = 0
+            for item in list {
+                let region = (item["region"] as? String) ?? L("漫遊地區", "漫游地区", "Roaming")
+                guard let usageRaw = item["usage"] as? String, let gb = Formatters.parseUsageGBStrict(usageRaw), gb.isFinite else {
+                    snap.errorMessage = L("套餐用量格式異常", "套餐用量格式异常", "Invalid plan usage value")
+                    return snap
                 }
-                snap.details = details
-                snap.totalUsedGB = totalGB
+                let dateRaw = (item["dateGmt8"] as? String) ?? (item["days"] as? String) ?? ""
+                let dateLabel = Self.formatDayString(dateRaw)
+                details.append(TrafficUsageDetail(
+                    region: region,
+                    dateLabel: dateLabel,
+                    usageRaw: usageRaw,
+                    usageGB: gb
+                ))
+                totalGB += gb
+            }
+            guard totalGB.isFinite else {
+                snap.errorMessage = L("套餐用量格式異常", "套餐用量格式异常", "Invalid plan usage value")
+                return snap
+            }
+            snap.details = details
+            snap.totalUsedGB = totalGB
 
-                // 若未自訂名稱，以地區作為友善標題
-                if config.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   let firstRegion = details.first?.region, !firstRegion.isEmpty {
-                    snap.linkName = "\(firstRegion) eSIM"
-                }
+            // 若未自訂名稱，以地區作為友善標題
+            if config.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let firstRegion = details.first?.region, !firstRegion.isEmpty {
+                snap.linkName = "\(firstRegion) eSIM"
             }
 
             snap.updatedAt = Date()
@@ -175,17 +182,11 @@ final class TrafficFetcher {
                     return snap
                 }
             }
-            if let html = String(data: data, encoding: .utf8) {
-                let pattern = #"([0-9]+(?:\.[0-9]+)?)\s*(GB|MB|TB)"#
-                if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-                   let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
-                   let r = Range(match.range, in: html),
-                   let parsedGB = Formatters.parseUsageGBStrict(String(html[r])) {
-                    snap.totalUsedGB = parsedGB
-                    snap.eSimStatusLabel = "已擷取"
-                    snap.updatedAt = Date()
-                    return snap
-                }
+            if let html = String(data: data, encoding: .utf8), let usedGB = Self.usedDataInHTML(html) {
+                snap.totalUsedGB = usedGB
+                snap.eSimStatusLabel = "已擷取"
+                snap.updatedAt = Date()
+                return snap
             }
             snap.errorMessage = L("無法從此頁面解析流量數值（目前原生支援 BillionConnect / JSON 連結）", "无法从此页面解析流量数值（当前原生支持 BillionConnect / JSON 链接）", "Could not parse usage from page (supports BillionConnect & JSON links)")
             return snap
@@ -193,6 +194,23 @@ final class TrafficFetcher {
             snap.errorMessage = L("無法連線至連結", "无法连接至链接", "Could not connect to URL")
             return snap
         }
+    }
+
+    static func usedDataInHTML(_ html: String) -> Double? {
+        let text = html.replacingOccurrences(of: #"(?is)<(script|style)\b[^>]*>.*?</\1>"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)<(?:br\b[^>]*|/(?:p|div|td|li|tr))>"#, with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: "<[^>]*>", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "&nbsp;", with: " ", options: .caseInsensitive)
+        let unit = #"([0-9]+(?:\.[0-9]+)?\s*(?:TB|GB|MB|KB|B))(?![A-Za-z])"#
+        let label = #"(?:已(?:使用|用|消耗)(?:流量)?|\b(?:data\s+used|used(?:\s+data)?|data\s+consumed|consumed)\b)"#
+        for pattern in [label + #"[\s:：=]*"# + unit, #"(?m)(?:^|[;|；。])[ \t]*"# + unit + #"[ \t]+"# + label + #"(?!\s*[:：=])"#] {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+                  let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(m.range(at: 1), in: text),
+                  let used = Formatters.parseUsageGBStrict(String(text[range])), used.isFinite else { continue }
+            return used
+        }
+        return nil
     }
 
     enum GenericJSONParseResult: Equatable {

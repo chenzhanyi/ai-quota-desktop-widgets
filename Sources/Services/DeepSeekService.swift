@@ -1,9 +1,10 @@
 import Foundation
 import Security
 
-final class DeepSeekService {
+final class DeepSeekService: Sendable {
     private static let keychainService = "com.local.aiquota.deepseek"
     private let session: URLSession
+    private let readKey: @Sendable (UUID) -> String?
     private let isEphemeral: Bool
     private let customLedgerURL: URL?
     private let ledgerLock = NSLock()
@@ -17,13 +18,31 @@ final class DeepSeekService {
     }
 
     private struct LedgerStore: Codable {
-        var accounts: [String: AccountLedger] = [:]
+        var wallets: [String: [String: AccountLedger]] = [:]
+
+        enum CodingKeys: String, CodingKey { case wallets, accounts }
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if c.contains(.wallets) {
+                wallets = try c.decode([String: [String: AccountLedger]].self, forKey: .wallets)
+            } else {
+                let legacy = try c.decode([String: AccountLedger].self, forKey: .accounts)
+                wallets = legacy.mapValues { [$0.currency.uppercased(): $0] }
+            }
+        }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(wallets, forKey: .wallets)
+        }
     }
 
-    init(ephemeral: Bool = false, ledgerURL: URL? = nil) {
+    init(ephemeral: Bool = false, ledgerURL: URL? = nil, configuration: URLSessionConfiguration = .ephemeral,
+         readKey: @escaping @Sendable (UUID) -> String? = { DeepSeekService.readAPIKey(for: $0) }) {
+        self.readKey = readKey
         self.isEphemeral = ephemeral
         self.customLedgerURL = ledgerURL
-        let cfg = URLSessionConfiguration.ephemeral
+        let cfg = configuration
         cfg.timeoutIntervalForRequest = 12
         cfg.timeoutIntervalForResource = 20
         self.session = URLSession(configuration: cfg)
@@ -64,10 +83,6 @@ final class DeepSeekService {
         return updateStatus
     }
 
-    static func saveAPIKey(_ key: String, for accountId: UUID) -> Bool {
-        saveAPIKeyWithStatus(key, for: accountId) == errSecSuccess
-    }
-
     static func readAPIKey(for accountId: UUID) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -98,7 +113,7 @@ final class DeepSeekService {
 
     func fetchBalance(
         account: DeepSeekAccountConfig,
-        shouldCommitLedger: @escaping () -> Bool = { true }
+        shouldCommitLedger: @escaping @Sendable () -> Bool = { true }
     ) async -> DeepSeekSnapshot {
         var snap = DeepSeekSnapshot()
         snap.accountID = account.id
@@ -106,7 +121,7 @@ final class DeepSeekService {
         snap.isConfigured = true
         snap.lowBalanceThreshold = account.lowBalanceAlert
 
-        guard let apiKey = Self.readAPIKey(for: account.id), !apiKey.isEmpty else {
+        guard let apiKey = readKey(account.id), !apiKey.isEmpty else {
             snap.errorMessage = L("在系統鑰匙圈找不到此帳號的 API Key，請重新貼上儲存", "在系统钥匙串找不到此账号的 API Key，请重新粘贴保存", "API Key not found in Keychain. Please paste and save again.")
             return snap
         }
@@ -140,32 +155,32 @@ final class DeepSeekService {
             snap.isAvailable = (json["is_available"] as? Bool) ?? true
 
             // 嚴格解析餘額：區分明確的 0 與缺失/空陣列/非有限值；資料不完整時絕不寫入帳本製造虛假花費
-            guard let chosen = Self.parseBalancePayload(json) else {
-                snap.errorMessage = L("官方回傳缺少有效餘額欄位，已保留上次紀錄", "官方返回缺少有效余额字段，已保留上次记录", "Response missing valid balance fields; previous record preserved")
+            let balances = Self.parseBalancePayload(json)
+            guard !balances.isEmpty else {
+                snap.errorMessage = L("官方回傳缺少有效餘額欄位", "官方返回缺少有效余额字段", "Response missing valid balance fields")
                 return snap
             }
-
+            let wallets: [DeepSeekWallet]
+            do {
+                wallets = try recordBalances(balances, accountId: account.id.uuidString,
+                    manualReference: account.referenceTankAmount, lowBalanceAlert: account.lowBalanceAlert,
+                    shouldPersist: shouldCommitLedger)
+            } catch {
+                snap.errorMessage = L("無法讀寫本機餘額帳本", "无法读写本地余额账本", "Could not read or save the balance ledger")
+                return snap
+            }
+            let chosen = wallets.first(where: { $0.total > 0 }) ?? wallets[0]
             snap.currency = chosen.currency
             snap.totalBalance = chosen.total
             snap.toppedUpBalance = chosen.topped
             snap.grantedBalance = chosen.granted
-
-            // 將序號有效性檢查與帳本讀改寫放在同一個 ledgerLock 內原子執行（消除鎖前檢查到入鎖間的競爭視窗）
-            let hasManualTank = (account.referenceTankAmount ?? 0) > 0
-            let ledgerStats = recordAndComputeLedger(
-                accountId: account.id.uuidString,
-                newBalance: snap.totalBalance,
-                currency: snap.currency,
-                manualReference: account.referenceTankAmount,
-                lowBalanceAlert: account.lowBalanceAlert,
-                shouldPersist: shouldCommitLedger
-            )
-            snap.hasManualReferenceTank = hasManualTank
-            snap.referenceTank = ledgerStats.referenceTank
-            snap.todaySpend = ledgerStats.today
-            snap.spend7d = ledgerStats.days7
-            snap.spend30d = ledgerStats.days30
-            snap.dailySpends30d = ledgerStats.series30d
+            snap.otherWallets = wallets.filter { $0.currency != chosen.currency }
+            snap.hasManualReferenceTank = (account.referenceTankAmount ?? 0) > 0
+            snap.referenceTank = chosen.referenceTank
+            snap.todaySpend = chosen.today
+            snap.spend7d = chosen.days7
+            snap.spend30d = chosen.days30
+            snap.dailySpends30d = chosen.series30d
             snap.updatedAt = Date()
             snap.isStale = false
             snap.errorMessage = nil
@@ -176,12 +191,9 @@ final class DeepSeekService {
         }
     }
 
-    /// 嚴格解析 DeepSeek /user/balance 回傳；空陣列、缺 total_balance 或非有限數值皆回傳 nil
-    static func parseBalancePayload(_ json: [String: Any]) -> (currency: String, total: Double, topped: Double, granted: Double)? {
-        guard let infos = json["balance_infos"] as? [[String: Any]], !infos.isEmpty else {
-            return nil
-        }
-        var parsed: [(currency: String, total: Double, topped: Double, granted: Double)] = []
+    static func parseBalancePayload(_ json: [String: Any]) -> [DeepSeekWallet] {
+        guard let infos = json["balance_infos"] as? [[String: Any]] else { return [] }
+        var wallets: [String: DeepSeekWallet] = [:]
         for item in infos {
             guard let rawCur = (item["currency"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !rawCur.isEmpty,
@@ -191,13 +203,10 @@ final class DeepSeekService {
             }
             let top = parseFiniteAmount(item["topped_up_balance"]).flatMap { $0 >= 0 ? $0 : nil } ?? 0.0
             let grt = parseFiniteAmount(item["granted_balance"]).flatMap { $0 >= 0 ? $0 : nil } ?? 0.0
-            parsed.append((rawCur, tot, top, grt))
+            let currency = rawCur.uppercased()
+            wallets[currency] = DeepSeekWallet(currency: currency, total: tot, topped: top, granted: grt)
         }
-        guard !parsed.isEmpty else { return nil }
-        return parsed.max { a, b in
-            if a.total != b.total { return a.total < b.total }
-            return a.currency.uppercased() != "CNY" && b.currency.uppercased() == "CNY"
-        } ?? parsed[0]
+        return wallets.values.sorted { $0.currency < $1.currency }
     }
 
     static func parseFiniteAmount(_ any: Any?) -> Double? {
@@ -228,67 +237,62 @@ final class DeepSeekService {
         return dir.appendingPathComponent("deepseek-ledger.json")
     }
 
-    private func loadLedgerStore() -> LedgerStore {
-        let url = effectiveLedgerURL
-        guard !isEphemeral,
-              FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(LedgerStore.self, from: data) else {
+    private func loadLedgerStore() throws -> LedgerStore {
+        guard !isEphemeral else { return LedgerStore() }
+        do {
+            return try JSONDecoder().decode(LedgerStore.self, from: Data(contentsOf: effectiveLedgerURL))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return LedgerStore()
         }
-        return decoded
     }
 
-    private func saveLedgerStore(_ store: LedgerStore) {
+    private func saveLedgerStore(_ store: LedgerStore) throws {
         guard !isEphemeral else { return }
         let url = effectiveLedgerURL
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(store)
-            try data.write(to: url, options: .atomic)
-        } catch {}
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(store).write(to: url, options: .atomic)
     }
 
-    /// 當同一設定項目改綁為另一把不同的 API Key 時，僅重置上次餘額基準（保留歷史花費紀錄），避免跨帳號首查產生虛假差額花費
     func resetBalanceBaseline(for accountId: String) {
-        ledgerLock.lock()
-        defer { ledgerLock.unlock() }
-        var store = loadLedgerStore()
-        guard var acct = store.accounts[accountId] else { return }
-        acct.lastBalance = nil
-        store.accounts[accountId] = acct
-        saveLedgerStore(store)
+        ledgerLock.withLock {
+            guard var store = try? loadLedgerStore(), let wallets = store.wallets[accountId] else { return }
+            for currency in wallets.keys { store.wallets[accountId]?[currency]?.lastBalance = nil }
+            try? saveLedgerStore(store)
+        }
     }
 
-    func recordAndComputeLedger(
-        accountId: String,
-        newBalance: Double,
-        currency: String,
-        manualReference: Double?,
-        lowBalanceAlert: Double,
-        persist: Bool = true,
-        shouldPersist: (() -> Bool)? = nil,
-        now: Date = Date()
-    ) -> (referenceTank: Double, today: Double, days7: Double, days30: Double, series30d: [DeepSeekDailySpendPoint]) {
-        ledgerLock.lock()
-        defer { ledgerLock.unlock() }
+    func recordBalances(_ balances: [DeepSeekWallet], accountId: String, manualReference: Double?,
+                        lowBalanceAlert: Double, shouldPersist: () -> Bool = { true },
+                        now: Date = Date()) throws -> [DeepSeekWallet] {
+        try ledgerLock.withLock {
+            var store = try loadLedgerStore()
+            let persist = shouldPersist()
+            var histories = store.wallets[accountId] ?? [:]
+            let results = balances.map { balance in
+                Self.updateWallet(balance, histories: &histories, manualReference: manualReference,
+                                  lowBalanceAlert: lowBalanceAlert, persist: persist, now: now)
+            }
+            if persist {
+                store.wallets[accountId] = histories
+                try saveLedgerStore(store)
+            }
+            return results
+        }
+    }
 
-        let allowPersist = persist && (shouldPersist?() ?? true)
-
-        var store = loadLedgerStore()
+    private static func updateWallet(_ balance: DeepSeekWallet, histories: inout [String: AccountLedger],
+                                     manualReference: Double?, lowBalanceAlert: Double,
+                                     persist: Bool, now: Date) -> DeepSeekWallet {
+        let newBalance = balance.total
+        let currency = balance.currency
         let autoFloor = max(lowBalanceAlert * 2.5, 20.0)
-        var acct = store.accounts[accountId] ?? AccountLedger(
+        var acct = histories[currency] ?? AccountLedger(
             lastBalance: nil,
             peakBalance: max(newBalance, autoFloor),
             currency: currency,
             dailySpend: [:],
             dailyClosing: [:]
         )
-
-        // 若幣別改變則重置帳本基準
-        if acct.currency != currency {
-            acct = AccountLedger(lastBalance: nil, peakBalance: max(newBalance, autoFloor), currency: currency)
-        }
 
         // 自動修正舊版首次建立帳本時預設寫入的 50.0 假峰值
         if acct.dailySpend.isEmpty, abs(acct.peakBalance - 50.0) < 0.001, newBalance < 50.0 {
@@ -297,7 +301,7 @@ final class DeepSeekService {
 
         let todayKey = Formatters.dayKeyFormatter.string(from: now)
 
-        if allowPersist {
+        if persist {
             if let prev = acct.lastBalance {
                 let diff = prev - newBalance
                 if diff > 0.0001 {
@@ -322,8 +326,7 @@ final class DeepSeekService {
                 acct.dailyClosing = acct.dailyClosing.filter { $0.key >= cutoffKey }
             }
 
-            store.accounts[accountId] = acct
-            saveLedgerStore(store)
+            histories[currency] = acct
         }
 
         let cal = Calendar.current
@@ -354,6 +357,12 @@ final class DeepSeekService {
             ref = max(acct.peakBalance, newBalance, 10.0)
         }
         let todaySp = acct.dailySpend[todayKey] ?? 0.0
-        return (ref, todaySp, sum7, sum30, series)
+        var result = balance
+        result.referenceTank = ref
+        result.today = todaySp
+        result.days7 = sum7
+        result.days30 = sum30
+        result.series30d = series
+        return result
     }
 }

@@ -217,14 +217,14 @@ struct WidgetCardView: View {
 
     @ViewBuilder
     private var antigravityBody: some View {
-        let pts = state.dailyPoints(for: .antigravity, days: 7)
+        let pts = state.usage.weekPoints(for: .antigravity)
         let inc = state.settings.includeCacheReads
-        let tok7d = state.totalTokens(for: .antigravity, days: 7, includeCacheRead: inc)
-        let tokToday = state.todayTokens(for: .antigravity, includeCacheRead: inc)
-        let sessCount = state.recentSessionCount(for: .antigravity, days: 7)
+        let tok7d = state.usage.week.tokens(for: .antigravity, includeCacheRead: inc)
+        let tokToday = state.usage.todayTokens(for: .antigravity, includeCacheRead: inc)
+        let sessCount = state.usage.week.sessionCount(for: .antigravity)
         let vals = pts.map { Double($0.tokens(includeCacheRead: inc)) }
         let labels = pts.map { String(Formatters.shortDateFormatter.string(from: $0.date).suffix(2)) }
-        let models = state.modelBreakdown(for: .antigravity, since: SummaryTimeRange.days7.cutoffDate, includeCacheRead: inc)
+        let models = state.usage.week.models(for: .antigravity, includeCacheRead: inc)
         let agQuota = state.antigravityQuota
         let hasQuotas = !agQuota.items.isEmpty
         let brand = ProviderKind.antigravity.brandColor
@@ -509,7 +509,7 @@ struct WidgetCardView: View {
 
     @ViewBuilder
     private var claudeBody: some View {
-        let quota = state.claudeQuota
+        let quota = state.claudeCardQuota
         let badge = isClaudePaused ? L("已暫停", "已暂停", "Paused") : quota.planLabel
         let badgeCol = isClaudePaused ? HUDTheme.textSecondary : ProviderKind.claude.brandColor
         aiQuotaProviderBody(
@@ -545,9 +545,9 @@ struct WidgetCardView: View {
     ) -> some View {
         let brand = kind.brandColor
         let inc = state.settings.includeCacheReads
-        let pts = state.dailyPoints(for: kind, days: 7)
-        let tok7d = state.totalTokens(for: kind, days: 7, includeCacheRead: inc)
-        let tokToday = state.todayTokens(for: kind, includeCacheRead: inc)
+        let pts = state.usage.weekPoints(for: kind)
+        let tok7d = state.usage.week.tokens(for: kind, includeCacheRead: inc)
+        let tokToday = state.usage.todayTokens(for: kind, includeCacheRead: inc)
         let vals = pts.map { Double($0.tokens(includeCacheRead: inc)) }
         let labels = pts.map { String(Formatters.shortDateFormatter.string(from: $0.date).suffix(2)) }
 
@@ -624,7 +624,7 @@ struct WidgetCardView: View {
                     Spacer(minLength: 6)
                     HUDMiniBarChart(values: vals, labels: labels, color: brand, height: 26)
                     Spacer(minLength: 6)
-                    cardFooter(left: pausedMessage ?? L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))"), right: L("\(state.recentSessionCount(for: kind, days: 7)) 會話", "\(state.recentSessionCount(for: kind, days: 7)) 会话", "\(state.recentSessionCount(for: kind, days: 7)) chats"))
+                    cardFooter(left: pausedMessage ?? L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))"), right: L("\(state.usage.week.sessionCount(for: kind)) 會話", "\(state.usage.week.sessionCount(for: kind)) 会话", "\(state.usage.week.sessionCount(for: kind)) chats"))
                 }
             }
             .padding(cardPadding)
@@ -671,7 +671,7 @@ struct WidgetCardView: View {
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(HUDTheme.textSecondary)
                                 .lineLimit(1)
-                            Text(L("今日 \(Formatters.tokens(tokToday)) · \(state.recentSessionCount(for: kind, days: 7)) 會話", "今日 \(Formatters.tokens(tokToday)) · \(state.recentSessionCount(for: kind, days: 7)) 会话", "Today \(Formatters.tokens(tokToday)) · \(state.recentSessionCount(for: kind, days: 7)) chats"))
+                            Text(L("今日 \(Formatters.tokens(tokToday)) · \(state.usage.week.sessionCount(for: kind)) 會話", "今日 \(Formatters.tokens(tokToday)) · \(state.usage.week.sessionCount(for: kind)) 会话", "Today \(Formatters.tokens(tokToday)) · \(state.usage.week.sessionCount(for: kind)) chats"))
                                 .font(.system(size: 9.5).monospacedDigit())
                                 .foregroundColor(HUDTheme.textMuted)
                                 .lineLimit(1)
@@ -704,7 +704,7 @@ struct WidgetCardView: View {
                     }
                     Spacer(minLength: 8)
                     let hint = pausedMessage ?? (state.settings.allowOfficialQuotaFetch ? (quota.staleReason ?? L("尚無額度資料", "暂无额度数据", "No quota data")) : L("於設定開啟官方額度可顯示 5h／週限額", "在设置开启官方额度可显示 5h／周限额", "Enable official sync in Settings for 5h/weekly limits"))
-                    cardFooter(left: hint, right: L("\(state.recentSessionCount(for: kind, days: 7)) 會話", "\(state.recentSessionCount(for: kind, days: 7)) 会话", "\(state.recentSessionCount(for: kind, days: 7)) chats"))
+                    cardFooter(left: hint, right: L("\(state.usage.week.sessionCount(for: kind)) 會話", "\(state.usage.week.sessionCount(for: kind)) 会话", "\(state.usage.week.sessionCount(for: kind)) chats"))
                 }
             }
             .padding(cardPadding)
@@ -781,6 +781,10 @@ struct WidgetCardView: View {
     }
 
     private func deepSeekStatusText(_ ds: DeepSeekSnapshot, compact: Bool) -> String {
+        if ds.isStale, let updated = ds.updatedAt {
+            let time = Formatters.dateTimeFormatter.string(from: updated)
+            return L("上次成功 \(time)", "上次成功 \(time)", "Last fetched \(time)")
+        }
         if let err = ds.errorMessage, !err.isEmpty {
             return compact ? L("連線異常", "连接异常", "Error") : err
         }
@@ -802,6 +806,24 @@ struct WidgetCardView: View {
     @ViewBuilder
     private var deepseekBody: some View {
         let ds = state.deepSeekSnapshot
+        if ds.isConfigured && !ds.hasBalanceReading {
+            VStack(alignment: .leading, spacing: 8) {
+                cardHeader(title: ds.accountName, showRefresh: true)
+                Spacer(minLength: 4)
+                Text(ds.pendingBalanceLabel).font(.headline)
+                if let message = ds.errorMessage {
+                    Text(message).font(.caption).foregroundColor(HUDTheme.textSecondary).lineLimit(3)
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(cardPadding)
+        } else {
+            deepSeekCard(ds)
+        }
+    }
+
+    @ViewBuilder
+    private func deepSeekCard(_ ds: DeepSeekSnapshot) -> some View {
         let sym = ds.currencySymbol
         let brand = ProviderKind.deepseek.brandColor
         let grantedAccent = Color(hex: 0x38BDF8)
@@ -810,13 +832,13 @@ struct WidgetCardView: View {
 
         // 小號卡片使用精簡徽章，確保「DeepSeek」完整顯示絕不截斷
         let smallBadgeText: String? = {
-            guard ds.isConfigured else { return nil }
+            guard ds.hasBalanceReading else { return nil }
             if !ds.isAvailable || ds.totalBalance <= 0.001 { return L("耗盡", "耗尽", "Empty") }
             if ds.isDanger { return L("偏低", "偏低", "Low") }
             return ds.currency.uppercased()
         }()
         let fullBadgeText: String? = {
-            guard ds.isConfigured else { return nil }
+            guard ds.hasBalanceReading else { return nil }
             if !ds.isAvailable || ds.totalBalance <= 0.001 { return L("已耗盡", "已耗尽", "Empty") }
             if ds.isDanger { return L("餘額偏低", "余额偏低", "Low Balance") }
             return ds.currency.uppercased()
@@ -1544,8 +1566,21 @@ struct WidgetCardView: View {
     @ViewBuilder
     private var trafficBody: some View {
         let t = state.trafficSnapshot
+        if t.isConfigured, t.updatedAt == nil, let error = t.errorMessage {
+            VStack(alignment: .leading, spacing: 8) {
+                cardHeader(title: t.linkName, showRefresh: true)
+                Text(error).font(.caption).foregroundColor(HUDTheme.textSecondary)
+            }
+            .padding(cardPadding)
+        } else {
+            trafficCard(t)
+        }
+    }
+
+    @ViewBuilder
+    private func trafficCard(_ t: TrafficSnapshot) -> some View {
         let rawBadge = !t.packageStatusLabel.isEmpty ? t.packageStatusLabel : t.eSimStatusLabel
-        let statusBadge = L10n.localizedTrafficStatus(rawBadge)
+        let statusBadge = t.isStale ? L("上次紀錄", "上次记录", "Last reading") : L10n.localizedTrafficStatus(rawBadge)
         let esimStatus = L10n.localizedTrafficStatus(t.eSimStatusLabel)
         let pct = t.usedPercent
         let isDanger = (pct ?? 0) >= 85.0
@@ -1769,12 +1804,12 @@ struct WidgetCardView: View {
     @ViewBuilder
     private var overviewBody: some View {
         let inc = state.settings.includeCacheReads
-        let cutoff = SummaryTimeRange.days7.cutoffDate
-        let provTotals = state.providerTotals(since: cutoff, includeCacheRead: inc)
+        let cutoff = SummaryTimeRange.days7.cutoff(at: state.usage.createdAt, calendar: state.usage.calendar)
+        let provTotals = state.usage.week.providerTotals(includeCacheRead: inc)
         let grandTotal = provTotals.reduce(Int64(0)) { $0 + $1.1 }
-        let stacked = state.stackedDailySeries(since: cutoff, until: Date(), includeCacheRead: inc)
-        let topModels = state.modelBreakdown(since: cutoff, includeCacheRead: inc)
-        let sessCount = state.recentSessionCount(for: nil, days: 7)
+        let stacked = state.usage.stackedSeries(state.usage.week, since: cutoff, until: state.usage.createdAt, includeCacheRead: inc)
+        let topModels = state.usage.week.models(includeCacheRead: inc)
+        let sessCount = state.usage.week.sessionCount(for: nil)
 
         switch instance.size {
         case .small:

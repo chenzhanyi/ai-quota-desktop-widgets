@@ -11,13 +11,26 @@ struct LocalScanResult {
     var grokBotSnapshot: GrokBotSnapshot = GrokBotSnapshot()
 }
 
-final class LocalLogScanner {
+// The lock serializes full scans and Claude-only scans, including their per-file checkpoints.
+final class LocalLogScanner: @unchecked Sendable {
+    private let scanLock = NSLock()
+    private var agLogs = IncrementalJSONLog<AntigravityLog>()
+    private var claudeLogs = IncrementalJSONLog<ClaudeLog>()
+    private var codexLogs = IncrementalJSONLog<CodexLog>()
     private let fm = FileManager.default
-    private let home = NSHomeDirectory()
-    private let deepSeek = DeepSeekHarnessScanner()
-    private let grokBot = GrokBotScanner()
+    private let home: String
+    private let deepSeek: DeepSeekHarnessScanner
+    private let grokBot: GrokBotScanner
+
+    init(home: URL? = nil) {
+        self.home = home?.path ?? NSHomeDirectory()
+        deepSeek = DeepSeekHarnessScanner(home: home?.appendingPathComponent(".dsh"))
+        grokBot = GrokBotScanner(persistenceDir: home?.appendingPathComponent("Library/Application Support/Grok Bot/sand-client-persistence"))
+    }
 
     func scanAll(includeClaude: Bool, shouldContinueClaude: () -> Bool = { true }) -> LocalScanResult {
+        scanLock.lock()
+        defer { scanLock.unlock() }
         var result = LocalScanResult()
 
         let ag = scanAntigravity()
@@ -101,264 +114,159 @@ final class LocalLogScanner {
         return (raw as NSString).lastPathComponent
     }
 
+    private struct ConversationUsage {
+        var events: [TokenEventRecord] = []
+        var totals: SessionRangeAggregator.Totals?
+
+        mutating func append(_ event: TokenEventRecord) {
+            if totals == nil { totals = .init(event: event, metadata: nil) }
+            totals?.add(event)
+            events.append(event)
+        }
+
+        func session(id: String, title: String, workspace: String, startedAt: Date? = nil) -> SessionRecord? {
+            guard var record = totals?.finish() else { return nil }
+            record.id = id
+            record.title = title
+            record.workspace = workspace
+            if let startedAt { record.startedAt = min(record.startedAt, startedAt) }
+            return record
+        }
+    }
+
+    private struct AntigravityLog {
+        var usesFileDate = false
+        var title = ""
+        var usage = ConversationUsage()
+
+        mutating func read(_ row: [String: Any], id: String, modified: Date) {
+            let type = row["type"] as? String
+            if type == "USER_INPUT", title.isEmpty, let content = row["content"] as? String {
+                title = LocalLogScanner.trimTitle(content)
+            }
+            guard type == "PLANNER_RESPONSE" else { return }
+            let model = (row["model"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "gemini"
+            let date = Formatters.parseISO(row["created_at"] as? String)
+            if date == nil { usesFileDate = true }
+            let event = TokenEventRecord(provider: .antigravity, sessionId: id,
+                model: model, timestamp: date ?? modified,
+                inputTokens: int64Value(row["input_tokens"]), cacheCreationTokens: 0,
+                cacheReadTokens: int64Value(row["cache_read_tokens"]), outputTokens: int64Value(row["output_tokens"]))
+            if event.tokens(includeCacheRead: true) > 0 { usage.append(event) }
+        }
+    }
+
     private func scanAntigravity() -> (events: [TokenEventRecord], sessions: [SessionRecord]) {
+        let root = "\(home)/.gemini/antigravity/brain"
+        let ids = (try? fm.contentsOfDirectory(atPath: root).sorted()) ?? []
+        let paths = ids.map { "\(root)/\($0)/.system_generated/logs/transcript.jsonl" }
+        agLogs.retain(Set(paths))
+        let meta = loadAntigravitySummaries()
         var events: [TokenEventRecord] = []
         var sessions: [SessionRecord] = []
-
-        let brainDir = "\(home)/.gemini/antigravity/brain"
-        guard let convDirs = try? fm.contentsOfDirectory(atPath: brainDir) else {
-            return (events, sessions)
-        }
-
-        let summaryMap = loadAntigravitySummaries()
-
-        for convId in convDirs {
-            let transcriptPath = "\(brainDir)/\(convId)/.system_generated/logs/transcript.jsonl"
-            guard fm.fileExists(atPath: transcriptPath),
-                  let data = try? Data(contentsOf: URL(fileURLWithPath: transcriptPath)),
-                  let content = String(data: data, encoding: .utf8) else {
-                continue
-            }
-
-            var firstUserText = ""
-            var startedAt: Date?
-            var lastAt: Date?
-            var msgCount = 0
-            var sumIn: Int64 = 0
-            var sumCacheRead: Int64 = 0
-            var sumOut: Int64 = 0
-            var modelCounts: [String: Int64] = [:]
-
-            for lineSub in content.split(separator: "\n", omittingEmptySubsequences: true) {
-                guard let lineData = lineSub.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
-                    continue
-                }
-                let typeStr = obj["type"] as? String ?? ""
-                let ts = Formatters.parseISO(obj["created_at"] as? String)
-
-                if typeStr == "USER_INPUT" && firstUserText.isEmpty {
-                    if let c = obj["content"] as? String {
-                        firstUserText = Self.trimTitle(c)
-                    }
-                }
-
-                guard typeStr == "PLANNER_RESPONSE" else { continue }
-                let inp = Self.int64Value(obj["input_tokens"])
-                let cr = Self.int64Value(obj["cache_read_tokens"])
-                let out = Self.int64Value(obj["output_tokens"])
-                guard inp > 0 || cr > 0 || out > 0 else { continue }
-
-                let model = (obj["model"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "gemini"
-                let eventDate = ts ?? Self.fileMtime(transcriptPath) ?? Date()
-
-                events.append(TokenEventRecord(
-                    provider: .antigravity,
-                    sessionId: convId,
-                    model: model,
-                    timestamp: eventDate,
-                    inputTokens: inp,
-                    cacheCreationTokens: 0,
-                    cacheReadTokens: cr,
-                    outputTokens: out
-                ))
-
-                if startedAt == nil || eventDate < startedAt! { startedAt = eventDate }
-                if lastAt == nil || eventDate > lastAt! { lastAt = eventDate }
-                msgCount += 1
-                sumIn += inp
-                sumCacheRead += cr
-                sumOut += out
-                modelCounts[model, default: 0] += inp + out + cr
-            }
-
-            if msgCount > 0 {
-                let meta = summaryMap[convId]
-                let title: String
-                if let t = meta?.title, !t.isEmpty {
-                    title = t
-                } else if !firstUserText.isEmpty {
-                    title = firstUserText
-                } else {
-                    title = "Antigravity 對話 \(convId.prefix(8))"
-                }
-                let primaryModel = modelCounts.max(by: { $0.value < $1.value })?.key ?? "gemini"
-                sessions.append(SessionRecord(
-                    id: "agy-\(convId)",
-                    provider: .antigravity,
-                    title: title,
-                    workspace: meta?.workspace ?? "",
-                    primaryModel: primaryModel,
-                    startedAt: startedAt ?? Date(),
-                    lastActivityAt: lastAt ?? Date(),
-                    messageCount: msgCount,
-                    inputTokens: sumIn,
-                    cacheCreationTokens: 0,
-                    cacheReadTokens: sumCacheRead,
-                    outputTokens: sumOut
-                ))
+        for (id, path) in zip(ids, paths) {
+            guard let log = agLogs.read(path, initial: AntigravityLog(), canResume: { !$0.usesFileDate }, consume: { log, row, modified in
+                log.read(row, id: id, modified: modified)
+            }) else { continue }
+            let fallback = log.title.isEmpty ? "Antigravity 對話 \(id.prefix(8))" : log.title
+            let title = meta[id]?.title ?? ""
+            if let session = log.usage.session(id: "agy-\(id)", title: title.isEmpty ? fallback : title, workspace: meta[id]?.workspace ?? "") {
+                sessions.append(session)
+                events.append(contentsOf: log.usage.events)
             }
         }
-
         return (events, sessions)
     }
 
-    // MARK: - 2. Claude (~/.claude/projects & ~/Library/Application Support/Claude/plan-usage-history.json)
+    // MARK: - Claude
+
+    private struct ClaudeLog {
+        var usesFileDate = false
+        var events: [TokenEventRecord] = []
+        var requestIndices: [String: Int] = [:]
+        var titles: [String: String] = [:]
+
+        var sessions: [String: SessionRecord] = [:]
+
+        mutating func finish(workspace: String) {
+            sessions.removeAll(keepingCapacity: true)
+            for event in events {
+                let id = event.sessionId
+                var record = sessions[id] ?? SessionRecord(id: "claude-\(id)", provider: .claude,
+                    title: titles[id] ?? (workspace.isEmpty ? "Claude 會話 \(id.prefix(8))" : workspace),
+                    workspace: workspace, primaryModel: event.model, startedAt: event.timestamp, lastActivityAt: event.timestamp,
+                    messageCount: 0, inputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, outputTokens: 0)
+                record.addTokens(from: event)
+                record.messageCount += 1
+                record.startedAt = min(record.startedAt, event.timestamp)
+                record.lastActivityAt = max(record.lastActivityAt, event.timestamp)
+                sessions[id] = record
+            }
+        }
+
+        mutating func read(_ row: [String: Any], fileID: String, modified: Date) {
+            guard let message = row["message"] as? [String: Any] else { return }
+            let sid = row["sessionId"] as? String ?? fileID
+            if titles[sid] == nil, row["type"] as? String == "user" {
+                let texts = message["content"] as? String
+                let blocks = message["content"] as? [[String: Any]]
+                let candidates = texts.map { [$0] } ?? blocks?.compactMap { $0["text"] as? String } ?? []
+                titles[sid] = candidates.lazy.map(LocalLogScanner.trimTitle).first { !$0.isEmpty }
+            }
+            guard let usage = message["usage"] as? [String: Any] else { return }
+            let model = message["model"] as? String ?? "claude"
+            guard model != "<synthetic>" else { return }
+            let date = Formatters.parseISO(row["timestamp"] as? String)
+            if date == nil { usesFileDate = true }
+            let event = TokenEventRecord(provider: .claude, sessionId: sid, model: model,
+                timestamp: date ?? modified,
+                inputTokens: int64Value(usage["input_tokens"]), cacheCreationTokens: int64Value(usage["cache_creation_input_tokens"]),
+                cacheReadTokens: int64Value(usage["cache_read_input_tokens"]), outputTokens: int64Value(usage["output_tokens"]))
+            guard event.tokens(includeCacheRead: true) > 0 else { return }
+            if let key = row["requestId"] as? String ?? message["id"] as? String {
+                if let index = requestIndices[key] { events[index] = event; return }
+                requestIndices[key] = events.count
+            }
+            events.append(event)
+        }
+    }
 
     func scanClaudeOnly(shouldContinue: () -> Bool = { true }) -> (events: [TokenEventRecord], sessions: [SessionRecord], localQuota: ProviderQuotaSnapshot?, activeOrgId: String?, completed: Bool) {
-        scanClaude(shouldContinue: shouldContinue)
+        scanLock.withLock { scanClaude(shouldContinue: shouldContinue) }
     }
 
     private func scanClaude(shouldContinue: () -> Bool) -> (events: [TokenEventRecord], sessions: [SessionRecord], localQuota: ProviderQuotaSnapshot?, activeOrgId: String?, completed: Bool) {
         guard shouldContinue() else { return ([], [], nil, nil, false) }
+        let paths = findFiles(under: "\(home)/.claude/projects", ext: "jsonl").sorted()
+        claudeLogs.retain(Set(paths))
         var events: [TokenEventRecord] = []
-        var sessionsMap: [String: SessionRecord] = [:]
-        var sessionModelTotals: [String: [String: Int64]] = [:]
-
-        let projectsRoot = "\(home)/.claude/projects"
-        let jsonlFiles = findFiles(under: projectsRoot, ext: "jsonl")
-
-        for filePath in jsonlFiles {
+        var sessions: [String: SessionRecord] = [:]
+        for path in paths {
             guard shouldContinue() else { return ([], [], nil, nil, false) }
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: filePath)),
-                  let content = String(data: data, encoding: .utf8) else {
-                continue
-            }
-
-            let fileBase = URL(fileURLWithPath: filePath).deletingPathExtension().lastPathComponent
-            let parentName = URL(fileURLWithPath: filePath).deletingLastPathComponent().lastPathComponent
-            let cleanWorkspace = Self.cleanClaudeProjectName(parentName)
-
-            // 每個 streaming requestId / message.id 只保留最後一次（包含完整 output_tokens）
-            struct PendingMsg {
-                var sessionId: String
-                var model: String
-                var timestamp: Date
-                var inp: Int64
-                var cc: Int64
-                var cr: Int64
-                var out: Int64
-            }
-            var dedupOrder: [String] = []
-            var dedupMap: [String: PendingMsg] = [:]
-            var firstUserTitleBySession: [String: String] = [:]
-            var lineIdx = 0
-
-            for lineSub in content.split(separator: "\n", omittingEmptySubsequences: true) {
-                lineIdx += 1
-                guard let lineData = lineSub.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
-                    continue
-                }
-                let sid = (obj["sessionId"] as? String) ?? fileBase
-
-                if firstUserTitleBySession[sid] == nil,
-                   (obj["type"] as? String) == "user",
-                   let msg = obj["message"] as? [String: Any] {
-                    if let text = msg["content"] as? String {
-                        let cleaned = Self.trimTitle(text)
-                        if !cleaned.isEmpty { firstUserTitleBySession[sid] = cleaned }
-                    } else if let blocks = msg["content"] as? [[String: Any]] {
-                        for b in blocks {
-                            if let t = b["text"] as? String {
-                                let cleaned = Self.trimTitle(t)
-                                if !cleaned.isEmpty {
-                                    firstUserTitleBySession[sid] = cleaned
-                                    break
-                                }
-                            }
-                        }
-                    }
-                }
-
-                guard let msg = obj["message"] as? [String: Any],
-                      let usage = msg["usage"] as? [String: Any] else {
-                    continue
-                }
-                let model = (msg["model"] as? String) ?? "claude"
-                if model == "<synthetic>" { continue }
-
-                let inp = Self.int64Value(usage["input_tokens"])
-                let cc = Self.int64Value(usage["cache_creation_input_tokens"])
-                let cr = Self.int64Value(usage["cache_read_input_tokens"])
-                let out = Self.int64Value(usage["output_tokens"])
-                guard inp > 0 || cc > 0 || cr > 0 || out > 0 else { continue }
-
-                let ts = Formatters.parseISO(obj["timestamp"] as? String) ?? Self.fileMtime(filePath) ?? Date()
-                let dedupKey = (obj["requestId"] as? String) ?? (msg["id"] as? String) ?? "\(fileBase)-\(lineIdx)"
-
-                if dedupMap[dedupKey] == nil {
-                    dedupOrder.append(dedupKey)
-                }
-                dedupMap[dedupKey] = PendingMsg(
-                    sessionId: sid,
-                    model: model,
-                    timestamp: ts,
-                    inp: inp,
-                    cc: cc,
-                    cr: cr,
-                    out: out
-                )
-            }
-
-            for key in dedupOrder {
-                guard let m = dedupMap[key] else { continue }
-                events.append(TokenEventRecord(
-                    provider: .claude,
-                    sessionId: m.sessionId,
-                    model: m.model,
-                    timestamp: m.timestamp,
-                    inputTokens: m.inp,
-                    cacheCreationTokens: m.cc,
-                    cacheReadTokens: m.cr,
-                    outputTokens: m.out
-                ))
-
-                let sidKey = "claude-\(m.sessionId)"
-                if var existing = sessionsMap[sidKey] {
-                    if m.timestamp < existing.startedAt { existing.startedAt = m.timestamp }
-                    if m.timestamp > existing.lastActivityAt { existing.lastActivityAt = m.timestamp }
-                    existing.messageCount += 1
-                    existing.inputTokens += m.inp
-                    existing.cacheCreationTokens += m.cc
-                    existing.cacheReadTokens += m.cr
-                    existing.outputTokens += m.out
-                    if existing.title.hasPrefix("Claude 會話"), let t = firstUserTitleBySession[m.sessionId] {
-                        existing.title = t
-                    }
-                    sessionsMap[sidKey] = existing
+            let url = URL(fileURLWithPath: path)
+            let fileID = url.deletingPathExtension().lastPathComponent
+            let workspace = Self.cleanClaudeProjectName(url.deletingLastPathComponent().lastPathComponent)
+            guard let log = claudeLogs.read(path, initial: ClaudeLog(), canResume: { !$0.usesFileDate }, shouldContinue: shouldContinue,
+                finish: { $0.finish(workspace: workspace) }, consume: { log, row, modified in
+                    log.read(row, fileID: fileID, modified: modified)
+                }) else { continue }
+            for (id, session) in log.sessions {
+                if var existing = sessions[id] {
+                    existing.addTokens(from: session)
+                    existing.messageCount += session.messageCount
+                    existing.startedAt = min(existing.startedAt, session.startedAt)
+                    existing.lastActivityAt = max(existing.lastActivityAt, session.lastActivityAt)
+                    if existing.title.hasPrefix("Claude 會話"), let title = log.titles[id] { existing.title = title }
+                    sessions[id] = existing
                 } else {
-                    let title = firstUserTitleBySession[m.sessionId] ?? (cleanWorkspace.isEmpty ? "Claude 會話 \(m.sessionId.prefix(8))" : cleanWorkspace)
-                    sessionsMap[sidKey] = SessionRecord(
-                        id: sidKey,
-                        provider: .claude,
-                        title: title,
-                        workspace: cleanWorkspace,
-                        primaryModel: m.model,
-                        startedAt: m.timestamp,
-                        lastActivityAt: m.timestamp,
-                        messageCount: 1,
-                        inputTokens: m.inp,
-                        cacheCreationTokens: m.cc,
-                        cacheReadTokens: m.cr,
-                        outputTokens: m.out
-                    )
+                    sessions[id] = session
                 }
-                sessionModelTotals[sidKey, default: [:]][m.model, default: 0] += m.inp + m.cc + m.cr + m.out
             }
+            events.append(contentsOf: log.events)
         }
-
-        var sessions: [SessionRecord] = []
-        for (sidKey, var sess) in sessionsMap {
-            if let top = sessionModelTotals[sidKey]?.max(by: { $0.value < $1.value })?.key {
-                sess.primaryModel = top
-            }
-            sessions.append(sess)
-        }
+        let (quota, org) = scanClaudeDesktopUsageHistory(shouldContinue: shouldContinue)
         guard shouldContinue() else { return ([], [], nil, nil, false) }
-        let (localQuota, activeOrg) = scanClaudeDesktopUsageHistory(shouldContinue: shouldContinue)
-        guard shouldContinue() else { return ([], [], nil, nil, false) }
-        return (events, sessions, localQuota, activeOrg, true)
+        return (events, Array(sessions.values), quota, org, true)
     }
 
     /// 讀取 Claude 桌面版寫在本機的 5 小時 (fh) 與每週 (sd) 額度快照（唯讀，僅在 Claude 桌面版執行時呼叫）
@@ -458,176 +366,150 @@ final class LocalLogScanner {
 
     // MARK: - 3. Codex (~/.codex/sessions)
 
-    private func scanCodex() -> (events: [TokenEventRecord], sessions: [SessionRecord], localQuota: ProviderQuotaSnapshot?) {
-        var events: [TokenEventRecord] = []
-        var sessions: [SessionRecord] = []
-
-        var files = findFiles(under: "\(home)/.codex/sessions", ext: "jsonl")
-        files.append(contentsOf: findFiles(under: "\(home)/.codex/archived_sessions", ext: "jsonl"))
-
+    private struct CodexLog {
+        var usesFileDate = false
+        var sessionId: String
+        var workspace = ""
+        var firstUserTitle = ""
+        var currentModel = "codex"
+        var startedAt: Date?
+        var prevCumTotal: Int64 = 0
+        var prevCumIn: Int64 = 0
+        var prevCumCacheRead: Int64 = 0
+        var prevCumCacheWrite: Int64 = 0
+        var prevCumOut: Int64 = 0
+        var usage = ConversationUsage()
         var latestQuotaDate: Date = .distantPast
-        var latestQuotaSnapshot: ProviderQuotaSnapshot?
+        var rateLimits: [String: Any]?
 
-        for filePath in files {
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: filePath)),
-                  let content = String(data: data, encoding: .utf8) else {
-                continue
+        mutating func read(_ obj: [String: Any], modified: Date) {
+            let topType = obj["type"] as? String ?? ""
+            let payload = obj["payload"] as? [String: Any]
+
+            if topType == "session_meta", let p = payload {
+                if let sid = p["id"] as? String, !sid.isEmpty { sessionId = sid }
+                if let cwd = p["cwd"] as? String, !cwd.isEmpty {
+                    workspace = (cwd as NSString).lastPathComponent
+                }
+                if let st = Formatters.parseISO(p["timestamp"] as? String) {
+                    startedAt = st
+                }
+                return
             }
 
-            let fallbackId = URL(fileURLWithPath: filePath).deletingPathExtension().lastPathComponent
-            var sessionId = fallbackId
-            var workspace = ""
-            var firstUserTitle = ""
-            var currentModel = "codex"
-            var startedAt: Date?
-            var lastAt: Date?
-            var msgCount = 0
-
-            // 累積差分追蹤：避免同一 cumulative total_token_usage 被重複紀錄
-            var prevCumTotal: Int64 = 0
-            var prevCumIn: Int64 = 0
-            var prevCumCacheRead: Int64 = 0
-            var prevCumCacheWrite: Int64 = 0
-            var prevCumOut: Int64 = 0
-
-            var sumNonCachedIn: Int64 = 0
-            var sumCacheWrite: Int64 = 0
-            var sumCacheRead: Int64 = 0
-            var sumOut: Int64 = 0
-            var modelTotals: [String: Int64] = [:]
-
-            for lineSub in content.split(separator: "\n", omittingEmptySubsequences: true) {
-                guard let lineData = lineSub.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
-                    continue
+            if topType == "turn_context", let p = payload {
+                if let m = p["model"] as? String, !m.isEmpty {
+                    currentModel = m
                 }
-                let topType = obj["type"] as? String ?? ""
-                let ts = Formatters.parseISO(obj["timestamp"] as? String)
-                let payload = obj["payload"] as? [String: Any]
+                return
+            }
 
-                if topType == "session_meta", let p = payload {
-                    if let sid = p["id"] as? String, !sid.isEmpty { sessionId = sid }
-                    if let cwd = p["cwd"] as? String, !cwd.isEmpty {
-                        workspace = (cwd as NSString).lastPathComponent
-                    }
-                    if let st = Formatters.parseISO(p["timestamp"] as? String) {
-                        startedAt = st
-                    }
-                    continue
-                }
-
-                if topType == "turn_context", let p = payload {
-                    if let m = p["model"] as? String, !m.isEmpty {
-                        currentModel = m
-                    }
-                    continue
-                }
-
-                if topType == "response_item", firstUserTitle.isEmpty, let p = payload,
-                   (p["role"] as? String) == "user",
-                   let contents = p["content"] as? [[String: Any]] {
-                    for item in contents {
-                        if let t = item["text"] as? String {
-                            let trimmed = Self.trimTitle(t)
-                            if !trimmed.isEmpty && !trimmed.hasPrefix("<") && !trimmed.hasPrefix("# AGENTS") {
-                                firstUserTitle = trimmed
-                                break
-                            }
+            if topType == "response_item", firstUserTitle.isEmpty, let p = payload,
+               (p["role"] as? String) == "user",
+               let contents = p["content"] as? [[String: Any]] {
+                for item in contents {
+                    if let t = item["text"] as? String {
+                        let trimmed = LocalLogScanner.trimTitle(t)
+                        if !trimmed.isEmpty && !trimmed.hasPrefix("<") && !trimmed.hasPrefix("# AGENTS") {
+                            firstUserTitle = trimmed
+                            break
                         }
                     }
                 }
+            }
 
-                guard topType == "event_msg", let p = payload else { continue }
-                let pType = p["type"] as? String ?? ""
+            guard topType == "event_msg", let p = payload else { return }
+            let pType = p["type"] as? String ?? ""
 
-                if pType == "user_message", firstUserTitle.isEmpty, let t = p["message"] as? String {
-                    let trimmed = Self.trimTitle(t)
-                    if !trimmed.isEmpty { firstUserTitle = trimmed }
-                }
+            if pType == "user_message", firstUserTitle.isEmpty, let t = p["message"] as? String {
+                let trimmed = LocalLogScanner.trimTitle(t)
+                if !trimmed.isEmpty { firstUserTitle = trimmed }
+            }
 
-                guard pType == "token_count" else { continue }
-                let eventDate = ts ?? Self.fileMtime(filePath) ?? Date()
+            guard pType == "token_count" else { return }
+            let date = Formatters.parseISO(obj["timestamp"] as? String)
+            if date == nil { usesFileDate = true }
+            let eventDate = date ?? modified
 
-                // 解析最新的 rate_limits（本機即時額度快照）
-                if let rl = p["rate_limits"] as? [String: Any], eventDate > latestQuotaDate {
-                    if let snap = Self.parseCodexRateLimits(rl, observedAt: eventDate) {
-                        latestQuotaDate = eventDate
-                        latestQuotaSnapshot = snap
-                    }
-                }
-
-                // 解析 token 增量
-                if let info = p["info"] as? [String: Any],
-                   let tot = info["total_token_usage"] as? [String: Any] {
-                    let cumIn = Self.int64Value(tot["input_tokens"])
-                    let cumCR = Self.int64Value(tot["cached_input_tokens"])
-                    let cumCW = Self.int64Value(tot["cache_write_input_tokens"])
-                    let cumOut = Self.int64Value(tot["output_tokens"])
-                    let cumTotal = Self.int64Value(tot["total_tokens"])
-
-                    // 略過完全重複的快照
-                    if cumTotal == prevCumTotal && cumIn == prevCumIn && cumOut == prevCumOut {
-                        continue
-                    }
-
-                    let dInRaw = max(0, cumIn - prevCumIn)
-                    let dCR = max(0, cumCR - prevCumCacheRead)
-                    let dCW = max(0, cumCW - prevCumCacheWrite)
-                    let dOut = max(0, cumOut - prevCumOut)
-                    // OpenAI input_tokens 通常包含 cached_input_tokens，拆開以與 Claude/Antigravity 一致
-                    let dNonCachedIn = max(0, dInRaw - dCR)
-
-                    prevCumTotal = cumTotal
-                    prevCumIn = cumIn
-                    prevCumCacheRead = cumCR
-                    prevCumCacheWrite = cumCW
-                    prevCumOut = cumOut
-
-                    guard dNonCachedIn > 0 || dCR > 0 || dCW > 0 || dOut > 0 else { continue }
-
-                    events.append(TokenEventRecord(
-                        provider: .codex,
-                        sessionId: sessionId,
-                        model: currentModel,
-                        timestamp: eventDate,
-                        inputTokens: dNonCachedIn,
-                        cacheCreationTokens: dCW,
-                        cacheReadTokens: dCR,
-                        outputTokens: dOut
-                    ))
-
-                    if startedAt == nil || eventDate < startedAt! { startedAt = eventDate }
-                    if lastAt == nil || eventDate > lastAt! { lastAt = eventDate }
-                    msgCount += 1
-                    sumNonCachedIn += dNonCachedIn
-                    sumCacheWrite += dCW
-                    sumCacheRead += dCR
-                    sumOut += dOut
-                    modelTotals[currentModel, default: 0] += dNonCachedIn + dCW + dCR + dOut
+            // 解析最新的 rate_limits（本機即時額度快照）
+            if let rl = p["rate_limits"] as? [String: Any], eventDate > latestQuotaDate {
+                if LocalLogScanner.parseCodexRateLimits(rl, observedAt: eventDate) != nil {
+                    latestQuotaDate = eventDate
+                    rateLimits = rl
                 }
             }
 
-            if msgCount > 0 {
-                let topModel = modelTotals.max(by: { $0.value < $1.value })?.key ?? currentModel
-                let title = !firstUserTitle.isEmpty ? firstUserTitle : (workspace.isEmpty ? "Codex 會話 \(sessionId.prefix(8))" : workspace)
-                sessions.append(SessionRecord(
-                    id: "codex-\(sessionId)",
+            // 解析 token 增量
+            if let info = p["info"] as? [String: Any],
+               let tot = info["total_token_usage"] as? [String: Any] {
+                let cumIn = LocalLogScanner.int64Value(tot["input_tokens"])
+                let cumCR = LocalLogScanner.int64Value(tot["cached_input_tokens"])
+                let cumCW = LocalLogScanner.int64Value(tot["cache_write_input_tokens"])
+                let cumOut = LocalLogScanner.int64Value(tot["output_tokens"])
+                let cumTotal = LocalLogScanner.int64Value(tot["total_tokens"])
+
+                // 略過完全重複的快照
+                if cumTotal == prevCumTotal && cumIn == prevCumIn && cumOut == prevCumOut && cumCR == prevCumCacheRead && cumCW == prevCumCacheWrite {
+                    return
+                }
+
+                let dInRaw = max(0, cumIn - prevCumIn)
+                let dCR = max(0, cumCR - prevCumCacheRead)
+                let dCW = max(0, cumCW - prevCumCacheWrite)
+                let dOut = max(0, cumOut - prevCumOut)
+                // OpenAI input_tokens 通常包含 cached_input_tokens，拆開以與 Claude/Antigravity 一致
+                let dNonCachedIn = max(0, dInRaw - dCR)
+
+                prevCumTotal = cumTotal
+                prevCumIn = cumIn
+                prevCumCacheRead = cumCR
+                prevCumCacheWrite = cumCW
+                prevCumOut = cumOut
+
+                guard dNonCachedIn > 0 || dCR > 0 || dCW > 0 || dOut > 0 else { return }
+
+                usage.append(TokenEventRecord(
                     provider: .codex,
-                    title: title,
-                    workspace: workspace,
-                    primaryModel: topModel,
-                    startedAt: startedAt ?? Date(),
-                    lastActivityAt: lastAt ?? Date(),
-                    messageCount: msgCount,
-                    inputTokens: sumNonCachedIn,
-                    cacheCreationTokens: sumCacheWrite,
-                    cacheReadTokens: sumCacheRead,
-                    outputTokens: sumOut
+                    sessionId: sessionId,
+                    model: currentModel,
+                    timestamp: eventDate,
+                    inputTokens: dNonCachedIn,
+                    cacheCreationTokens: dCW,
+                    cacheReadTokens: dCR,
+                    outputTokens: dOut
                 ))
             }
         }
 
-        return (events, sessions, latestQuotaSnapshot)
+        var session: SessionRecord? {
+            let fallback = workspace.isEmpty ? "Codex 會話 \(sessionId.prefix(8))" : workspace
+            return usage.session(id: "codex-\(sessionId)", title: firstUserTitle.isEmpty ? fallback : firstUserTitle,
+                                 workspace: workspace, startedAt: startedAt)
+        }
+    }
+
+    private func scanCodex() -> (events: [TokenEventRecord], sessions: [SessionRecord], localQuota: ProviderQuotaSnapshot?) {
+        let archives = findFiles(under: "\(home)/.codex/archived_sessions", ext: "jsonl").sorted()
+        let active = findFiles(under: "\(home)/.codex/sessions", ext: "jsonl").sorted()
+        let paths = archives + active
+        codexLogs.retain(Set(paths))
+        var logs: [String: CodexLog] = [:]
+        var latestQuota: ProviderQuotaSnapshot?
+        for path in paths {
+            let fileID = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+            guard let log = codexLogs.read(path, initial: CodexLog(sessionId: fileID), canResume: { !$0.usesFileDate }, consume: { log, row, modified in
+                log.read(row, modified: modified)
+            }) else { continue }
+            if let limits = log.rateLimits, log.latestQuotaDate > (latestQuota?.updatedAt ?? .distantPast) {
+                latestQuota = Self.parseCodexRateLimits(limits, observedAt: log.latestQuotaDate)
+            }
+            // An active transcript and its archived copy can coexist during a move.
+            // Prefer the longer copy while archiving. For equal lengths keep the active transcript.
+            if let previous = logs[log.sessionId], previous.usage.events.count > log.usage.events.count { continue }
+            logs[log.sessionId] = log
+        }
+        let ordered = logs.keys.sorted().compactMap { logs[$0] }
+        return (ordered.flatMap(\.usage.events), ordered.compactMap(\.session), latestQuota)
     }
 
     static func parseCodexRateLimits(_ rl: [String: Any], observedAt: Date) -> ProviderQuotaSnapshot? {
@@ -712,10 +594,6 @@ final class LocalLogScanner {
         if let i = any as? Int { return Int64(i) }
         if let d = any as? Double { return Int64(d) }
         return 0
-    }
-
-    private static func fileMtime(_ path: String) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
     }
 
     static func trimTitle(_ raw: String) -> String {

@@ -42,7 +42,7 @@ final class DeepSeekHarnessScanner {
 
         var result = LocalScanResult()
         var nextCache: [URL: CachedLog] = [:]
-        for url in logs.values {
+        for url in logs.values.sorted(by: { $0.path < $1.path }) {
             guard let info = try? url.resourceValues(forKeys: keys),
                   info.isRegularFile == true, let size = info.fileSize, let modified = info.contentModificationDate else { continue }
             var entry = prevCache[url]
@@ -148,7 +148,7 @@ private struct HarnessSession {
     private var waitingForSeedEnd = false
     private var inheritedCount = 0
     private var samples: [Step: TokenEventRecord] = [:]
-    private var responses = Set<Step>()
+    private var responses: [Step: (date: Date, model: String)] = [:]
 
     mutating func read(_ line: Data) {
         guard let row = try? JSONSerialization.jsonObject(with: line) as? JSON,
@@ -188,7 +188,8 @@ private struct HarnessSession {
                   let turn = data["turn"] as? Int, let step = data["step"] as? Int else { return }
             let key = Step(turn: turn, step: step)
             let source = (data["message"] as? JSON)?["source"] as? JSON
-            if type == "assistant/message" { responses.insert(key) }
+            let modelName = source?["model"] as? String ?? model ?? L("未知模型", "未知模型", "Unknown Model")
+            if type == "assistant/message" { responses[key] = (time, modelName) }
             // Each step may repeat usage in stream chunks and in its final message.
             var usage = data["usage"] as? JSON
             if usage == nil, let stream = data["stream"] as? [JSON] {
@@ -203,7 +204,7 @@ private struct HarnessSession {
             let event = TokenEventRecord(
                 provider: .deepseek,
                 sessionId: id,
-                model: source?["model"] as? String ?? model ?? L("未知模型", "未知模型", "Unknown Model"),
+                model: modelName,
                 timestamp: time,
                 inputTokens: usage["inputTokens"] as? Int64 ?? 0,
                 cacheCreationTokens: usage["cacheWriteTokens"] as? Int64 ?? 0,
@@ -221,7 +222,18 @@ private struct HarnessSession {
     }
 
     func result() -> LocalScanResult {
-        let events = samples.values.sorted { $0.timestamp < $1.timestamp }
+        var events: [TokenEventRecord] = []
+        for (key, var event) in samples {
+            if responses[key]?.date != event.timestamp { event.completedResponses = 0 }
+            events.append(event)
+        }
+        for (key, response) in responses where samples[key]?.timestamp != response.date {
+            // A final message may arrive after midnight, with usage only on the earlier attempt.
+            events.append(TokenEventRecord(provider: .deepseek, sessionId: id, model: response.model,
+                                           timestamp: response.date, inputTokens: 0, cacheCreationTokens: 0,
+                                           cacheReadTokens: 0, outputTokens: 0))
+        }
+        events.sort { $0.timestamp < $1.timestamp }
         guard let first = events.first, let last = events.last else { return LocalScanResult() }
         var modelTotals: [String: Int64] = [:]
         let sessionTitle = [title, firstPrompt].first { !$0.isEmpty } ?? L("DeepSeek 會話 \(id.suffix(8))", "DeepSeek 会话 \(id.suffix(8))", "DeepSeek Session \(id.suffix(8))")
@@ -230,10 +242,7 @@ private struct HarnessSession {
                                     messageCount: responses.count, inputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, outputTokens: 0)
         for event in events {
             modelTotals[event.model, default: 0] += event.tokens(includeCacheRead: true)
-            session.inputTokens += event.inputTokens
-            session.cacheCreationTokens += event.cacheCreationTokens
-            session.cacheReadTokens += event.cacheReadTokens
-            session.outputTokens += event.outputTokens
+            session.addTokens(from: event)
         }
         session.primaryModel = modelTotals.max { $0.value < $1.value }?.key ?? first.model
         return LocalScanResult(events: events, sessions: [session])
