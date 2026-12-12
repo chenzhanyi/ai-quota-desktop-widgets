@@ -35,6 +35,11 @@ final class AppIconLoader {
                 "/Applications/DeepSeek Harness.app",
                 "\(NSHomeDirectory())/Applications/DeepSeek Harness.app"
             ])
+        case .grokbot:
+            img = loadAppIcon(paths: [
+                "/Applications/Grok Bot.app",
+                "\(NSHomeDirectory())/Applications/Grok Bot.app"
+            ])
         case .traffic, .overview:
             img = nil
         }
@@ -164,6 +169,7 @@ struct ProviderIconView: View {
         case .claude: return "sun.max.fill"
         case .codex: return "terminal.fill"
         case .deepseek: return "water.waves"
+        case .grokbot: return "bubble.left.and.text.bubble.right.fill"
         case .traffic: return "antenna.radiowaves.left.and.right"
         case .overview: return "chart.bar.xaxis"
         }

@@ -209,6 +209,70 @@ struct DeepSeekSnapshot: Codable, Equatable {
     }
 }
 
+struct GrokBotDailyActivityPoint: Identifiable, Codable, Equatable {
+    var id: String { dateKey }
+    var dateKey: String    // yyyy-MM-dd
+    var shortLabel: String // dd
+    var messageCount: Int
+}
+
+struct GrokBotAgentStat: Identifiable, Codable, Equatable {
+    var id: String
+    var name: String
+    var recentMessages7d: Int
+    var lastActivityAt: Date?
+}
+
+/// Grok Bot 本機快取快照（純本機唯讀解析 ~/Library/Application Support/Grok Bot/sand-client-persistence）
+struct GrokBotSnapshot: Codable, Equatable {
+    var isInstalled: Bool = false
+    var isAvailable: Bool = false
+    /// 統一方案名稱（例如 Premium）
+    var planName: String = "Premium"
+    /// 方案顯示標籤（例如 Grok Bot Plan）
+    var planLabel: String = "Grok Bot Plan"
+    /// 每週額度已用百分比 (0.0 ... 100.0)
+    var percentUsed: Double = 0.0
+    var nextResetAt: Date?
+    var readAt: Date?
+    var cacheExpiresAt: Date?
+    var wouldRefuseSend: Bool = false
+    var isSandTrial: Bool = false
+    var prepaidBalanceCents: Int = 0
+    var trialCreditsRemainingCents: Int?
+    var trialCreditsTotalCents: Int?
+    var trialCreditsExpiresAt: Date?
+    var onDemandUsedCents: Int?
+    var onDemandLimitCents: Int?
+    var depletionEstimate: String?
+    var totalAgentsCount: Int = 0
+    var activeAgents7dCount: Int = 0
+    var todayMessages: Int = 0
+    var messages7d: Int = 0
+    var dailyActivity7d: [GrokBotDailyActivityPoint] = []
+    var topAgents: [GrokBotAgentStat] = []
+    var statusNote: String?
+
+    var isDanger: Bool {
+        wouldRefuseSend || percentUsed >= 85.0
+    }
+
+    var hasTrialCredits: Bool {
+        guard let tot = trialCreditsTotalCents, tot > 0 else { return false }
+        return true
+    }
+
+    var trialRemainingRatioPercent: Double {
+        guard let rem = trialCreditsRemainingCents, let tot = trialCreditsTotalCents, tot > 0 else { return 0 }
+        return min(100.0, max(0.0, Double(rem) / Double(tot) * 100.0))
+    }
+
+    var isCacheExpired: Bool {
+        guard let exp = cacheExpiresAt else { return false }
+        return exp < Date()
+    }
+}
+
 struct TrafficSnapshot: Codable, Equatable {
     var linkName: String = "尚未設定流量連結"
     var url: String = ""

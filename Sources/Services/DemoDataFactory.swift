@@ -8,6 +8,7 @@ enum DemoDataFactory {
         var claudeQuota: ProviderQuotaSnapshot
         var codexQuota: ProviderQuotaSnapshot
         var deepSeek: DeepSeekSnapshot
+        var grokBot: GrokBotSnapshot
         var traffic: TrafficSnapshot
         var claudeDesktopRunning: Bool
     }
@@ -290,6 +291,48 @@ enum DemoDataFactory {
             errorMessage: nil
         )
 
+        // Grok Bot 示範資料（每週共用額度、加贈餘額與近 7 天互動趨勢）
+        let gbCounts = [32, 68, 44, 19, 56, 24, 14]
+        var gbSeries: [GrokBotDailyActivityPoint] = []
+        for (idx, offset) in stride(from: -6, through: 0, by: 1).enumerated() {
+            guard let d = cal.date(byAdding: .day, value: offset, to: cal.startOfDay(for: now)) else { continue }
+            let k = Formatters.dayKeyFormatter.string(from: d)
+            let sLbl = String(Formatters.shortDateFormatter.string(from: d).suffix(2))
+            gbSeries.append(GrokBotDailyActivityPoint(dateKey: k, shortLabel: sLbl, messageCount: gbCounts[idx]))
+        }
+        let gbReset = now.addingTimeInterval(3.1 * 86400)
+        let grokBot = GrokBotSnapshot(
+            isInstalled: true,
+            isAvailable: true,
+            planName: "Premium",
+            planLabel: "Grok Bot Plan",
+            percentUsed: 13.1,
+            nextResetAt: gbReset,
+            readAt: now.addingTimeInterval(-1800),
+            cacheExpiresAt: now.addingTimeInterval(20 * 3600),
+            wouldRefuseSend: false,
+            isSandTrial: false,
+            prepaidBalanceCents: 0,
+            trialCreditsRemainingCents: 59,
+            trialCreditsTotalCents: 250,
+            trialCreditsExpiresAt: now.addingTimeInterval(5.1 * 86400),
+            onDemandUsedCents: nil,
+            onDemandLimitCents: nil,
+            depletionEstimate: Formatters.estimateDepletion(usedPercent: 13.1, windowMinutes: 10080, resetsAt: gbReset, now: now),
+            totalAgentsCount: 15,
+            activeAgents7dCount: 6,
+            todayMessages: gbCounts.last ?? 0,
+            messages7d: gbCounts.reduce(0, +),
+            dailyActivity7d: gbSeries,
+            topAgents: [
+                GrokBotAgentStat(id: "demo-gb-1", name: "研究助手", recentMessages7d: 88, lastActivityAt: now.addingTimeInterval(-1200)),
+                GrokBotAgentStat(id: "demo-gb-2", name: "文案策劃", recentMessages7d: 64, lastActivityAt: now.addingTimeInterval(-5400)),
+                GrokBotAgentStat(id: "demo-gb-3", name: "程式碼審核", recentMessages7d: 52, lastActivityAt: now.addingTimeInterval(-14400)),
+                GrokBotAgentStat(id: "demo-gb-4", name: "排程自動化", recentMessages7d: 31, lastActivityAt: now.addingTimeInterval(-28800)),
+            ],
+            statusNote: nil
+        )
+
         return Bundle(
             events: events,
             sessions: sessions,
@@ -297,6 +340,7 @@ enum DemoDataFactory {
             claudeQuota: claudeQuota,
             codexQuota: codexQuota,
             deepSeek: deepSeek,
+            grokBot: grokBot,
             traffic: traffic,
             claudeDesktopRunning: true
         )

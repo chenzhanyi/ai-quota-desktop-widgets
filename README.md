@@ -1,6 +1,6 @@
 # AI 額度 · Mac 桌面小工具 (AIQuota)
 
-把 **Antigravity（反重力）**、**Claude**、**Codex**、**DeepSeek（帳戶餘額）**、**流量使用（eSIM／漫遊自訂查詢連結）** 與 **Token 用量總覽** 做成原生 macOS 桌面小工具，直接貼在桌面圖示層之上，一眼看清剩餘額度、帳戶餘額、重置時間與近 7 天消耗。
+把 **Antigravity（反重力）**、**Claude**、**Codex**、**DeepSeek（帳戶餘額）**、**Grok Bot（共用週額度）**、**流量使用（eSIM／漫遊自訂查詢連結）** 與 **Token 用量總覽** 做成原生 macOS 桌面小工具，直接貼在桌面圖示層之上，一眼看清剩餘額度、帳戶餘額、重置時間與近 7 天消耗。
 
 Apple Silicon（M 系列）與 macOS 14 以上可直接透過 DMG 安裝。[下載最新版](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest)
 
@@ -19,8 +19,9 @@ Apple Silicon（M 系列）與 macOS 14 以上可直接透過 DMG 安裝。[下�
 |---|---|
 | **Antigravity（反重力）** | 透過官方 `agy usage --json` 顯示 **Gemini（每週／5 小時剩餘）** 與 **Claude & GPT（每週／5 小時剩餘）** 四項限額與重置時間；同時於本機統計近 7 天／今日 Token、活躍會話與模型分布 |
 | **Claude** | 顯示 **5 小時限額**、**每週限額** 及模型專屬週限額（如 Opus／Sonnet／Fable）、重置倒數、消耗速度推估與近 7 天 Token；支援本機 `plan-usage-history.json` 免聯網備援。<br>**特別安全規矩**：Claude 桌面版一關閉即刻停止一切 Claude 檔案與網路讀取，凍結數值並變暗，重開自動恢復 |
-| **Codex** | 免聯網即可從本機 `~/.codex/sessions` 讀取最近會話的 **5 小時／每週限額**、重置倒數與消耗速度推估，並可選用同步官方即時額度；單列限額時自動補齊近 7 天迷你趨勢柱狀圖 |
+| **Codex** | 免聯網即可從本機 `~/.codex/sessions` 讀取最近會話的限額、重置倒數與消耗速度推估，並可選用同步官方即時額度。**依方案自動切換版面**：Plus 會同時回傳 **5 小時＋每週**兩個限額，採與 Claude 相同的雙列排版；Pro 僅回傳每週限額時，自動補上近 7 天迷你趨勢柱狀圖，中號維持統一的「標題 → 中段 → 底欄」三段式節奏 |
 | **DeepSeek（餘額監控）** | 顯示 API 帳戶的可用總餘額（CNY／USD），以雙色水位條區分充值與贈送餘額。可自訂低餘額警示，並依近 7 天的平均每日花費推估剩餘可用天數。[查看三種卡片尺寸](#deepseek-餘額卡片) |
+| **Grok Bot（共用週額度）** | **純本機免聯網唯讀**解析 `sand-client-persistence` 快取，顯示與 Cursor 共用的 **Premium 每週限額百分比、重置日期、加贈試用餘額與到期日**，以及**近 7 天每日互動趨勢與活躍 Bot 排行**（不碰憑證、零風險） |
 | **流量使用（eSIM / 自訂連結）** | 在設定中貼上查詢網址即可監控流量（原生解析 BillionConnect / Trip 格式如 `flow-consumer-center.billionconnect.com/usageq/trip/...`，亦相容一般 JSON／網頁 GB 數值）；支援自訂名稱、可選套餐總量上限（GB）、剩餘效期與地區每日明細 |
 | **Token 用量總覽** | 彙總反重力、Claude、Codex 與 DeepSeek Harness 近 7 天的 Token。點左上角圖示開啟用量匯總，可查看各家占比、模型排行與會話明細。 |
 
@@ -35,6 +36,12 @@ Apple Silicon（M 系列）與 macOS 14 以上可直接透過 DMG 安裝。[下�
 ![DeepSeek 餘額卡片，小號在左上、中號在左下，大號在右側](docs/images/deepseek-sizes.png)
 
 首次查詢會記下目前餘額。之後每次查詢若發現餘額減少，小工具會把差額計入查詢當天的估算花費。尚無扣費紀錄時，中號顯示餘額構成，大號顯示「尚無扣費紀錄」提示。
+
+### Grok Bot 週額度卡片（純本機免聯網）
+
+直接唯讀解析 Grok Bot 本機快取（與 Cursor 共用的 Premium 帳號週額度），顯示每週限額百分比、重置倒數、加贈試用餘額與近 7 天互動趨勢及活躍 Bot 排行。
+
+![Grok Bot 週額度卡片三尺寸實樣](docs/images/grokbot-sizes.png)
 
 ### 全尺寸實樣（小 `164×164` · 中 `344×164` · 大 `344×自適應`）
 
@@ -147,6 +154,7 @@ App 內建 **「偏好設定 → 資料從哪來」** 分頁，逐項列明所�
 - **Claude**：本機 `~/.claude/projects/**/*.jsonl` 與 `~/Library/Application Support/Claude/plan-usage-history.json`；開啟授權且 Claude 桌面版執行中時唯讀使用鑰匙圈憑證查詢官方 OAuth 用量介面。**Claude 桌面版關閉時立即停止一切讀取**。
 - **Codex**：本機 `~/.codex/sessions/**/*.jsonl`（含 Token 與最新 `rate_limits`）；開啟授權時唯讀同步官方介面。
 - **DeepSeek** 的會話與 Token 來自本機 Harness 的 `~/.dsh/sessions/`（可透過 `DSH_HOME` 指定資料目錄），以每次模型回應記錄的時間和用量統計。API Key 存於 macOS 系統鑰匙圈（`com.local.aiquota.deepseek`），僅用於向官方 `GET https://api.deepseek.com/user/balance` 查詢餘額。各帳號的每日估算花費與結餘儲存在本機 `~/Library/Application Support/AIQuota/deepseek-ledger.json`。
+- **Grok Bot**：純本機唯讀解析 `~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob`（每週額度快取、Bot 名冊與對話副本）；完全不聯網、不觸碰憑證或 Cookie。
 - **流量使用**：連結僅儲存在本機 `~/Library/Application Support/AIQuota/settings.json`，僅向使用者自行填寫的查詢連結發送唯讀查詢。
 
 ---
@@ -170,6 +178,11 @@ QUOTA_SHOT="out_action.png demo do=add:claude:large;click:3" "$BIN"
 # DeepSeek 三種尺寸，以及低餘額且尚無扣費紀錄的畫面
 QUOTA_SHOT="out_ds_sizes.png demo sizes=deepseek" "$BIN"
 QUOTA_SHOT="out_ds_low.png demo sizes=deepseek do=lowdeepseek" "$BIN"
+
+# Codex Plus（5h＋每週）、Codex Pro（僅每週）、Grok Bot（三尺寸）
+QUOTA_SHOT="out_codex_plus.png demo sizes=codex do=codexplus" "$BIN"
+QUOTA_SHOT="out_codex_pro.png demo sizes=codex do=codex1win" "$BIN"
+QUOTA_SHOT="out_grokbot.png demo sizes=grokbot" "$BIN"
 ```
 
 ## License

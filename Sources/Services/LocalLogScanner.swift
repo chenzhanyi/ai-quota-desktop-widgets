@@ -6,12 +6,14 @@ struct LocalScanResult {
     var sessions: [SessionRecord] = []
     var claudeLocalQuota: ProviderQuotaSnapshot?
     var codexLocalQuota: ProviderQuotaSnapshot?
+    var grokBotSnapshot: GrokBotSnapshot = GrokBotSnapshot()
 }
 
 final class LocalLogScanner {
     private let fm = FileManager.default
     private let home = NSHomeDirectory()
     private let deepSeek = DeepSeekHarnessScanner()
+    private let grokBot = GrokBotScanner()
 
     func scanAll(includeClaude: Bool) -> LocalScanResult {
         var result = LocalScanResult()
@@ -35,6 +37,8 @@ final class LocalLogScanner {
         let harness = deepSeek.scan()
         result.events.append(contentsOf: harness.events)
         result.sessions.append(contentsOf: harness.sessions)
+
+        result.grokBotSnapshot = grokBot.scan()
 
         result.sessions.sort { $0.lastActivityAt > $1.lastActivityAt }
         return result

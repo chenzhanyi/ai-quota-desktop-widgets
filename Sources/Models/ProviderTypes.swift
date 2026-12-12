@@ -6,6 +6,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
     case claude
     case codex
     case deepseek
+    case grokbot
     case traffic
     case overview
 
@@ -17,6 +18,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .deepseek: return "DeepSeek"
+        case .grokbot: return "Grok Bot"
         case .traffic: return "流量使用"
         case .overview: return "Token 總覽"
         }
@@ -28,6 +30,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         case .claude: return "Claude"
         case .codex: return "Codex"
         case .deepseek: return "DeepSeek"
+        case .grokbot: return "Grok Bot"
         case .traffic: return "流量"
         case .overview: return "總覽"
         }
@@ -39,6 +42,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         case .claude: return "5 小時／每週額度與近 7 天 Token"
         case .codex: return "額度視窗、消耗速度與近 7 天 Token"
         case .deepseek: return "帳戶餘額、充值／贈送明細與近 30 天花費趨勢"
+        case .grokbot: return "每週共用額度、加贈餘額與近 7 天互動趨勢（純本機）"
         case .traffic: return "自訂查詢連結（支援 BillionConnect / eSIM）"
         case .overview: return "彙總 AI 近 7 天 Token 與模型占比"
         }
@@ -51,6 +55,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
         case .claude: return Color(hex: 0xD97757)
         case .codex: return Color(hex: 0x10A37F)
         case .deepseek: return Color(hex: 0x4D6BFE)
+        case .grokbot: return Color(hex: 0xE2E8F0)
         case .traffic: return Color(hex: 0x06B6D4)
         case .overview: return Color(hex: 0x8B5CF6)
         }
@@ -59,7 +64,7 @@ enum ProviderKind: String, CaseIterable, Codable, Identifiable {
     var isAIProvider: Bool {
         switch self {
         case .antigravity, .claude, .codex, .deepseek: return true
-        case .traffic, .overview: return false
+        case .grokbot, .traffic, .overview: return false
         }
     }
 

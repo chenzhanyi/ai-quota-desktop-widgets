@@ -56,6 +56,8 @@ struct ProviderDetailPopover: View {
                 aiDetailContent(for: .codex, quota: state.codexQuota)
             case .deepseek:
                 deepSeekDetailContent
+            case .grokbot:
+                grokBotDetailContent
             case .traffic:
                 trafficDetailContent
             case .overview:
@@ -168,6 +170,87 @@ struct ProviderDetailPopover: View {
                     .disabled(dsKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && state.settings.activeDeepSeekAccount == nil)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var grokBotDetailContent: some View {
+        let g = state.grokBotSnapshot
+        let usd: (Int) -> String = { Formatters.currency(Double($0) / 100.0, symbol: "$") }
+
+        if g.isAvailable {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("每週共用額度（\(g.planName)）")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(HUDTheme.textSecondary)
+                    Spacer()
+                    Text("純本機快取（免聯網）")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(HUDTheme.textMuted)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(g.planLabel)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Spacer()
+                        Text(Formatters.percent(g.percentUsed))
+                            .font(.system(size: 12, weight: .bold).monospacedDigit())
+                            .foregroundColor(g.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                    }
+                    HUDQuotaBar(percent: g.percentUsed, brandColor: ProviderKind.grokbot.brandColor, style: state.settings.quotaBarStyle, segments: 24, height: 6.5)
+                    HStack {
+                        Text(Formatters.resetCountdown(g.nextResetAt))
+                            .font(.system(size: 9.5))
+                            .foregroundColor(HUDTheme.textMuted)
+                        Spacer()
+                        if let est = g.depletionEstimate {
+                            Text(est)
+                                .font(.system(size: 9.5))
+                                .foregroundColor(HUDTheme.textSecondary)
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                if g.hasTrialCredits, let rem = g.trialCreditsRemainingCents {
+                    detailStatBox("加贈剩餘", usd(rem))
+                } else {
+                    detailStatBox("預付餘額", usd(g.prepaidBalanceCents))
+                }
+                detailStatBox("近 7 天互動", "\(g.messages7d) 則")
+                detailStatBox("活躍 Bot", "\(g.activeAgents7dCount) / \(g.totalAgentsCount)")
+            }
+
+            if !g.topAgents.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("近 7 天活躍 Bot")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(HUDTheme.textSecondary)
+                    ForEach(g.topAgents.prefix(5)) { bot in
+                        HStack {
+                            Text(bot.name)
+                                .font(.system(size: 11))
+                                .foregroundColor(HUDTheme.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(bot.recentMessages7d) 則")
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundColor(HUDTheme.textSecondary)
+                        }
+                    }
+                }
+            }
+        } else {
+            Text(g.statusNote ?? "尚未偵測到 Grok Bot 本機額度快取，請先開啟 Grok Bot 桌面版登入一次。")
+                .font(.system(size: 11))
+                .foregroundColor(HUDTheme.textSecondary)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(HUDTheme.elevatedBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
         }
     }
 

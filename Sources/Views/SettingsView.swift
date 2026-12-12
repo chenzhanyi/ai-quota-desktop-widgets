@@ -962,6 +962,11 @@ struct SettingsView: View {
                 network: "僅向 DeepSeek 官方介面 https://api.deepseek.com/user/balance 發送唯讀餘額查詢請求。"
             )
             sourceItem(
+                provider: .grokbot,
+                localPath: "~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob（唯讀解析每週共用額度快取 weekly-usage.cache、Bot 名冊與對話副本）",
+                network: "完全不聯網，也不讀取任何登入憑證或 Cookie。"
+            )
+            sourceItem(
                 provider: .traffic,
                 localPath: "連結設定僅儲存在本機 ~/Library/Application Support/AIQuota/settings.json",
                 network: "僅向使用者手動填寫的流量查詢頁面對應官方介面（例如 BillionConnect /api/buyer/usage/new/trip）發出唯讀查詢請求。"

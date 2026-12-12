@@ -114,6 +114,8 @@ struct WidgetCardView: View {
             codexBody
         case .deepseek:
             deepseekBody
+        case .grokbot:
+            grokbotBody
         case .traffic:
             trafficBody
         case .overview:
@@ -1186,6 +1188,291 @@ struct WidgetCardView: View {
                     )
                 } else {
                     Text("點左上角圖示或前往「偏好設定 → DeepSeek」貼上 DeepSeek API Key（儲存於 macOS 鑰匙圈），即可即時追蹤帳戶餘額、充值／贈送構成與近 30 天每日消費趨勢。")
+                        .font(.system(size: 11))
+                        .foregroundColor(HUDTheme.textSecondary)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(innerBlockFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+            }
+            .padding(cardPadding)
+        }
+    }
+
+    // MARK: - 3.8 Grok Bot (純本機唯讀：每週共用額度、加贈餘額與近 7 天互動趨勢)
+
+    private func usdCents(_ cents: Int) -> String {
+        Formatters.currency(Double(cents) / 100.0, symbol: "$")
+    }
+
+    @ViewBuilder
+    private var grokbotBody: some View {
+        let g = state.grokBotSnapshot
+        let brand = ProviderKind.grokbot.brandColor
+        let creditAccent = Color(hex: 0x38BDF8)
+        let vals7d = g.dailyActivity7d.map { Double($0.messageCount) }
+        let labels7d = g.dailyActivity7d.map(\.shortLabel)
+
+        switch instance.size {
+        case .small:
+            let smallBadge: String? = {
+                guard g.isAvailable else { return nil }
+                if g.wouldRefuseSend { return "上限" }
+                if g.isDanger { return "偏高" }
+                return nil
+            }()
+            VStack(alignment: .leading, spacing: 0) {
+                cardHeader(
+                    title: "Grok Bot",
+                    badge: smallBadge,
+                    badgeColor: g.isDanger ? HUDTheme.dangerRed : brand
+                )
+                if g.isAvailable {
+                    Spacer(minLength: 5)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("每週限額 · \(g.planName)")
+                            .font(.system(size: 10))
+                            .foregroundColor(HUDTheme.textMuted)
+                            .lineLimit(1)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(Formatters.percent(g.percentUsed))
+                                .font(.system(size: 23, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundColor(g.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                            Text("已用")
+                                .font(.system(size: 9.5))
+                                .foregroundColor(HUDTheme.textMuted)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    HUDQuotaBar(
+                        percent: g.percentUsed,
+                        brandColor: brand,
+                        style: state.settings.quotaBarStyle,
+                        segments: 14,
+                        height: 6
+                    )
+                    Spacer(minLength: 6)
+                    HStack {
+                        if g.hasTrialCredits, let rem = g.trialCreditsRemainingCents {
+                            Text("加贈餘額")
+                                .font(.system(size: 10))
+                                .foregroundColor(HUDTheme.textSecondary)
+                            Spacer()
+                            Text(usdCents(rem))
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .foregroundColor(HUDTheme.textPrimary)
+                        } else if g.prepaidBalanceCents > 0 {
+                            Text("預付餘額")
+                                .font(.system(size: 10))
+                                .foregroundColor(HUDTheme.textSecondary)
+                            Spacer()
+                            Text(usdCents(g.prepaidBalanceCents))
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .foregroundColor(HUDTheme.textPrimary)
+                        } else {
+                            Text("活躍 Bot")
+                                .font(.system(size: 10))
+                                .foregroundColor(HUDTheme.textSecondary)
+                            Spacer()
+                            Text("\(g.activeAgents7dCount) / \(g.totalAgentsCount)")
+                                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                .foregroundColor(HUDTheme.textPrimary)
+                        }
+                    }
+                    .frame(height: 13)
+                    Spacer(minLength: 3)
+                    cardFooter(
+                        left: g.nextResetAt != nil ? Formatters.shortReset(g.nextResetAt) : "本機快取",
+                        right: "7d \(g.messages7d) 則"
+                    )
+                } else {
+                    Spacer(minLength: 8)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("尚無額度快取")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Text(g.statusNote ?? "開啟一次 Grok Bot 即可自動讀取本機週額度")
+                            .font(.system(size: 10))
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                }
+            }
+            .padding(cardPadding)
+
+        case .medium:
+            let medBadge = g.isAvailable ? (g.wouldRefuseSend ? "已達上限" : g.planName) : nil
+            VStack(alignment: .leading, spacing: 0) {
+                cardHeader(
+                    title: "Grok Bot",
+                    badge: medBadge,
+                    badgeColor: g.isDanger ? HUDTheme.dangerRed : brand,
+                    trailingText: headerTimeString(g.readAt),
+                    showRefresh: true
+                )
+                if g.isAvailable {
+                    Spacer(minLength: 8)
+                    let weeklyWin = QuotaWindow(
+                        label: "每週限額",
+                        usedPercent: g.percentUsed,
+                        windowMinutes: 10080,
+                        resetsAt: g.nextResetAt,
+                        depletionEstimate: g.depletionEstimate
+                    )
+                    quotaWindowRow(weeklyWin, brand: brand, compact: true)
+                    Spacer(minLength: 9)
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            if g.hasTrialCredits, let rem = g.trialCreditsRemainingCents, let tot = g.trialCreditsTotalCents {
+                                Text("加贈餘額 \(usdCents(rem)) / \(usdCents(tot))")
+                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                    .foregroundColor(HUDTheme.textSecondary)
+                                    .lineLimit(1)
+                            } else if g.prepaidBalanceCents > 0 {
+                                Text("預付餘額 \(usdCents(g.prepaidBalanceCents))")
+                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                    .foregroundColor(HUDTheme.textSecondary)
+                                    .lineLimit(1)
+                            } else {
+                                Text("近 7 天互動趨勢")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(HUDTheme.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            Text("近 7 天 \(g.messages7d) 則 · \(g.activeAgents7dCount) 活躍 Bot")
+                                .font(.system(size: 9.5).monospacedDigit())
+                                .foregroundColor(HUDTheme.textMuted)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        HUDMiniBarChart(values: vals7d, labels: labels7d, color: brand, height: 22, showLabels: false)
+                            .frame(width: 124)
+                    }
+                    Spacer(minLength: 8)
+                    let leftFoot = g.wouldRefuseSend
+                        ? "已達限額 · 暫停發送"
+                        : (g.depletionEstimate ?? "純本機唯讀快取")
+                    let rightFoot: String = {
+                        if g.hasTrialCredits, let exp = g.trialCreditsExpiresAt {
+                            return "加贈 \(Formatters.monthDayChineseFormatter.string(from: exp)) 到期"
+                        }
+                        return "今日 \(g.todayMessages) 則"
+                    }()
+                    cardFooter(left: leftFoot, right: rightFoot)
+                } else {
+                    Spacer(minLength: 8)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("尚未偵測到 Grok Bot 額度快取")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(HUDTheme.textPrimary)
+                        Text(g.statusNote ?? "請先開啟 Grok Bot 桌面版登入一次，小工具將自動純本機唯讀顯示每週共用額度。")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(HUDTheme.textSecondary)
+                    }
+                    Spacer(minLength: 8)
+                }
+            }
+            .padding(cardPadding)
+
+        case .large:
+            let lgBadge = g.isAvailable ? (g.wouldRefuseSend ? "已達上限" : g.planName) : nil
+            VStack(alignment: .leading, spacing: 11) {
+                cardHeader(
+                    title: "Grok Bot",
+                    badge: lgBadge,
+                    badgeColor: g.isDanger ? HUDTheme.dangerRed : brand,
+                    trailingText: headerTimeString(g.readAt),
+                    showRefresh: true
+                )
+
+                if g.isAvailable {
+                    let weeklyWin = QuotaWindow(
+                        label: "每週共用限額",
+                        usedPercent: g.percentUsed,
+                        windowMinutes: 10080,
+                        resetsAt: g.nextResetAt,
+                        depletionEstimate: g.depletionEstimate
+                    )
+                    quotaWindowRow(weeklyWin, brand: brand, compact: false)
+
+                    HStack(spacing: 10) {
+                        if g.hasTrialCredits, let rem = g.trialCreditsRemainingCents {
+                            statMiniBlock(label: "加贈剩餘", value: usdCents(rem))
+                        } else if g.prepaidBalanceCents > 0 {
+                            statMiniBlock(label: "預付餘額", value: usdCents(g.prepaidBalanceCents))
+                        } else {
+                            statMiniBlock(label: "今日互動", value: "\(g.todayMessages) 則")
+                        }
+                        statMiniBlock(label: "近 7 天互動", value: "\(g.messages7d) 則")
+                        statMiniBlock(label: "活躍 Bot", value: "\(g.activeAgents7dCount) / \(g.totalAgentsCount)")
+                    }
+
+                    if g.hasTrialCredits, let rem = g.trialCreditsRemainingCents, let tot = g.trialCreditsTotalCents {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                let expNote = g.trialCreditsExpiresAt.map { " · \(Formatters.monthDayChineseFormatter.string(from: $0)) 到期" } ?? ""
+                                Text("加贈試用額度\(expNote)")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(HUDTheme.textSecondary)
+                                Spacer()
+                                Text("\(usdCents(rem)) / \(usdCents(tot))")
+                                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                    .foregroundColor(HUDTheme.textPrimary)
+                            }
+                            HUDProgressBar(percent: g.trialRemainingRatioPercent, brandColor: creditAccent, height: 4.5, useDangerThreshold: false)
+                        }
+                    }
+
+                    Divider().background(HUDTheme.subtleDivider)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("近 7 天每日互動趨勢")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(HUDTheme.textSecondary)
+                            Spacer()
+                            Text("今日 \(g.todayMessages) 則")
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundColor(HUDTheme.textMuted)
+                        }
+                        HUDMiniBarChart(values: vals7d, labels: labels7d, color: brand, height: 50, showLabels: true)
+                    }
+
+                    if !g.topAgents.isEmpty {
+                        Divider().background(HUDTheme.subtleDivider)
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("活躍 Bot 排行（近 7 天）")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(HUDTheme.textSecondary)
+                            let maxCount = max(g.topAgents.first?.recentMessages7d ?? 1, 1)
+                            ForEach(g.topAgents.prefix(4)) { bot in
+                                let pct = Double(bot.recentMessages7d) / Double(maxCount) * 100.0
+                                VStack(spacing: 3) {
+                                    HStack {
+                                        Text(bot.name)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundColor(HUDTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("\(bot.recentMessages7d) 則")
+                                            .font(.system(size: 10.5).monospacedDigit())
+                                            .foregroundColor(HUDTheme.textSecondary)
+                                    }
+                                    HUDProgressBar(percent: pct, brandColor: brand, height: 4, useDangerThreshold: false)
+                                }
+                            }
+                        }
+                    }
+
+                    Divider().background(HUDTheme.subtleDivider)
+                    cardFooter(
+                        left: "Grok Bot 本機快取（免聯網）",
+                        right: g.isCacheExpired ? "等待 App 刷新" : "共用 \(g.planName) 額度"
+                    )
+                } else {
+                    Text(g.statusNote ?? "請先開啟 Grok Bot 桌面版登入一次，系統寫入本機週額度快取後即可零風險顯示每週共用額度、加贈餘額與互動趨勢。")
                         .font(.system(size: 11))
                         .foregroundColor(HUDTheme.textSecondary)
                         .padding(12)

@@ -1,5 +1,15 @@
 # 更新日誌 (Changelog)
 
+## v1.3.1 (2026-12-12)
+
+### 新增功能
+- **Grok Bot 桌面小工具（小／中／大三種尺寸，純本機免聯網）**：
+  - 純本機唯讀解析 `~/Library/Application Support/Grok Bot/sand-client-persistence/` 內的 Base32 編碼 JSON 快取（`weekly-usage.cache`、`roster.last-roster` 與 `transcript.replicas.*`），完全不發送網路請求也不碰登入憑證。
+  - 顯示與 Cursor 共用的 **Premium 每週限額百分比、重置日期／倒數、消耗速度推估**、**加贈試用餘額（含到期日與進度條）**、**近 7 天每日互動趨勢柱狀圖**與**活躍 Bot 排行**。
+  - 新增點擊圖示詳細彈窗、「資料從哪來」透明說明與單元測試（`Tests/GrokBotScannerTests.swift`）。
+
+---
+
 ## v1.3.0 (2026-12-12)
 
 - 用量匯總支援 DeepSeek Harness 本機會話，包含工作區、模型、輸入與輸出 Token，以及快取建立和讀取用量。DeepSeek 同時納入 Token 圖表與模型排行。
@@ -22,6 +32,7 @@
 - **Codex 單一限額中號**：改為與 Claude／Antigravity 一致的「標題 → 中段 → 底欄」三段式節奏。
 - **Claude／Codex 限額列**：0% 且尚未開始計時的視窗會顯示「未計時」提示；三列模式垂直置中。
 - **Antigravity 中號**：2×2 網格行距與 Claude 雙列對齊，重置時間提示對比度提高。
+- **Codex 方案自適應**：Plus（5 小時＋每週）採 Claude 式雙列版面，Pro（僅每週）維持單列加趨勢圖；新增 `codexplus`／`codex1win`／`lowdeepseek` 截圖模擬情境。
 
 ---
 

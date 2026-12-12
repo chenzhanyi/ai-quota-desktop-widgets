@@ -17,6 +17,7 @@ final class AppState: ObservableObject {
     @Published var claudeQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .claude)
     @Published var codexQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .codex)
     @Published var deepSeekSnapshot: DeepSeekSnapshot = DeepSeekSnapshot()
+    @Published var grokBotSnapshot: GrokBotSnapshot = GrokBotSnapshot()
     @Published var trafficSnapshot: TrafficSnapshot = TrafficSnapshot()
 
     /// Claude 桌面版特別規矩：關閉即刻凍結並變暗，重新開啟自動恢復
@@ -168,6 +169,7 @@ final class AppState: ObservableObject {
         claudeQuota = demo.claudeQuota
         codexQuota = demo.codexQuota
         deepSeekSnapshot = demo.deepSeek
+        grokBotSnapshot = demo.grokBot
         trafficSnapshot = demo.traffic
         isClaudeDesktopRunning = demo.claudeDesktopRunning
         lastRefreshAt = Date()
@@ -212,6 +214,7 @@ final class AppState: ObservableObject {
                 self.codexQuota = localCodexQuota
             }
         }
+        self.grokBotSnapshot = localResult.grokBotSnapshot
 
         // 2. 官方額度（僅在使用者明確開啟授權時查詢）
         if settings.allowOfficialQuotaFetch {
