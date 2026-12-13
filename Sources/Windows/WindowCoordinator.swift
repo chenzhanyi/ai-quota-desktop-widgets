@@ -446,7 +446,7 @@ final class WindowCoordinator: NSObject {
             },
             selectedTab: tab
         )
-        let initialSize = NSSize(width: 720, height: 540)
+        let initialSize = NSSize(width: 760, height: 540)
         let win = NSWindow(
             contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.titled, .closable, .miniaturizable],

@@ -5,6 +5,7 @@ import SwiftUI
 struct CapsuleSettingsTab: View {
     @ObservedObject var state: AppState
     @ObservedObject var model: CapsuleSettingsModel
+    @State private var showPrivacyDetails = false
 
     private var enabled: Bool { state.settings.taskCapsuleEnabled }
 
@@ -116,6 +117,12 @@ struct CapsuleSettingsTab: View {
 
     private var grokCard: some View {
         SettingsCard(title: "Grok Bot") {
+            if model.monitoring {
+                HStack(spacing: 6) {
+                    Circle().fill(Color(hex: 0x51D69B)).frame(width: 6, height: 6)
+                    caption(L("目前跟隨「全平台監聽」運作；下方開關可獨立微調。", "当前跟随“全平台监听”运行；下方开关可独立微调。", "Currently synced with Watch All Platforms; toggle below to fine-tune."))
+                }
+            }
             row(
                 L("唯讀任務提醒", "只读任务提醒", "Read-only task reminders"),
                 L("唯讀檢查 Bot 清單、任務狀態與可見問卷控制項。需要輔助使用授權。", "只读检查 Bot 列表、任务状态与可见问卷控件。需要辅助功能授权。", "Reads the bot list, task state and visible question controls. Needs Accessibility permission."),
@@ -141,16 +148,16 @@ struct CapsuleSettingsTab: View {
             )
             HStack(spacing: 10) {
                 Text(L("顯示在", "显示在", "Show on"))
-                    .font(.system(size: 12))
-                    .foregroundColor(HUDTheme.textSecondary)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(HUDTheme.textPrimary)
+                Spacer()
                 Picker("", selection: Binding<UInt32?>(get: { model.pinnedDisplay }, set: { model.chooseDisplay($0) })) {
                     ForEach(model.displays) { display in
                         Text(display.name).tag(display.id)
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: 320)
-                Spacer()
+                .frame(maxWidth: 260)
             }
         }
     }
@@ -184,8 +191,9 @@ struct CapsuleSettingsTab: View {
                 }
                 HStack(spacing: 10) {
                     Text(L("音量", "音量", "Volume"))
-                        .font(.system(size: 12))
-                        .foregroundColor(HUDTheme.textSecondary)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(HUDTheme.textPrimary)
+                    Spacer()
                     Picker("", selection: Binding(get: { model.volumeLevel }, set: { model.setVolume($0) })) {
                         ForEach(Array(model.volumeLevels.enumerated()), id: \.offset) { index, name in
                             Text(name).tag(index)
@@ -194,7 +202,6 @@ struct CapsuleSettingsTab: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .frame(width: 220)
-                    Spacer()
                 }
             }
         }
@@ -232,13 +239,31 @@ struct CapsuleSettingsTab: View {
     }
 
     private var privacyCard: some View {
-        SettingsCard(title: L("隱私與安全", "隐私与安全", "Privacy & Safety")) {
-            VStack(alignment: .leading, spacing: 6) {
-                SettingsBullet(text: L("可透過 aq_ask、相容 Hook、Codex 桌面問卷或 Grok 原生問卷提交答案。審批僅能單次拒絕或回原程式處理。", "可通过 aq_ask、兼容 Hook、Codex 桌面问卷或 Grok 原生问卷提交答案。审批仅能单次拒绝或回原程序处理。", "Reply with aq_ask, compatible hooks, Codex desktop forms or Grok native forms. Deny once or review in the original app."))
-                SettingsBullet(text: L("Antigravity 只分析私有暫存副本，不修改原生客戶端資料庫。", "Antigravity 只分析私有临时副本，不修改原生客户端数据库。", "Antigravity uses a private temporary copy. The capsule never modifies client databases."))
-                SettingsBullet(text: L("膠囊只在本機同一使用者間傳遞資料，不使用官方 Remote Control 或雲端硬碟，不讀取憑據或上傳對話。", "胶囊仅在本机同一用户间传递数据，不使用官方 Remote Control 或云端硬盘，不读取凭据或上传对话。", "The capsule is local to your user account. No vendor Remote Control, cloud drive, credential access or conversation uploads."))
+        VStack(alignment: .leading, spacing: 0) {
+            DisclosureGroup(isExpanded: $showPrivacyDetails) {
+                VStack(alignment: .leading, spacing: 6) {
+                    SettingsBullet(text: L("可透過 aq_ask、相容 Hook，以及 Codex、DeepSeek、Antigravity、Grok 原生問卷提交答案。審批僅能單次拒絕或回原程式處理。", "可通过 aq_ask、兼容 Hook，以及 Codex、DeepSeek、Antigravity、Grok 原生问卷提交答案。审批仅能单次拒绝或回原程序处理。", "Reply via aq_ask, compatible hooks, or Codex, DeepSeek, Antigravity & Grok native forms. Approvals only allow one-time denial or handling in the original app."))
+                    SettingsBullet(text: L("Antigravity 只分析私有暫存副本，不修改原生客戶端資料庫。", "Antigravity 只分析私有临时副本，不修改原生客户端数据库。", "Antigravity uses a private temporary copy. The capsule never modifies client databases."))
+                    SettingsBullet(text: L("膠囊只在本機同一使用者間傳遞資料，不使用官方 Remote Control 或雲端硬碟，不讀取憑據或上傳對話。", "胶囊仅在本机同一用户间传递数据，不使用官方 Remote Control 或云端硬盘，不读取凭据或上传对话。", "The capsule is local to your user account. No vendor Remote Control, cloud drive, credential access or conversation uploads."))
+                }
+                .padding(.top, 8)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(HUDTheme.textSecondary)
+                    Text(L("隱私與安全說明", "隐私与安全说明", "Privacy & Safety Details"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(HUDTheme.textPrimary)
+                }
             }
+            .accentColor(HUDTheme.textSecondary)
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HUDTheme.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
     }
 
     // MARK: - 小元件

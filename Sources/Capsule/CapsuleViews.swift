@@ -60,29 +60,47 @@ struct IslandView: View {
     private var e: IslandEvent { card.event }
     private var native: Bool { e.provider == .grok && e.grokRoute != nil }
     private var grokNotice: Bool { e.provider == .grok && e.kind == .notice }
+    private func localizedSource(_ raw: String) -> String {
+        switch raw {
+        case "原生視窗": return L("原生視窗", "原生窗口", "Native")
+        case "原生問卷": return L("原生問卷", "原生问卷", "Native")
+        case "唯讀": return L("唯讀", "只读", "Read-only")
+        case "示範": return L("示範", "示范", "Demo")
+        case "隔離測試": return L("隔離測試", "隔离测试", "Test")
+        default: return raw
+        }
+    }
+    private func localizedCompletion(_ event: IslandEvent) -> String {
+        if event.completionText == "回合已結束" {
+            return L("回合已結束", "回合已结束", "Turn ended")
+        }
+        return L("任務已完成", "任务已完成", "Task done")
+    }
     private var identifier: String {
-        if e.source == "原生視窗" { return "視窗 " + e.session }
-        if e.provider == .grok && e.source == "唯讀" { return "任務 " + e.session }
-        return (e.source == "MCP" ? "通道 " : "會話 ")+e.session
+        if e.source == "原生視窗" { return L("視窗 ", "窗口 ", "Win ") + e.session }
+        if e.provider == .grok && e.source == "唯讀" { return L("任務 ", "任务 ", "Task ") + e.session }
+        return (e.source == "MCP" ? L("通道 ", "通道 ", "Ch ") : L("會話 ", "会话 ", "Chat ")) + e.session
     }
     private var brand: Color { e.provider.tint }
     private var success: Bool { e.kind == .done }
     private var caption: String {
         if case let .result(s,_) = mode { return s }
-        if success { return card.handoffFailed ? "請手動開啟" : e.completionText }
-        if card.busy { return "等待確認" }
-        if native || e.kind == .ask || !e.questions.isEmpty { return "等待作答" }
-        return grokNotice ? "需要處理" : "需要裁定"
+        if success { return card.handoffFailed ? L("請手動開啟", "请手动打开", "Open manually") : localizedCompletion(e) }
+        if card.busy { return L("等待確認", "等待确认", "Confirming") }
+        if native || e.kind == .ask || !e.questions.isEmpty { return L("等待作答", "等待作答", "Reply needed") }
+        return grokNotice ? L("需要處理", "需要处理", "Needs action") : L("需要裁定", "需要裁定", "Review needed")
     }
     private var heading: String {
-        if native { return grokNotice ? "選擇作答方式" : "回覆問題" }
-        if grokNotice { return "請核對原對話" }
-        if e.kind == .approval { return "權限裁定" }
-        return e.kind == .notice ? (e.questions.isEmpty ? "請核對原會話" : "請在原會話作答") : "回覆問題"
+        if native { return grokNotice ? L("選擇作答方式", "选择作答方式", "Choose how to reply") : L("回覆問題", "回复问题", "Reply to questions") }
+        if grokNotice { return L("請核對原對話", "请核对原对话", "Check original chat") }
+        if e.kind == .approval { return L("權限裁定", "权限裁定", "Permission review") }
+        return e.kind == .notice
+            ? (e.questions.isEmpty ? L("請核對原會話", "请核对原会话", "Check original session") : L("請在原會話作答", "请在原会话作答", "Reply in original session"))
+            : L("回覆問題", "回复问题", "Reply to questions")
     }
     private func updateLabel(_ event:IslandEvent) -> some View {
         let finished = event.kind == .done
-        let text = finished ? event.completionText : (event.kind == .ask ? "等待作答" : "需要處理")
+        let text = finished ? localizedCompletion(event) : (event.kind == .ask ? L("等待作答", "等待作答", "Reply needed") : L("需要處理", "需要处理", "Needs action"))
         return HStack(spacing:4) {
             if let icon = AppIconLoader.shared.desktopIcon(bundleID:event.provider.bundleID) {
                 Image(nsImage:icon).renderingMode(.original).resizable().scaledToFit()
@@ -119,7 +137,7 @@ struct IslandView: View {
                 BrandMark(service:e.provider)
                 VStack(alignment:.leading,spacing:1) {
                     Text(e.provider.title).font(.system(size:13, weight:.semibold))
-                    Text(verbatim:e.demo ? "本機示範" : identifier)
+                    Text(verbatim:e.demo ? L("本機示範", "本地示范", "Local demo") : identifier)
                         .font(.system(size:10,weight:.medium, design:.rounded)).foregroundStyle(secondary)
                 }.lineLimit(1)
                 Spacer(minLength:2)
@@ -129,7 +147,7 @@ struct IslandView: View {
                     Image(systemName:status.0).font(.system(size:15,weight:.semibold)).foregroundStyle(status.1)
                     Text(caption).font(.system(size:14,weight:.semibold))
                     if success && !e.demo && !mode.isResult {
-                        Image(systemName:"arrow.up.forward.app").accessibilityLabel(native || e.codexThread != nil ? "開啟原生對話" : "開啟原程式")
+                        Image(systemName:"arrow.up.forward.app").accessibilityLabel(native || e.codexThread != nil ? L("開啟原生對話", "打开原生对话", "Open native chat") : L("開啟原程式", "打开原程序", "Open original app"))
                     }
                 }
                 if !success && !mode.isResult {
@@ -148,14 +166,22 @@ struct IslandView: View {
                     Text(e.provider.title).font(.system(size:14,weight:.semibold))
                     Text(verbatim:identifier).font(.system(size:11,weight:.medium,design:.rounded)).foregroundStyle(secondary)
                 }
-                Chip(label:e.source,color:brand)
+                Chip(label:localizedSource(e.source),color:brand)
+                if !staticPreview, let exp = e.expires {
+                    TimelineView(.periodic(from:.now,by:1)) { ctx in
+                        let rem = Int(ceil(exp - ctx.date.timeIntervalSince1970))
+                        if rem > 0 && rem <= 60 {
+                            Chip(label:String(format:"0:%02d",rem),color:amber)
+                        }
+                    }
+                }
                 Spacer()
                 if card.count > 1 {
-                    Text("\(card.count) 項").font(.caption).foregroundStyle(secondary)
-                    TinyButton(name:"arrow.right",label:"下一項",run:{action(.next)})
+                    Text(L("\(card.count) 項", "\(card.count) 项", "\(card.count) items")).font(.caption).foregroundStyle(secondary)
+                    TinyButton(name:"arrow.right",label:L("下一項", "下一项", "Next item"),run:{action(.next)})
                 }
-                if native || e.nativeForm { TinyButton(name:"xmark",label:"移除這份提醒",run:{action(.dismiss(.normal))}) }
-                TinyButton(name:"chevron.up",label:"收回膠囊，保留作答",run:{action(.fold)})
+                if native || e.nativeForm { TinyButton(name:"xmark",label:L("移除這份提醒", "移除这份提醒", "Dismiss alert"),run:{action(.dismiss(.normal))}) }
+                TinyButton(name:"chevron.up",label:L("收回膠囊，保留作答", "收回胶囊，保留作答", "Fold capsule & keep draft"),run:{action(.fold)})
             }.disabled(card.busy)
             if let recent = card.recent {
                 updateLabel(recent).padding(.top,6)
@@ -165,10 +191,10 @@ struct IslandView: View {
                     .font(.system(size:20,weight:.bold))
                 Spacer()
                 if let route = e.grokRoute, route.step > 0 {
-                    Text("第 \(route.step) / \(route.total) 題").font(.system(size:13,weight:.semibold,design:.rounded))
+                    Text(L("第 \(route.step) / \(route.total) 題", "第 \(route.step) / \(route.total) 题", "Step \(route.step) / \(route.total)")).font(.system(size:13,weight:.semibold,design:.rounded))
                         .monospacedDigit().foregroundStyle(secondary)
                 } else if e.kind == .ask {
-                    Text("已答 \(card.answered) / \(card.drafts.count)").font(.system(size:13,weight:.semibold,design:.rounded))
+                    Text(L("已答 \(card.answered) / \(card.drafts.count)", "已答 \(card.answered) / \(card.drafts.count)", "\(card.answered) / \(card.drafts.count) answered")).font(.system(size:13,weight:.semibold,design:.rounded))
                         .monospacedDigit().foregroundStyle(secondary)
                 }
             }.padding(.top,15).padding(.bottom,10)
@@ -194,22 +220,26 @@ struct IslandView: View {
                 }.padding(.bottom,10).frame(maxWidth:.infinity,alignment:.leading)
             }.disabled(card.busy)
             if card.handoffFailed {
-                Text(e.provider == .codex ? "無法唯一核對原對話或問卷。請在 Codex 打開原對話並檢查作答進度。" : native ? "未能核對原問卷。請檢查 Grok 視窗或回原對話處理。" : "無法切換到原程式，請手動開啟並核對會話。")
+                Text(e.provider == .codex
+                     ? L("無法唯一核對原對話或問卷。請在 Codex 打開原對話並檢查作答進度。", "无法唯一核对原对话或问卷。请在 Codex 打开原对话并检查作答进度。", "Could not uniquely match the original Codex chat or form. Open Codex to check your answers.")
+                     : native
+                     ? L("未能核對原問卷。請檢查 Grok 視窗或回原對話處理。", "未能核对原问卷。请检查 Grok 窗口或回原对话处理。", "Could not verify the original Grok form. Check the Grok window or original chat.")
+                     : L("無法切換到原程式，請手動開啟並核對會話。", "无法切换到原程序，请手动打开并核对会话。", "Could not switch to the original app. Open it manually to check the session."))
                     .font(.caption).foregroundStyle(amber).padding(.bottom,8)
             }
             divider.frame(height:1)
             HStack(spacing:10) {
                 if native || e.nativeForm {
                     Button { action(.handoff) } label: {
-                        Label(grokNotice ? "原生對話" : "回原對話",systemImage:grokNotice ? "macwindow.badge.plus" : "arrow.up.forward.app")
+                        Label(grokNotice ? L("原生對話", "原生对话", "Native chat") : L("回原對話", "回原对话", "Open chat"),systemImage:grokNotice ? "macwindow.badge.plus" : "arrow.up.forward.app")
                             .font(.system(size:14,weight:.medium)).frame(minWidth:113,minHeight:39)
                             .background(Color.white.opacity(0.085),in:RoundedRectangle(cornerRadius:11))
                     }.buttonStyle(.plain)
                 } else if e.kind == .notice {
-                    Button("移除提醒") { action(.dismiss(.normal)) }
+                    Button(L("移除提醒", "移除提醒", "Dismiss")) { action(.dismiss(.normal)) }
                         .buttonStyle(.plain).foregroundStyle(secondary).frame(height:38)
                 } else if e.kind == .ask || e.kind == .approval {
-                    Button(e.demo ? "取消" : "回原程式") { action(e.demo ? .dismiss(.cancel) : .handoff) }
+                    Button(e.demo ? L("取消", "取消", "Cancel") : L("回原程式", "回原程序", "Open app")) { action(e.demo ? .dismiss(.cancel) : .handoff) }
                         .buttonStyle(.plain).foregroundStyle(secondary).frame(height:38)
                 }
                 Button {
@@ -227,6 +257,7 @@ struct IslandView: View {
                                     in:RoundedRectangle(cornerRadius:11))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(!ready)
+                    .keyboardShortcut(.return, modifiers: .command)
             }.padding(.top,11).disabled(card.busy)
         }.padding(17)
     }
@@ -243,17 +274,17 @@ struct IslandView: View {
         return Int((Double(card.answered)*28/Double(max(1,card.drafts.count))).rounded())
     }
     private var buttonLabel: String {
-        if card.busy { return "等待確認…" }
+        if card.busy { return L("等待確認…", "等待确认…", "Confirming…") }
         if let route = e.grokRoute {
-            if e.kind == .notice { return "膠囊作答" }
-            return route.step == route.total ? "提交至 Grok" : "下一題"
+            if e.kind == .notice { return L("膠囊作答", "胶囊作答", "Reply in capsule") }
+            return route.step == route.total ? L("提交至 Grok", "提交至 Grok", "Submit to Grok") : L("下一題", "下一题", "Next")
         }
-        if e.source == "原生視窗" { return "開啟原生視窗" }
-        if e.codexForm { return "提交至 Codex" }
-        if e.clientForm { return "提交至 "+e.provider.title }
-        if e.kind == .notice { return e.codexThread != nil ? "開啟 Codex 原對話" : "開啟 "+e.provider.title+" 處理" }
-        if e.kind == .approval { return "拒絕本次操作" }
-        return card.drafts.count > 1 ? "提交全部回答" : "提交回答"
+        if e.source == "原生視窗" { return L("開啟原生視窗", "打开原生窗口", "Open native window") }
+        if e.codexForm { return L("提交至 Codex", "提交至 Codex", "Submit to Codex") }
+        if e.clientForm { return L("提交至 \(e.provider.title)", "提交至 \(e.provider.title)", "Submit to \(e.provider.title)") }
+        if e.kind == .notice { return e.codexThread != nil ? L("開啟 Codex 原對話", "打开 Codex 原对话", "Open Codex chat") : L("開啟 \(e.provider.title) 處理", "打开 \(e.provider.title) 处理", "Open \(e.provider.title)") }
+        if e.kind == .approval { return L("拒絕本次操作", "拒绝本次操作", "Deny once") }
+        return card.drafts.count > 1 ? L("提交全部回答", "提交全部回答", "Submit all") : L("提交回答", "提交回答", "Submit")
     }
     @ViewBuilder private func question(_ q: Question,_ i: Int) -> some View {
         let draft = card.drafts[i]
@@ -261,7 +292,7 @@ struct IslandView: View {
             Text(String(format:"%02d",e.grokRoute?.step ?? (i+1))).foregroundStyle(brand).brightness(0.19)
             Text(verbatim:q.header)
             Spacer()
-            Text(q.mode == "text" ? "文字" : q.mode == "single" ? "單選" : "多選").fixedSize()
+            Text(q.mode == "text" ? L("文字", "文字", "Text") : q.mode == "single" ? L("單選", "单选", "Single") : L("多選", "多选", "Multi")).fixedSize()
         }.font(.system(size:12,weight:.medium,design:.rounded)).foregroundStyle(secondary).padding(.top,12)
         Text(verbatim:q.question).font(.system(size:15,weight:.semibold)).lineSpacing(2)
             .fixedSize(horizontal:false,vertical:true).padding(.top,4).padding(.bottom,8)
@@ -277,17 +308,17 @@ struct IslandView: View {
                 }
                 if q.allowOther && q.mode != "text" {
                     divider.frame(height:1).padding(.leading,38).padding(.trailing,9)
-                    row(Choice(label:"其他"),i,nil,draft.custom,q.mode == "multiple")
+                    row(Choice(label:L("其他", "其他", "Other")),i,nil,draft.custom,q.mode == "multiple")
                 }
             }.background(Color.white.opacity(0.075),in:RoundedRectangle(cornerRadius:11))
             if q.mode == "text" || draft.custom {
                 Group {
                     if staticPreview {
-                        Text(verbatim:draft.text.isEmpty ? "輸入你的回答" : draft.text)
+                        Text(verbatim:draft.text.isEmpty ? L("輸入你的回答", "输入你的回答", "Type your answer") : draft.text)
                             .foregroundStyle(draft.text.isEmpty ? secondary : .white)
                             .frame(maxWidth:.infinity,alignment:.leading)
                     } else {
-                        TextField("輸入你的回答",text:$card.drafts[i].text,axis:.vertical)
+                        TextField(L("輸入你的回答", "输入你的回答", "Type your answer"),text:$card.drafts[i].text,axis:.vertical)
                             .textFieldStyle(.plain).lineLimit(1...5)
                     }
                 }.font(.system(size:14))
@@ -296,7 +327,7 @@ struct IslandView: View {
                     .overlay(RoundedRectangle(cornerRadius:11).strokeBorder(divider))
                     .padding(.top,q.mode == "text" ? 0 : 8)
                 if !draft.clean.isEmpty && !draft.valid(q) {
-                    Text("請勿重複已有選項，文字上限 500 字。").font(.caption).foregroundStyle(amber)
+                    Text(L("請勿重複已有選項，文字上限 500 字。", "请勿重复已有选项，文字上限 500 字。", "Avoid duplicating options; max 500 characters.")).font(.caption).foregroundStyle(amber)
                 }
             }
         }
@@ -315,9 +346,9 @@ struct IslandView: View {
                             .fixedSize(horizontal:false,vertical:true)
                     }
                 }
-                if opt.recommended { Chip(label:"推薦",color:brand) }
+                if opt.recommended { Chip(label:L("推薦", "推荐", "Recommended"),color:brand) }
                 Spacer(minLength:0)
             }.padding(.horizontal,11).padding(.vertical,7).frame(minHeight:35).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityValue(checked ? "已選取" : "未選取")
+        }.buttonStyle(.plain).accessibilityValue(checked ? L("已選取", "已选取", "Selected") : L("未選取", "未选取", "Unselected"))
     }
 }

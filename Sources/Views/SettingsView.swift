@@ -152,7 +152,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .frame(width: 720)
+        .frame(width: 760)
         .background(HUDTheme.windowBackground)
         .background(
             SettingsWindowAccessor { win in
@@ -237,7 +237,7 @@ struct SettingsView: View {
         let targetFrame = NSRect(
             x: currentFrame.origin.x,
             y: newOriginY,
-            width: 720,
+            width: 760,
             height: targetWindowHeight
         )
 
@@ -247,7 +247,7 @@ struct SettingsView: View {
             DispatchQueue.main.async {
                 let fresh = win.frame
                 let y = max(screenVisible.minY + 12, fresh.maxY - targetWindowHeight)
-                win.setFrame(NSRect(x: fresh.origin.x, y: y, width: 720, height: targetWindowHeight), display: true)
+                win.setFrame(NSRect(x: fresh.origin.x, y: y, width: 760, height: targetWindowHeight), display: true)
             }
             return
         }
@@ -264,14 +264,49 @@ struct SettingsView: View {
 
     private var generalTab: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing:10) {
-                Image(systemName:"lock.shield").foregroundStyle(ProviderKind.overview.brandColor)
-                Text(L("管理系統權限、通知與額度查詢", "管理系统权限、通知与额度查询", "Manage permissions, notifications and quota access"))
-                    .font(.system(size:12)).foregroundStyle(HUDTheme.textSecondary)
+            HStack(spacing: 12) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(ProviderKind.overview.brandColor)
+                    .frame(width: 28, height: 28)
+                    .background(ProviderKind.overview.brandColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("權限、通知與帳號授權", "权限、通知与账号授权", "Permissions, Notifications & Accounts"))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(HUDTheme.textPrimary)
+                    HStack(spacing: 10) {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(state.capsuleSettings.accessibilityGranted ? Color(hex: 0x51D69B) : Color(hex: 0xF5BC65))
+                                .frame(width: 6, height: 6)
+                            Text(state.capsuleSettings.accessibilityGranted
+                                 ? L("輔助使用已授權", "辅助功能已授权", "Accessibility granted")
+                                 : L("輔助使用未授權", "辅助功能未授权", "Accessibility off"))
+                                .font(.system(size: 11))
+                                .foregroundColor(HUDTheme.textSecondary)
+                        }
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(state.settings.allowOfficialQuotaFetch ? Color(hex: 0x51D69B) : HUDTheme.textMuted)
+                                .frame(width: 6, height: 6)
+                            Text(state.settings.allowOfficialQuotaFetch
+                                 ? L("官方同步已開啟", "官方同步已开启", "Official sync on")
+                                 : L("僅本機模式", "仅本地模式", "Local-only mode"))
+                                .font(.system(size: 11))
+                                .foregroundColor(HUDTheme.textSecondary)
+                        }
+                    }
+                }
                 Spacer()
-                Button(SettingsTab.access.label) { switchTab(to:.access) }.controlSize(.small)
+                Button(SettingsTab.access.label) { switchTab(to: .access) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
             }
-            .padding(.horizontal,4)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(HUDTheme.cardBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
 
             settingsCard(title: L("顯示與更新", "显示与更新", "Display & Refresh")) {
                 HStack {

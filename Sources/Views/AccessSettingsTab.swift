@@ -95,7 +95,7 @@ struct AccessSettingsTab: View {
     private var systemCard: some View {
         SettingsCard(title:L("macOS 權限","macOS 权限","macOS permissions")) {
             row("accessibility",L("輔助使用","辅助功能","Accessibility"),
-                L("Codex 原對話、原生問卷、Grok Bot 任務與審批視窗提醒。","Codex 原对话、原生问卷、Grok Bot 任务与审批窗口提醒。","Codex conversations, native forms, Grok Bot tasks and approval window alerts.")) {
+                L("Codex、DeepSeek、Antigravity 原生問卷、Grok Bot 任務與審批視窗提醒。","Codex、DeepSeek、Antigravity 原生问卷、Grok Bot 任务与审批窗口提醒。","Codex, DeepSeek & Antigravity native forms, Grok Bot tasks and approval alerts.")) {
                 badge(trusted ? allowed : L("本版未授權","本版未授权","Not granted"),trusted)
                 Button(manage) { if !state.isEphemeralShotMode { model.openAccessibilitySettings() } }
             }
@@ -206,8 +206,16 @@ struct AccessSettingsTab: View {
             }
             rule
             row("wifi","Claude Ready",L("切換網路時重新檢測，風險通知需上方的系統授權。","切换网络时重新检测，风险通知需上方的系统授权。","Check after network changes. Risk alerts need the notification grant above.")) {
-                Toggle(L("切網檢測","切网检测","On changes"),isOn:binding(\.claudeReadyAutoCheckOnNetworkChange) { _ in state.updateClaudeReadyNetworkMonitor() })
-                Toggle(L("風險通知","风险通知","Risk alerts"),isOn:binding(\.claudeReadyNotifyOnRisk))
+                HStack(spacing:12) {
+                    HStack(spacing:6) {
+                        Text(L("切網檢測","切网检测","On changes")).font(.system(size:11.5)).foregroundStyle(HUDTheme.textSecondary)
+                        toggle(\.claudeReadyAutoCheckOnNetworkChange,L("切網檢測","切网检测","On changes")) { _ in state.updateClaudeReadyNetworkMonitor() }
+                    }
+                    HStack(spacing:6) {
+                        Text(L("風險通知","风险通知","Risk alerts")).font(.system(size:11.5)).foregroundStyle(HUDTheme.textSecondary)
+                        toggle(\.claudeReadyNotifyOnRisk,L("風險通知","风险通知","Risk alerts"))
+                    }
+                }
             }
             rule
             row("arrow.triangle.2.circlepath",L("啟動時檢查更新","启动时检查更新","Check for updates at launch"),

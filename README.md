@@ -6,13 +6,13 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20編譯-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.6.6-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.6.7-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
 **繁體中文** · [简体中文](README.zh-CN.md) · [English](README.en.md)
 
-<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.6/AIQuota-v1.6.6-macOS-arm64.dmg"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BC%89-v1.6.6%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="立即下載" /></a>
+<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.7/AIQuota-v1.6.7-macOS-arm64.dmg"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BC%89-v1.6.7%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="立即下載" /></a>
 
 [歷年版本](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases) · [功能總覽](#支援項目一覽) · [效果截圖](#效果截圖) · [快速安裝](#安裝方式) · [隱私與資料來源](#資料來源與隱私原則) · [更新日誌](CHANGELOG.md)
 
@@ -35,13 +35,13 @@
 同時開著 Claude、Codex、DeepSeek、Antigravity、Grok 跑任務？不用再一個個切視窗盯進度。任務膠囊住在瀏海下方，哪個 AI 有動靜就從螢幕頂端「吸」出來：
 
 - **⚡ 完成即彈**：任務完成時黑色膠囊從瀏海滑出、配一聲提示音，約 3.5 秒後像被吸回瀏海一樣收走。不搶焦點、不打斷你打字。
-- **📝 膠囊裡直接作答**：AI 問你問題（單選、複選、自由輸入），膠囊展開成問卷卡，點完提交，結果送回原對話。推薦選項只標示，不替你預選。
+- **📝 膠囊裡直接作答**：AI 問你問題（單選、複選、自由輸入），膠囊展開成問卷卡，點完提交（或按 `⌘↩`），結果送回原對話；完整支援三語切換，推薦選項只標示不預選，臨近逾時自動顯示倒數。
 - **🛡 權限只拒不放**：遇到命令審批，膠囊只給「拒絕本次操作」或回到原程式，**永遠不會自動核准**。鎖屏、逾時、重放或桌面已經處理過，一律停止提交。
 - **🎬 精修動效**：彈出、展開、提交收合、取消吸回，每段都是逐幀調過的「精靈」動畫，60 fps 不掉幀；系統開啟「減少動態效果」時自動改為淡入淡出。
 - **🔊 四種提示音**：完成、需要審核、等待作答、已提交，可分別開關、試聽、調音量，不動系統音量。
 - **🔒 純本機**：只走同一使用者的本機 Unix socket，不用官方 Remote Control、不上雲、不讀憑據、不上傳對話。
 
-一切設定集中在「偏好設定 → 任務膠囊」，詳細用法見下方[任務膠囊](#任務膠囊v166)。
+一切設定集中在「偏好設定 → 任務膠囊」，詳細用法見下方[任務膠囊](#任務膠囊v167)。
 
 ---
 
@@ -126,7 +126,7 @@
 
 ---
 
-## 任務膠囊（v1.6.6）
+## 任務膠囊（v1.6.7）
 
 到 **偏好設定 → 任務膠囊** 設定監聽、接入助手、顯示與提示音。**授權中心** 集中處理輔助使用、系統通知、額度查詢和鑰匙圈。選單列只在有待辦時顯示「顯示待處理膠囊」。黑色膠囊會在目前螢幕上緣中央彈出，不搶焦點。完成提醒約 3.5 秒後收起，問卷與裁定則保持置頂，直到處理、取消或過期。支援單題、多題、單選、複選、自由輸入與「其他」。推薦選項不會預選。收合時保留草稿，可在「待處理與示範」切換任務。
 
@@ -150,7 +150,7 @@ open "build/AI 額度 Dev.app"
 
 ### 方式一：DMG 直接安裝（推薦）
 
-1. 前往 [Releases 發行頁](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下載最新的 `AIQuota-v1.6.6-macOS-arm64.dmg`（支援 Apple Silicon M 系列、macOS 14+）。
+1. 前往 [Releases 發行頁](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下載最新的 `AIQuota-v1.6.7-macOS-arm64.dmg`（支援 Apple Silicon M 系列、macOS 14+）。
 2. 打開 DMG，將 **`AI 額度.app`** 拖曳至「應用程式」資料夾後啟動即可（升級前請先從頂部選單列結束舊版）。
 
 ### 方式二：從原始碼一鍵編譯（免 Xcode）

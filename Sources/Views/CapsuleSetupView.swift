@@ -9,6 +9,7 @@ struct CapsuleSetupButton: View {
     var body: some View {
         Button(L("接入助手…","接入助手…","Connect apps…")) { presented = true }
             .buttonStyle(.borderedProminent)
+            .tint(ProviderKind.overview.brandColor)
             .sheet(isPresented:$presented) { CapsuleSetupView(model:model,demo:demo) }
     }
 }
