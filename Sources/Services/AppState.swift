@@ -46,11 +46,28 @@ final class AppState: ObservableObject {
     @Published var antigravityQuota: AntigravityQuotaSnapshot = AntigravityQuotaSnapshot()
     @Published var claudeQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .claude)
     @Published private(set) var claudeOfficialQuota: ProviderQuotaSnapshot?
+    @Published private(set) var claudeLastCheckedAt: Date?
+    @Published private(set) var claudeQuotaError: String?
+    @Published private var activeClaudeQuotaTask: Task<Void, Never>?
+    private var claudeCodeOrgId: String?
+    private var claudeResetTask: Task<Void, Never>?
+
+    var isRefreshingClaudeQuota: Bool { activeClaudeQuotaTask != nil }
+
     var claudeCardQuota: ProviderQuotaSnapshot {
         guard settings.allowOfficialQuotaFetch, let official = claudeOfficialQuota else { return claudeQuota }
-        if let org = claudeQuota.organizationId, official.organizationId == org { return official }
+        // Never assign the Desktop organization to a CLI reading. An explicit server ID
+        // takes precedence over the profile hint used to select the labelled CLI source.
+        if let desktop = claudeQuota.organizationId, let source = official.organizationId ?? claudeCodeOrgId {
+            return desktop.caseInsensitiveCompare(source) == .orderedSame ? official : claudeQuota
+        }
         return claudeQuota.windows.isEmpty ? official : claudeQuota
     }
+
+    var claudeShowsSeparateCLI: Bool {
+        settings.allowOfficialQuotaFetch && claudeOfficialQuota != nil && claudeCardQuota != claudeOfficialQuota
+    }
+
     @Published var claudeReadySnapshot: ClaudeReadySnapshot = ClaudeReadySnapshot()
     @Published var codexQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .codex)
     @Published var deepSeekSnapshot: DeepSeekSnapshot = DeepSeekSnapshot()
@@ -70,6 +87,9 @@ final class AppState: ObservableObject {
 
     private let scanner: LocalLogScanner
     private let quotaFetcher = QuotaFetcher()
+    typealias ClaudeRequest = @Sendable (@escaping @Sendable () -> Bool) async -> QuotaFetchResult
+    private let requestClaude: ClaudeRequest
+    private let claudeRunning: @Sendable () -> Bool
     private let trafficFetcher = TrafficFetcher()
     private let deepSeekService: DeepSeekService
     private let claudeReadyService: ClaudeReadyService
@@ -97,7 +117,14 @@ final class AppState: ObservableObject {
         return dir.appendingPathComponent("settings.json")
     }
 
-    init(ephemeralShotMode: Bool = false, scanner: LocalLogScanner = LocalLogScanner(), readyProbe: (@Sendable () async -> ClaudeReadyProbeInput)? = nil) {
+    init(ephemeralShotMode: Bool = false, scanner: LocalLogScanner = LocalLogScanner(),
+         readyProbe: (@Sendable () async -> ClaudeReadyProbeInput)? = nil,
+         claudeRunning: @escaping @Sendable () -> Bool = { AppState.detectClaudeDesktopRunning() },
+         requestClaude: ClaudeRequest? = nil) {
+        self.claudeRunning = claudeRunning
+        self.requestClaude = requestClaude ?? { [quotaFetcher] check in
+            await quotaFetcher.fetchClaudeQuota(shouldContinue: check)
+        }
         self.scanner = scanner
         let service = ClaudeReadyService(historyStore: ClaudeReadyHistoryStore(ephemeral: ephemeralShotMode))
         self.claudeReadyService = service
@@ -110,7 +137,7 @@ final class AppState: ObservableObject {
             self.settings = Self.loadSettings()
         }
         L10n.apply(self.settings.language)
-        self.isClaudeDesktopRunning = Self.detectClaudeDesktopRunning()
+        self.isClaudeDesktopRunning = claudeRunning()
         self.updaterCancellable = updater.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
@@ -134,6 +161,7 @@ final class AppState: ObservableObject {
     }
 
     deinit {
+        claudeResetTask?.cancel()
         let service = claudeReadyService
         Task { @MainActor in service.stopNetworkMonitor() }
     }
@@ -198,14 +226,23 @@ final class AppState: ObservableObject {
 
     func invalidateClaudeWork() {
         _ = bumpClaudeGeneration()
-        if !settings.allowOfficialQuotaFetch { claudeOfficialQuota = nil }
+        activeClaudeQuotaTask?.cancel()
+        activeClaudeQuotaTask = nil
+        claudeResetTask?.cancel()
+        claudeResetTask = nil
+        if !settings.allowOfficialQuotaFetch {
+            claudeOfficialQuota = nil
+            claudeQuotaError = nil
+            claudeCodeOrgId = nil
+            claudeLastCheckedAt = nil
+        }
         activeClaudeOnlyTask?.cancel()
         activeClaudeOnlyTask = nil
     }
 
     private func handleClaudeRunningStateChange() {
         guard !isDemoDataMode else { return }
-        let running = Self.detectClaudeDesktopRunning()
+        let running = claudeRunning()
         let wasRunning = isClaudeDesktopRunning
         isClaudeDesktopRunning = running
         if !running {
@@ -288,26 +325,20 @@ final class AppState: ObservableObject {
     private func performSingleRefreshAll() async {
         guard !isDemoDataMode else { return }
 
-        let claudeRunningNow = Self.detectClaudeDesktopRunning()
+        let claudeRunningNow = claudeRunning()
         isClaudeDesktopRunning = claudeRunningNow
-        let claudeGenAtStart = currentClaudeGeneration()
+        let shouldContinueClaude = claudeWorkGuard()
+        async let quota: Void = claudeRunningNow ? refreshClaudeQuota() : ()
 
-        // 1. 本機掃描（若 Claude 未執行或在途中退出，立刻中止 Claude 讀檔並保留既有凍結快照）
+        // Run transcript scanning independently of the small, time-sensitive quota request.
         let scannerRef = self.scanner
-        let shouldContinueClaude: @Sendable () -> Bool = { [weak self] in
-            guard let self else { return false }
-            return self.currentClaudeGeneration() == claudeGenAtStart
-                && !Task.isCancelled
-                && Self.detectClaudeDesktopRunning()
-        }
         let localResult = await Task.detached(priority: .utility) {
             scannerRef.scanAll(includeClaude: claudeRunningNow, shouldContinueClaude: shouldContinueClaude)
         }.value
 
         let claudeStillValid = claudeRunningNow
             && localResult.claudeScanCompleted
-            && currentClaudeGeneration() == claudeGenAtStart
-            && Self.detectClaudeDesktopRunning()
+            && shouldContinueClaude()
 
         if claudeStillValid {
             self.events = localResult.events
@@ -322,10 +353,6 @@ final class AppState: ObservableObject {
             self.sessions = (nonClaudeSessions + frozenClaudeSessions).sorted { $0.lastActivityAt > $1.lastActivityAt }
         }
 
-        // 先套用 Claude / Codex 本機額度快照（並嚴格依組織 ID 隔離）
-        if claudeStillValid {
-            applyClaudeLocalQuota(localResult.claudeLocalQuota, activeOrgId: localResult.claudeActiveOrgId)
-        }
         if let localCodexQuota = localResult.codexLocalQuota {
             if !settings.allowOfficialQuotaFetch || codexQuota.windows.isEmpty {
                 self.codexQuota = localCodexQuota
@@ -334,16 +361,10 @@ final class AppState: ObservableObject {
         self.grokBotSnapshot = localResult.grokBotSnapshot
         await rebuildUsage()
 
-        // 2. 官方額度（僅在使用者明確開啟授權時查詢；發起 Claude 查詢前再次確認 Claude 仍在執行且代號未失效）
         if settings.allowOfficialQuotaFetch {
-            let allowClaudeNet = claudeStillValid && Self.detectClaudeDesktopRunning() && currentClaudeGeneration() == claudeGenAtStart
             async let agyTask = quotaFetcher.fetchAntigravityQuota()
             async let codexTask = quotaFetcher.fetchCodexQuota()
-            async let claudeTask: QuotaFetchResult? = allowClaudeNet
-                ? quotaFetcher.fetchClaudeQuota(shouldContinue: shouldContinueClaude)
-                : nil
-
-            let (agRes, cxRes, clRes) = await (agyTask, codexTask, claudeTask)
+            let (agRes, cxRes) = await (agyTask, codexTask)
 
             if !agRes.items.isEmpty {
                 self.antigravityQuota = agRes
@@ -377,13 +398,6 @@ final class AppState: ObservableObject {
                     self.codexQuota = prev
                 }
             }
-
-            if let clRes,
-               settings.allowOfficialQuotaFetch,
-               currentClaudeGeneration() == claudeGenAtStart,
-               Self.detectClaudeDesktopRunning() {
-                applyClaudeQuotaResult(clRes, activeOrgId: localResult.claudeActiveOrgId)
-            }
         }
 
         // 3. DeepSeek 餘額、流量與 Claude Ready（僅在已擺放小工具時隨自動刷新同步）
@@ -391,26 +405,7 @@ final class AppState: ObservableObject {
         async let dsTask = refreshDeepSeekOnly()
         async let trTask = refreshTrafficOnly()
         async let crTask: Void = hasClaudeReadyWidget ? refreshClaudeReadyOnly(triggeredByNetworkChange: false) : ()
-        _ = await (dsTask, trTask, crTask)
-    }
-
-    /// 依組織 ID 嚴格套用 Claude 本機桌面版快照（無論官方同步是否開啟，只要組織已切換且新組織尚無紀錄，皆立即清除舊組織數字）
-    func applyClaudeLocalQuota(_ localQuota: ProviderQuotaSnapshot?, activeOrgId: String?) {
-        if let localQuota {
-            claudeQuota = localQuota
-        } else if let activeOrgId, !activeOrgId.isEmpty,
-                  claudeQuota.organizationId != activeOrgId {
-            // 使用者已切換至尚無本機紀錄的新組織：無論是否開啟官方同步皆先清除舊組織百分比，避免官方查詢逾時／過期時沿用舊組織數值
-            self.claudeQuota = ProviderQuotaSnapshot(
-                provider: .claude,
-                planLabel: "Desktop",
-                organizationId: activeOrgId,
-                windows: [],
-                updatedAt: nil,
-                isStale: false,
-                staleReason: L("等待此組織產生 Claude 額度紀錄", "等待此组织产生 Claude 额度记录", "Awaiting quota history for current org")
-            )
-        }
+        _ = await (quota, dsTask, trTask, crTask)
     }
 
     // MARK: - Claude Ready Local Network Safety Check
@@ -481,61 +476,161 @@ final class AppState: ObservableObject {
         claudeReadySnapshot = claudeReadyService.clearPinnedBaseline(from: claudeReadySnapshot)
     }
 
+    // MARK: - Claude
+
+    func refreshWidget(for provider: ProviderKind) async {
+        switch provider {
+        case .claude: await refreshClaudeOnly()
+        case .claudeReady: await refreshClaudeReadyOnly()
+        default: await refreshAll()
+        }
+    }
+
+    private func claudeWorkGuard() -> @Sendable () -> Bool {
+        let generation = currentClaudeGeneration()
+        return { [weak self] in
+            guard let self else { return false }
+            return !Task.isCancelled && self.currentClaudeGeneration() == generation && self.claudeRunning()
+        }
+    }
+
     func refreshClaudeOnly() async {
         guard !isDemoDataMode else { return }
-        guard Self.detectClaudeDesktopRunning() else {
+        guard claudeRunning() else {
             isClaudeDesktopRunning = false
             invalidateClaudeWork()
             return
         }
         isClaudeDesktopRunning = true
-        let gen = currentClaudeGeneration()
-
-        let scannerRef = self.scanner
-        let shouldContinue: @Sendable () -> Bool = { [weak self] in
-            guard let self else { return false }
-            return self.currentClaudeGeneration() == gen
-                && !Task.isCancelled
-                && Self.detectClaudeDesktopRunning()
-        }
-        let clLocal = await Task.detached(priority: .utility) {
-            scannerRef.scanClaudeOnly(shouldContinue: shouldContinue)
+        async let quota: Void = refreshClaudeQuota()
+        let shouldContinue = claudeWorkGuard()
+        let clLocal = await Task.detached(priority: .utility) { [scanner] in
+            scanner.scanClaudeOnly(shouldContinue: shouldContinue)
         }.value
+        if clLocal.completed, shouldContinue() {
+            events = events.filter { $0.provider != .claude } + clLocal.events
+            sessions = (sessions.filter { $0.provider != .claude } + clLocal.sessions)
+                .sorted { $0.lastActivityAt > $1.lastActivityAt }
+            await rebuildUsage()
+        }
+        await quota
+    }
 
-        // 再次確認 Claude 沒在掃描途中關閉或切換代號
-        guard clLocal.completed, currentClaudeGeneration() == gen, Self.detectClaudeDesktopRunning() else {
-            if !Self.detectClaudeDesktopRunning() {
-                isClaudeDesktopRunning = false
-            }
+    // The card, popover, weekly reset and periodic refresh share the same in-flight request.
+    private func refreshClaudeQuota() async {
+        guard !isDemoDataMode, claudeRunning() else { return }
+        if let activeClaudeQuotaTask {
+            await activeClaudeQuotaTask.value
             return
         }
-
-        let otherEvents = self.events.filter { $0.provider != .claude }
-        let otherSessions = self.sessions.filter { $0.provider != .claude }
-        self.events = otherEvents + clLocal.events
-        self.sessions = (otherSessions + clLocal.sessions).sorted { $0.lastActivityAt > $1.lastActivityAt }
-        applyClaudeLocalQuota(clLocal.localQuota, activeOrgId: clLocal.activeOrgId)
-        await rebuildUsage()
-
-        if settings.allowOfficialQuotaFetch, currentClaudeGeneration() == gen, Self.detectClaudeDesktopRunning() {
-            let res = await quotaFetcher.fetchClaudeQuota(shouldContinue: shouldContinue)
-            if settings.allowOfficialQuotaFetch && currentClaudeGeneration() == gen && Self.detectClaudeDesktopRunning() {
-                applyClaudeQuotaResult(res, activeOrgId: clLocal.activeOrgId)
+        let generation = currentClaudeGeneration()
+        let task = Task { @MainActor [weak self] in
+            guard let self, self.currentClaudeGeneration() == generation else { return }
+            defer {
+                if self.currentClaudeGeneration() == generation { self.activeClaudeQuotaTask = nil }
             }
+            await self.readClaudeQuota()
+        }
+        activeClaudeQuotaTask = task
+        await task.value
+    }
+
+    private func readClaudeQuota() async {
+        let shouldContinue = claudeWorkGuard()
+        let sync = settings.allowOfficialQuotaFetch
+        let context = await Task.detached(priority: .userInitiated) { [scanner] in
+            scanner.claudeQuotaContext(includeCode: sync, shouldContinue: shouldContinue)
+        }.value
+        guard shouldContinue() else { return }
+        if sync && claudeCodeOrgId?.lowercased() != context.codeOrgId?.lowercased() {
+            claudeOfficialQuota = nil
+            claudeResetTask?.cancel()
+        }
+        applyClaudeLocalQuota(context.desktop, activeOrgId: context.activeOrgId)
+        guard sync, settings.allowOfficialQuotaFetch else {
+            claudeLastCheckedAt = Date()
+            return
+        }
+        let response = await requestClaude(shouldContinue)
+        guard shouldContinue(), settings.allowOfficialQuotaFetch else { return }
+
+        // A sign-in, organization switch or Desktop sample may arrive while OAuth is in flight.
+        let latest = await Task.detached(priority: .userInitiated) { [scanner] in
+            scanner.claudeQuotaContext(includeCode: true, shouldContinue: shouldContinue)
+        }.value
+        guard shouldContinue(), settings.allowOfficialQuotaFetch else { return }
+        applyClaudeLocalQuota(latest.desktop, activeOrgId: latest.activeOrgId)
+        if context.activeOrgId?.lowercased() != latest.activeOrgId?.lowercased()
+            || context.codeOrgId?.lowercased() != latest.codeOrgId?.lowercased() {
+            claudeOfficialQuota = nil
+            claudeResetTask?.cancel()
+            claudeQuotaError = L("Claude 帳號已切換，請重新整理", "Claude 账号已切换，请重新刷新", "Claude account changed. Refresh again.")
+            return
+        }
+        applyClaudeQuotaResult(response, activeOrgId: latest.activeOrgId, codeOrgId: latest.codeOrgId)
+        scheduleClaudeReset()
+    }
+
+    private func scheduleClaudeReset() {
+        claudeResetTask?.cancel()
+        // Keep a reset scheduled if a request returned just after the boundary.
+        let grace: TimeInterval = 2
+        guard !isEphemeralShotMode, settings.allowOfficialQuotaFetch,
+              let next = claudeCardQuota.nextWeeklyReset(after: Date().addingTimeInterval(-grace)) else { return }
+        claudeResetTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow + grace))) }
+            catch { return }
+            guard let self, !Task.isCancelled, self.settings.allowOfficialQuotaFetch, self.claudeRunning() else { return }
+            await self.refreshClaudeQuota()
         }
     }
 
-    func applyClaudeQuotaResult(_ res: QuotaFetchResult, activeOrgId: String? = nil) {
-        applyClaudeLocalQuota(nil, activeOrgId: activeOrgId)
-        switch res {
-        case .success(var snap):
-            snap.planLabel = "CLI · " + (snap.planLabel ?? "Claude Code")
-            claudeOfficialQuota = snap
-        case .authExpired(let message), .unavailable(let message):
+    /// 依組織 ID 嚴格套用 Claude 本機桌面版快照（無論官方同步是否開啟，只要組織已切換且新組織尚無紀錄，皆立即清除舊組織數字）
+    func applyClaudeLocalQuota(_ localQuota: ProviderQuotaSnapshot?, activeOrgId: String?) {
+        if let org = activeOrgId ?? localQuota?.organizationId, !org.isEmpty,
+           claudeQuota.organizationId?.caseInsensitiveCompare(org) != .orderedSame {
+            // An unattributed reading must not follow a Desktop organization switch.
             claudeOfficialQuota = nil
-            if claudeQuota.windows.isEmpty {
-                claudeQuota.staleReason = message
-                claudeQuota.isStale = true
+            claudeResetTask?.cancel()
+        }
+        if let localQuota {
+            claudeQuota = localQuota
+        } else if let activeOrgId, !activeOrgId.isEmpty,
+                  claudeQuota.organizationId?.caseInsensitiveCompare(activeOrgId) != .orderedSame {
+            // 使用者已切換至尚無本機紀錄的新組織：無論是否開啟官方同步皆先清除舊組織百分比，避免官方查詢逾時／過期時沿用舊組織數值
+            self.claudeQuota = ProviderQuotaSnapshot(
+                provider: .claude,
+                planLabel: "Desktop",
+                organizationId: activeOrgId,
+                windows: [],
+                updatedAt: nil,
+                isStale: false,
+                staleReason: L("等待此組織產生 Claude 額度紀錄", "等待此组织产生 Claude 额度记录", "Awaiting quota history for current org")
+            )
+        }
+    }
+
+    func applyClaudeQuotaResult(_ result: QuotaFetchResult, activeOrgId: String? = nil, codeOrgId: String? = nil) {
+        applyClaudeLocalQuota(nil, activeOrgId: activeOrgId)
+        claudeLastCheckedAt = Date()
+        switch result {
+        case .success(var snapshot):
+            claudeQuotaError = nil
+            claudeCodeOrgId = codeOrgId
+            snapshot.planLabel = "CLI · " + (snapshot.planLabel ?? "Claude Code")
+            claudeOfficialQuota = snapshot
+        case .authExpired(let message):
+            claudeQuotaError = message
+            claudeOfficialQuota = nil
+        case .unavailable(let message):
+            claudeQuotaError = message
+            if var previous = claudeOfficialQuota, codeOrgId?.lowercased() == claudeCodeOrgId?.lowercased(),
+               (previous.updatedAt ?? .distantPast) > (claudeQuota.updatedAt ?? .distantPast) {
+                previous.isStale = true
+                previous.staleReason = message
+                claudeOfficialQuota = previous
+            } else {
+                claudeOfficialQuota = nil
             }
         }
     }

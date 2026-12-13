@@ -12,6 +12,13 @@ struct QuotaWindow: Codable, Equatable, Identifiable {
 
     var isDanger: Bool { usedPercent >= 85.0 }
 
+    /// Both Desktop and OAuth encode zero as a number. JSON booleans also bridge to NSNumber.
+    static func claudeUtilization(_ value: Any?) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              number.doubleValue.isFinite, number.doubleValue >= 0 else { return nil }
+        return number.doubleValue
+    }
+
     /// 判斷此限額視窗是否已過重置時間（過期後不應再沿用舊百分比作為當前有效消耗或耗盡推估）
     func isExpired(at now: Date = Date()) -> Bool {
         guard let resetsAt else { return false }
@@ -167,6 +174,13 @@ struct ProviderQuotaSnapshot: Codable, Equatable {
     var isStale: Bool = false
     var staleReason: String?
     var sourceNote: String = ""
+
+    func nextWeeklyReset(after now: Date = Date()) -> Date? {
+        windows.compactMap { window in
+            guard window.windowMinutes == 10080, let date = window.resetsAt, date > now else { return nil }
+            return date
+        }.min()
+    }
 }
 
 struct AntigravityQuotaItem: Identifiable, Codable, Equatable {

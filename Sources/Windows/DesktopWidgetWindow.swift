@@ -304,7 +304,9 @@ final class DesktopWidgetWindow: NSPanel {
     }
 
     @objc private func contextRefresh() {
-        Task { await appState?.refreshAll() }
+        guard let state = appState,
+              let instance = state.settings.widgets.first(where: { $0.id == instanceId }) else { return }
+        Task { await state.refreshWidget(for: instance.provider) }
     }
 
     @objc private func contextToggleBarStyle() {

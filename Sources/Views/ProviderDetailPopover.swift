@@ -32,23 +32,26 @@ struct ProviderDetailPopover: View {
                         .foregroundColor(HUDTheme.textSecondary)
                 }
                 Spacer()
-                Button(action: {
-                    Task {
-                        if provider == .claudeReady {
-                            await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false)
+                let refreshing = provider == .claude && state.isRefreshingClaudeQuota
+                Button {
+                    Task { await state.refreshWidget(for: provider) }
+                } label: {
+                    Group {
+                        if refreshing {
+                            ProgressView().controlSize(.small)
                         } else {
-                            await state.refreshAll()
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(HUDTheme.textPrimary)
                         }
                     }
-                }) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(HUDTheme.textPrimary)
-                        .frame(width: 26, height: 26)
-                        .background(HUDTheme.elevatedBackground)
-                        .clipShape(Circle())
+                    .frame(width: 26, height: 26)
+                    .background(HUDTheme.elevatedBackground)
+                    .clipShape(Circle())
                 }
+                .disabled(refreshing || (provider == .claude && !state.isClaudeDesktopRunning))
                 .buttonStyle(.plain)
+                .accessibilityLabel(L("立即重新整理", "立即刷新", "Refresh Now"))
                 .help(L("立即重新整理", "立即刷新", "Refresh Now"))
             }
 
@@ -58,12 +61,19 @@ struct ProviderDetailPopover: View {
             case .antigravity:
                 aiDetailContent(for: .antigravity, quota: nil)
             case .claude:
+                if state.isClaudeDesktopRunning, let error = state.claudeQuotaError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundColor(HUDTheme.dangerRed)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 aiDetailContent(for: .claude, quota: state.claudeCardQuota)
-                if state.settings.allowOfficialQuotaFetch, let cli = state.claudeOfficialQuota,
-                   cli != state.claudeCardQuota {
-                    Text("Claude Code · CLI").font(.headline)
+                if state.claudeShowsSeparateCLI, let cli = state.claudeOfficialQuota {
+                    Text(L("Claude Code · 組織未能核對", "Claude Code · 组织未能核对", "Claude Code · Separate organization"))
+                        .font(.headline)
                     ForEach(cli.windows) { window in
-                        detailStatBox(L10n.localizedWindowLabel(window.label), Formatters.percent(window.usedPercent) + " · " + Formatters.resetCountdown(window.resetsAt))
+                        let percent = window.isExpired() ? "—" : Formatters.percent(window.usedPercent)
+                        detailStatBox(L10n.localizedWindowLabel(window.label), percent + " · " + Formatters.resetCountdown(window.resetsAt))
                     }
                 }
             case .claudeReady:
@@ -530,18 +540,23 @@ struct ProviderDetailPopover: View {
                         .font(.system(size: 9.5))
                         .foregroundColor(HUDTheme.textMuted)
                 }
+                if kind == .claude, let date = quota.updatedAt {
+                    Text(L("額度紀錄 ", "额度记录 ", "Quota reading ") + Formatters.dateTimeFormatter.string(from: date))
+                        .font(.caption).foregroundColor(HUDTheme.textSecondary)
+                }
                 ForEach(quota.windows) { w in
+                    let expired = kind == .claude && w.isExpired()
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
                             Text(L10n.localizedWindowLabel(w.label))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundColor(HUDTheme.textPrimary)
                             Spacer()
-                            Text(Formatters.percent(w.usedPercent))
+                            Text(expired ? "—" : Formatters.percent(w.usedPercent))
                                 .font(.system(size: 11.5, weight: .bold).monospacedDigit())
-                                .foregroundColor(w.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
+                                .foregroundColor(!expired && w.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
                         }
-                        HUDQuotaBar(percent: w.usedPercent, brandColor: kind.brandColor, style: state.settings.quotaBarStyle, segments: 24, height: 6.5)
+                        HUDQuotaBar(percent: expired ? 0 : w.usedPercent, brandColor: kind.brandColor, style: state.settings.quotaBarStyle, segments: 24, height: 6.5)
                         HStack {
                             Text(Formatters.resetCountdown(w.resetsAt))
                                 .font(.system(size: 9.5))

@@ -25,11 +25,12 @@ private final class TrafficFixture: URLProtocol, @unchecked Sendable {
 }
 
 /// Lets tests deliver results on either side of a configuration or network change.
-private actor ProbeGate {
-    private var waiting: CheckedContinuation<ClaudeReadyProbeInput, Never>?
+private actor ProbeGate<Result: Sendable> {
+    private var waiting: CheckedContinuation<Result, Never>?
     private var arrivals = 0
 
-    func probe() async -> ClaudeReadyProbeInput {
+    func probe() async -> Result {
+        precondition(waiting == nil, "Duplicate in-flight request")
         arrivals += 1
         return await withCheckedContinuation { waiting = $0 }
     }
@@ -38,10 +39,16 @@ private actor ProbeGate {
         while arrivals < count && Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
         precondition(arrivals == count && waiting != nil, "Probe did not arrive")
     }
-    func finish(_ ip: String) {
+    func finish(_ result: Result) {
         let continuation = waiting
         waiting = nil
-        continuation?.resume(returning: ClaudeReadyProbeInput(egressIP: ip, countryCode: "US"))
+        continuation?.resume(returning: result)
+    }
+}
+
+private extension ProbeGate where Result == ClaudeReadyProbeInput {
+    func finish(_ ip: String) {
+        finish(ClaudeReadyProbeInput(egressIP: ip, countryCode: "US"))
     }
 }
 
@@ -51,6 +58,7 @@ enum AuditRepairTests {
         try logs(in: tmp)
         try ranges(in: tmp)
         await httpResponses()
+        try await claudeRefresh(in: tmp.appendingPathComponent("claude-quota"))
         try await refreshes(in: tmp)
     }
 
@@ -227,6 +235,80 @@ enum AuditRepairTests {
         precondition(zero.updatedAt != nil && zero.totalUsedGB == 0)
     }
 
+    @MainActor private static func claudeRefresh(in home: URL) async throws {
+        let desktop = home.appendingPathComponent("Library/Application Support/Claude")
+        try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
+        let profile = home.appendingPathComponent(".claude.json")
+        try Data(#"{"oauthAccount":{"organizationUuid":"org-a"}}"#.utf8).write(to: profile)
+        try Data(#"{"lastActiveOrgUuid":"ORG-A"}"#.utf8).write(to: desktop.appendingPathComponent("config.json"))
+        let history = #"{"samples":[{"org":"org-A","t":1700000000000,"u":{"fh":0,"sd":100}}]}"#
+        try Data(history.utf8).write(to: desktop.appendingPathComponent("plan-usage-history.json"))
+        let scanner = LocalLogScanner(home: home)
+        precondition(scanner.claudeQuotaContext(includeCode: false, shouldContinue: { true }).codeOrgId == nil)
+        let gate = ProbeGate<QuotaFetchResult>()
+        let state = AppState(ephemeralShotMode: true, scanner: scanner, claudeRunning: { true },
+                             requestClaude: { check in
+                                 precondition(check())
+                                 return await gate.probe()
+                             })
+        state.settings.allowOfficialQuotaFetch = true
+        let request = Task { await state.refreshWidget(for: .claude) }
+        await gate.wait(for: 1)
+        precondition(state.isRefreshingClaudeQuota && !state.isRefreshing)
+        precondition(state.claudeCardQuota.windows.last?.usedPercent == 100)
+        // The API may omit the organization and report an explicit zero right after rollover.
+        let stamp = "2026-12-20T04:00:00.000000+00:00"
+        let boundary = Formatters.parseISO(stamp)!
+        let json: [String: Any] = ["five_hour": ["utilization": 0, "resets_at": NSNull()],
+                                   "seven_day": ["utilization": 0, "resets_at": stamp]]
+        await gate.finish(QuotaFetcher.parseClaudeUsage(json, planLabel: "Team"))
+        await request.value
+        let fresh = state.claudeCardQuota
+        precondition(!state.isRefreshingClaudeQuota && state.claudeLastCheckedAt != nil && state.lastRefreshAt == nil)
+        precondition(state.claudeQuota.windows.last?.usedPercent == 100 && fresh.windows.map(\.usedPercent) == [0, 0])
+        precondition(fresh.organizationId == nil && !state.claudeShowsSeparateCLI)
+        precondition(fresh.nextWeeklyReset(after: boundary.addingTimeInterval(-1)) == boundary)
+        precondition(fresh.nextWeeklyReset(after: boundary) == nil && fresh.windows[1].isExpired(at: boundary))
+        for invalid in [NSNull(), false, -1] as [Any] {
+            let parsed = QuotaFetcher.parseClaudeUsage(["seven_day": ["utilization": invalid]], planLabel: nil)
+            guard case .unavailable = parsed else { preconditionFailure("Invalid quota interpreted as zero") }
+        }
+        state.applyClaudeQuotaResult(.unavailable("offline"), activeOrgId: "ORG-A", codeOrgId: "org-a")
+        precondition(state.claudeQuotaError == "offline" && state.claudeCardQuota.isStale)
+        precondition(state.claudeCardQuota.windows == fresh.windows)
+        let other = QuotaFetcher.parseClaudeUsage(json, planLabel: nil, organizationHeader: "org-B")
+        state.applyClaudeQuotaResult(other, activeOrgId: "ORG-A", codeOrgId: "org-a")
+        precondition(state.claudeCardQuota == state.claudeQuota && state.claudeShowsSeparateCLI)
+        state.applyClaudeQuotaResult(.authExpired("login"), activeOrgId: "ORG-A", codeOrgId: "org-a")
+        precondition(state.claudeQuotaError == "login" && state.claudeOfficialQuota == nil)
+        state.applyClaudeQuotaResult(.success(fresh), activeOrgId: "ORG-A")
+        state.applyClaudeQuotaResult(.unavailable("offline"), activeOrgId: "ORG-C")
+        precondition(state.claudeCardQuota.windows.isEmpty && state.claudeOfficialQuota == nil)
+
+        let switching = Task { await state.refreshWidget(for: .claude) }
+        await gate.wait(for: 2)
+        try Data(#"{"oauthAccount":{"organizationUuid":"org-B"}}"#.utf8).write(to: profile)
+        await gate.finish(.success(fresh))
+        await switching.value
+        precondition(state.claudeOfficialQuota == nil && state.claudeQuotaError != nil)
+
+        let cancelling = Task { await state.refreshWidget(for: .claude) }
+        await gate.wait(for: 3)
+        state.settings.allowOfficialQuotaFetch = false
+        state.invalidateClaudeWork()
+        await gate.finish(other)
+        await cancelling.value
+        await state.refreshWidget(for: .claude)
+        precondition(state.claudeOfficialQuota == nil && !state.isRefreshingClaudeQuota && state.claudeQuotaError == nil)
+        precondition(state.claudeCardQuota.windows.last?.usedPercent == 100 && state.claudeLastCheckedAt != nil)
+
+        let closed = AppState(ephemeralShotMode: true, scanner: scanner, claudeRunning: { false },
+                              requestClaude: { _ in preconditionFailure("Queried quota while Desktop was closed") })
+        closed.settings.allowOfficialQuotaFetch = true
+        await closed.refreshWidget(for: .claude)
+        precondition(closed.claudeLastCheckedAt == nil && closed.claudeCardQuota.windows.isEmpty)
+    }
+
     @MainActor private static func refreshes(in tmp: URL) async throws {
         var lookup: CheckedContinuation<RemoteCommitInfo?, Never>?
         let updater = AppUpdater { _ in await withCheckedContinuation { lookup = $0 } }
@@ -237,7 +319,7 @@ enum AuditRepairTests {
         await update.value
         precondition(updater.phase == .idle && updater.lastCheckedAt == nil && updater.progressLog.isEmpty)
 
-        let gate = ProbeGate()
+        let gate = ProbeGate<ClaudeReadyProbeInput>()
         let state = AppState(ephemeralShotMode: true, scanner: LocalLogScanner(home: tmp), readyProbe: { await gate.probe() })
         let errorFile = tmp.appendingPathComponent("update-error.log")
         try Data("swap failed".utf8).write(to: errorFile)

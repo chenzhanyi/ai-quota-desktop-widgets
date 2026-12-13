@@ -30,6 +30,10 @@ enum Formatters {
         return f
     }()
 
+    static func quotaTime(_ date: Date) -> String {
+        date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
+    }
+
     static let chinaDateTimeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"

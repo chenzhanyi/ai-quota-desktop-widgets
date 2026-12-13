@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-enum QuotaFetchResult {
+enum QuotaFetchResult: Sendable {
     case success(ProviderQuotaSnapshot)
     case authExpired(String)
     case unavailable(String)
@@ -19,12 +19,12 @@ final class QuotaFetcher: Sendable {
 
     // MARK: - Claude Official OAuth Quota (唯讀，僅在使用者同意且 Claude 桌面版執行中才呼叫)
 
-    func fetchClaudeQuota(shouldContinue: @escaping () -> Bool = { true }) async -> QuotaFetchResult {
+    func fetchClaudeQuota(shouldContinue: @escaping @Sendable () -> Bool = { true }) async -> QuotaFetchResult {
         guard shouldContinue() else {
             return .unavailable(L("Claude 桌面版已關閉", "Claude 桌面版已关闭", "Claude Desktop closed"))
         }
         guard let cred = readClaudeKeychainCredential() else {
-            return .unavailable(L("未找到本機 Claude 登入憑證", "未找到本地 Claude 登录凭证", "Local Claude credentials not found"))
+            return .unavailable(L("無法讀取 Claude Code 的鑰匙圈項目，請確認登入與存取權限", "无法读取 Claude Code 的钥匙串项目，请确认登录与访问权限", "Check your Claude Code sign-in and Keychain access."))
         }
         guard shouldContinue() else {
             return .unavailable(L("Claude 桌面版已關閉", "Claude 桌面版已关闭", "Claude Desktop closed"))
@@ -33,7 +33,8 @@ final class QuotaFetcher: Sendable {
         guard let url = URL(string: "https://api.anthropic.com/api/oauth/usage") else {
             return .unavailable(L("無效的介面位址", "无效的接口地址", "Invalid API URL"))
         }
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.httpMethod = "GET"
         req.setValue("Bearer \(cred.accessToken)", forHTTPHeaderField: "Authorization")
         req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
@@ -45,57 +46,71 @@ final class QuotaFetcher: Sendable {
                 return .unavailable(L("無法取得回應", "无法获取响应", "No server response"))
             }
             if http.statusCode == 401 || http.statusCode == 403 {
-                return .authExpired(L("Claude 登入已過期，請在 Claude 中重新登入", "Claude 登录已过期，请在 Claude 中重新登录", "Claude session expired. Please sign in again."))
+                return .authExpired(L("Claude Code 授權失效，請在 Claude Code 重新登入", "Claude Code 授权失效，请在 Claude Code 重新登录", "Claude Code authorization failed. Sign in to Claude Code again."))
+            }
+            if http.statusCode == 429 {
+                return .unavailable(L("Claude 查詢過於頻繁，請稍後再試", "Claude 查询过于频繁，请稍后再试", "Too many Claude requests. Try again later."))
             }
             guard (200..<300).contains(http.statusCode),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 return .unavailable(L("Claude 額度查詢失敗（HTTP \(http.statusCode)）", "Claude 额度查询失败（HTTP \(http.statusCode)）", "Claude quota request failed (HTTP \(http.statusCode))"))
             }
 
-            var windows: [QuotaWindow] = []
-            var handledKeys: Set<String> = []
-            func addWin(_ key: String, label: String, mins: Int) {
-                guard let obj = json[key] as? [String: Any],
-                      let util = (obj["utilization"] as? NSNumber)?.doubleValue else { return }
-                handledKeys.insert(key)
-                let resets = Formatters.parseISO(obj["resets_at"] as? String)
-                let est = Formatters.estimateDepletion(usedPercent: util, windowMinutes: mins, resetsAt: resets)
-                windows.append(QuotaWindow(
-                    label: label,
-                    usedPercent: util,
-                    windowMinutes: mins,
-                    resetsAt: resets,
-                    depletionEstimate: est
-                ))
-            }
-
-            addWin("five_hour", label: "5 小時限額", mins: 300)
-            addWin("seven_day", label: "每週限額", mins: 10080)
-            addWin("seven_day_opus", label: "每週限額 · Opus", mins: 10080)
-            addWin("seven_day_sonnet", label: "每週限額 · Sonnet", mins: 10080)
-
-            // 動態支援其他模型每週限額（例如 seven_day_fable 等）
-            for key in json.keys.sorted() where key.hasPrefix("seven_day_") && !handledKeys.contains(key) {
-                let suffix = String(key.dropFirst("seven_day_".count))
-                if suffix == "oauth_apps" { continue }
-                let nice = suffix.split(separator: "_").map { $0.capitalized }.joined(separator: " ")
-                addWin(key, label: "每週限額 · \(nice)", mins: 10080)
-            }
-
-            let snap = ProviderQuotaSnapshot(
-                provider: .claude,
-                planLabel: cred.planLabel ?? "Claude",
-                organizationId: json["organization_id"] as? String ?? json["organization_uuid"] as? String,
-                windows: windows,
-                updatedAt: Date(),
-                isStale: false,
-                staleReason: nil,
-                sourceNote: L("Anthropic 官方 OAuth 用量介面（唯讀）", "Anthropic 官方 OAuth 用量接口（只读）", "Anthropic OAuth Usage API (Read-only)")
-            )
-            return .success(snap)
+            return Self.parseClaudeUsage(json, planLabel: cred.planLabel,
+                                         organizationHeader: http.value(forHTTPHeaderField: "anthropic-organization-id"))
         } catch {
             return .unavailable(L("連線逾時或網路異常", "连接超时或网络异常", "Connection timed out or network error"))
         }
+    }
+
+    static func parseClaudeUsage(_ json: [String: Any], planLabel: String?, organizationHeader: String? = nil) -> QuotaFetchResult {
+        var windows: [QuotaWindow] = []
+        var handledKeys: Set<String> = []
+        func addWin(_ key: String, label: String, mins: Int) {
+            guard let obj = json[key] as? [String: Any],
+                  let util = QuotaWindow.claudeUtilization(obj["utilization"]) else { return }
+            handledKeys.insert(key)
+            let resets = Formatters.parseISO(obj["resets_at"] as? String)
+            let est = Formatters.estimateDepletion(usedPercent: util, windowMinutes: mins, resetsAt: resets)
+            windows.append(QuotaWindow(
+                label: label,
+                usedPercent: util,
+                windowMinutes: mins,
+                resetsAt: resets,
+                depletionEstimate: est
+            ))
+        }
+
+        addWin("five_hour", label: "5 小時限額", mins: 300)
+        addWin("seven_day", label: "每週限額", mins: 10080)
+        addWin("seven_day_opus", label: "每週限額 · Opus", mins: 10080)
+        addWin("seven_day_sonnet", label: "每週限額 · Sonnet", mins: 10080)
+
+        // 動態支援其他模型每週限額（例如 seven_day_fable 等）
+        for key in json.keys.sorted() where key.hasPrefix("seven_day_") && !handledKeys.contains(key) {
+            let suffix = String(key.dropFirst("seven_day_".count))
+            if suffix == "oauth_apps" { continue }
+            let nice = suffix.split(separator: "_").map { $0.capitalized }.joined(separator: " ")
+            addWin(key, label: "每週限額 · \(nice)", mins: 10080)
+        }
+
+        guard !windows.isEmpty else {
+            return .unavailable(L("Claude 暫未回傳額度，請稍後再試", "Claude 暂未返回额度，请稍后再试", "Claude did not return quota data. Try again later."))
+        }
+        let org = [json["organization_uuid"] as? String, json["organization_id"] as? String, organizationHeader]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        let snap = ProviderQuotaSnapshot(
+            provider: .claude,
+            planLabel: planLabel ?? "Claude",
+            organizationId: org,
+            windows: windows,
+            updatedAt: Date(),
+            isStale: false,
+            staleReason: nil,
+            sourceNote: L("Anthropic 官方 OAuth 用量介面（唯讀）", "Anthropic 官方 OAuth 用量接口（只读）", "Anthropic OAuth Usage API (Read-only)")
+        )
+        return .success(snap)
     }
 
     private struct ClaudeKeychainCred {

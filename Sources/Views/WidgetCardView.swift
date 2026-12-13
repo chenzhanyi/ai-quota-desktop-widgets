@@ -172,25 +172,39 @@ struct WidgetCardView: View {
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundColor(HUDTheme.textMuted)
                 } else {
-                    Button(action: {
-                        Task {
-                            if instance.provider == .claudeReady {
-                                await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false)
+                    let isClaude = instance.provider == .claude
+                    let refreshing = isClaude && state.isRefreshingClaudeQuota
+                    Button {
+                        Task { await state.refreshWidget(for: instance.provider) }
+                    } label: {
+                        Group {
+                            if refreshing {
+                                ProgressView().controlSize(.mini)
                             } else {
-                                await state.refreshAll()
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundColor(HUDTheme.textMuted)
                             }
                         }
-                    }) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundColor(HUDTheme.textMuted)
+                        .frame(width: isClaude ? 20 : nil, height: isClaude ? 20 : nil)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(L("立即重新整理", "立即刷新", "Refresh Now"))
+                    .disabled(refreshing || isClaudePaused)
+                    .accessibilityLabel(L("立即重新整理", "立即刷新", "Refresh Now"))
+                    .help(refreshHelp)
                 }
             }
         }
         .frame(height: 20)
+    }
+
+    private var refreshHelp: String {
+        if isClaudePaused {
+            return L("開啟 Claude 桌面版後自動恢復", "打开 Claude 桌面版后自动恢复", "Resumes when Claude Desktop opens")
+        }
+        if instance.provider == .claude, let error = state.claudeQuotaError { return error }
+        return L("立即重新整理", "立即刷新", "Refresh Now")
     }
 
     private func cardFooter(left: String, right: String) -> some View {
@@ -507,10 +521,36 @@ struct WidgetCardView: View {
 
     // MARK: - 2. Claude & 3. Codex (統一額度＋Token 複合版面，單列時自動補齊 7 天趨勢不留黑洞)
 
+    private func quotaHeaderTime(_ quota: ProviderQuotaSnapshot) -> String {
+        guard quota.provider == .claude else { return headerTimeString(quota.updatedAt) }
+        if state.isRefreshingClaudeQuota { return L("更新中…", "更新中…", "Refreshing…") }
+        if state.claudeQuotaError != nil {
+            let time = quota.updatedAt.map { " · " + Formatters.timeOnlyFormatter.string(from: $0) } ?? ""
+            return L("同步失敗", "同步失败", "Sync failed") + time
+        }
+        if state.claudeShowsSeparateCLI {
+            return L("CLI 額度見詳情", "CLI 额度见详情", "CLI in details")
+        }
+        if !state.settings.allowOfficialQuotaFetch, let check = state.claudeLastCheckedAt {
+            return L("已檢查 ", "已检查 ", "Checked ") + Formatters.quotaTime(check)
+        }
+        return quota.updatedAt.map(Formatters.quotaTime) ?? ""
+    }
+
+    private var compactClaudeStatus: String? {
+        guard instance.provider == .claude else { return nil }
+        if isClaudePaused { return L("已凍結", "已冻结", "Frozen") }
+        if state.isRefreshingClaudeQuota { return L("更新中…", "更新中…", "Refreshing…") }
+        if state.claudeQuotaError != nil { return L("同步失敗", "同步失败", "Sync failed") }
+        if state.claudeShowsSeparateCLI { return L("CLI 見詳情", "CLI 见详情", "CLI in details") }
+        return nil
+    }
+
     @ViewBuilder
     private var claudeBody: some View {
         let quota = state.claudeCardQuota
-        let badge = isClaudePaused ? L("已暫停", "已暂停", "Paused") : quota.planLabel
+        let plan = instance.size == .small ? (quota == state.claudeOfficialQuota ? "CLI" : nil) : quota.planLabel
+        let badge = isClaudePaused ? L("已暫停", "已暂停", "Paused") : plan
         let badgeCol = isClaudePaused ? HUDTheme.textSecondary : ProviderKind.claude.brandColor
         aiQuotaProviderBody(
             kind: .claude,
@@ -544,6 +584,7 @@ struct WidgetCardView: View {
         pausedMessage: String?
     ) -> some View {
         let brand = kind.brandColor
+        let statusMessage = pausedMessage ?? (kind == .claude ? state.claudeQuotaError : nil)
         let inc = state.settings.includeCacheReads
         let pts = state.usage.weekPoints(for: kind)
         let tok7d = state.usage.week.tokens(for: kind, includeCacheRead: inc)
@@ -554,7 +595,7 @@ struct WidgetCardView: View {
         switch instance.size {
         case .small:
             VStack(alignment: .leading, spacing: 0) {
-                cardHeader(title: title, badge: badge, badgeColor: badgeColor)
+                cardHeader(title: title, badge: badge, badgeColor: badgeColor, showRefresh: kind == .claude && !isClaudePaused)
                 if let first = quota.windows.first {
                     let firstExpired = first.isExpired()
                     Spacer(minLength: 5)
@@ -564,7 +605,7 @@ struct WidgetCardView: View {
                             .foregroundColor(HUDTheme.textMuted)
                             .lineLimit(1)
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(Formatters.percent(first.usedPercent))
+                            Text(kind == .claude && firstExpired ? "—" : Formatters.percent(first.usedPercent))
                                 .font(.system(size: 23, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundColor(firstExpired ? HUDTheme.textMuted : (first.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary))
                             Text(firstExpired ? L("待刷新", "待刷新", "stale") : L("已用", "已用", "used"))
@@ -574,7 +615,7 @@ struct WidgetCardView: View {
                     }
                     Spacer(minLength: 6)
                     HUDQuotaBar(
-                        percent: first.usedPercent,
+                        percent: kind == .claude && firstExpired ? 0 : first.usedPercent,
                         brandColor: firstExpired ? HUDTheme.textMuted : brand,
                         style: state.settings.quotaBarStyle,
                         segments: 14,
@@ -595,7 +636,7 @@ struct WidgetCardView: View {
                                     .font(.system(size: 9, weight: .medium))
                                     .foregroundColor(Color(hex: 0xF59E0B))
                             }
-                            Text(Formatters.percent(second.usedPercent))
+                            Text(kind == .claude && secondExpired ? "—" : Formatters.percent(second.usedPercent))
                                 .font(.system(size: 10, weight: .bold).monospacedDigit())
                                 .foregroundColor(secondExpired ? HUDTheme.textMuted : (second.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary))
                         }
@@ -604,9 +645,7 @@ struct WidgetCardView: View {
                     }
                     let anyExpired = quota.windows.prefix(2).contains { $0.isExpired() }
                     cardFooter(
-                        left: pausedMessage != nil
-                            ? L("已凍結", "已冻结", "Frozen")
-                            : (first.resetsAt != nil
+                        left: compactClaudeStatus ?? (first.resetsAt != nil
                                ? Formatters.shortReset(first.resetsAt)
                                : (anyExpired ? L("待刷新", "待刷新", "Stale") : L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))"))),
                         right: "7d \(Formatters.tokens(tok7d))"
@@ -624,7 +663,7 @@ struct WidgetCardView: View {
                     Spacer(minLength: 6)
                     HUDMiniBarChart(values: vals, labels: labels, color: brand, height: 26)
                     Spacer(minLength: 6)
-                    cardFooter(left: pausedMessage ?? L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))"), right: L("\(state.usage.week.sessionCount(for: kind)) 會話", "\(state.usage.week.sessionCount(for: kind)) 会话", "\(state.usage.week.sessionCount(for: kind)) chats"))
+                    cardFooter(left: compactClaudeStatus ?? L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "1d \(Formatters.tokens(tokToday))"), right: L("\(state.usage.week.sessionCount(for: kind)) 會話", "\(state.usage.week.sessionCount(for: kind)) 会话", "\(state.usage.week.sessionCount(for: kind)) chats"))
                 }
             }
             .padding(cardPadding)
@@ -635,7 +674,7 @@ struct WidgetCardView: View {
                     title: title,
                     badge: badge,
                     badgeColor: badgeColor,
-                    trailingText: pausedMessage != nil ? L("已暫停", "已暂停", "Paused") : headerTimeString(quota.updatedAt),
+                    trailingText: pausedMessage != nil ? L("已暫停", "已暂停", "Paused") : quotaHeaderTime(quota),
                     showRefresh: true
                 )
 
@@ -656,7 +695,7 @@ struct WidgetCardView: View {
                         }
                     }
                     Spacer(minLength: 9)
-                    let leftFoot = pausedMessage
+                    let leftFoot = statusMessage
                         ?? quota.windows.first.flatMap { L10n.localizedDepletion($0) }
                         ?? (quota.isStale ? (quota.staleReason ?? L("本機上次紀錄", "本地上次记录", "Last local record")) : L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "Today \(Formatters.tokens(tokToday))"))
                     cardFooter(left: leftFoot, right: L("近 7 天 \(Formatters.tokens(tok7d))", "近 7 天 \(Formatters.tokens(tok7d))", "7d \(Formatters.tokens(tok7d))"))
@@ -681,7 +720,7 @@ struct WidgetCardView: View {
                             .frame(width: 124)
                     }
                     Spacer(minLength: 8)
-                    let leftFoot = pausedMessage
+                    let leftFoot = statusMessage
                         ?? L10n.localizedDepletion(only)
                         ?? (quota.isStale ? (quota.staleReason ?? L("本機上次紀錄", "本地上次记录", "Last local record")) : L("今日 \(Formatters.tokens(tokToday))", "今日 \(Formatters.tokens(tokToday))", "Today \(Formatters.tokens(tokToday))"))
                     cardFooter(left: leftFoot, right: L("近 7 天 \(Formatters.tokens(tok7d))", "近 7 天 \(Formatters.tokens(tok7d))", "7d \(Formatters.tokens(tok7d))"))
@@ -703,7 +742,7 @@ struct WidgetCardView: View {
                         HUDMiniBarChart(values: vals, labels: labels, color: brand, height: 52, showLabels: true)
                     }
                     Spacer(minLength: 8)
-                    let hint = pausedMessage ?? (state.settings.allowOfficialQuotaFetch ? (quota.staleReason ?? L("尚無額度資料", "暂无额度数据", "No quota data")) : L("於設定開啟官方額度可顯示 5h／週限額", "在设置开启官方额度可显示 5h／周限额", "Enable official sync in Settings for 5h/weekly limits"))
+                    let hint = statusMessage ?? (state.settings.allowOfficialQuotaFetch ? (quota.staleReason ?? L("尚無額度資料", "暂无额度数据", "No quota data")) : L("於設定開啟官方額度可顯示 5h／週限額", "在设置开启官方额度可显示 5h／周限额", "Enable official sync in Settings for 5h/weekly limits"))
                     cardFooter(left: hint, right: L("\(state.usage.week.sessionCount(for: kind)) 會話", "\(state.usage.week.sessionCount(for: kind)) 会话", "\(state.usage.week.sessionCount(for: kind)) chats"))
                 }
             }
@@ -715,7 +754,7 @@ struct WidgetCardView: View {
                     title: title,
                     badge: badge,
                     badgeColor: badgeColor,
-                    trailingText: pausedMessage != nil ? L("已凍結", "已冻结", "Frozen") : headerTimeString(quota.updatedAt),
+                    trailingText: pausedMessage != nil ? L("已凍結", "已冻结", "Frozen") : quotaHeaderTime(quota),
                     showRefresh: true
                 )
 
@@ -742,7 +781,7 @@ struct WidgetCardView: View {
                         }
                     }
                 } else {
-                    Text(state.settings.allowOfficialQuotaFetch ? (quota.staleReason ?? L("尚無官方額度資料", "暂无官方额度数据", "No official quota data")) : L("官方額度查詢尚未開啟，僅統計本機 Token（可於設定開啟）", "官方额度查询尚未开启，仅统计本地 Token（可在设置开启）", "Official sync is off; showing local tokens only (enable in Settings)"))
+                    Text(statusMessage ?? (state.settings.allowOfficialQuotaFetch ? (quota.staleReason ?? L("尚無官方額度資料", "暂无官方额度数据", "No official quota data")) : L("官方額度查詢尚未開啟，僅統計本機 Token（可於設定開啟）", "官方额度查询尚未开启，仅统计本地 Token（可在设置开启）", "Official sync is off. Enable it in Settings for quota data.")))
                         .font(.system(size: 10.5))
                         .foregroundColor(HUDTheme.textSecondary)
                         .padding(10)
@@ -2019,12 +2058,12 @@ struct WidgetCardView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Text(Formatters.percent(win.usedPercent))
+                Text(instance.provider == .claude && expired ? "—" : Formatters.percent(win.usedPercent))
                     .font(.system(size: 11.5, weight: .bold).monospacedDigit())
                     .foregroundColor(expired ? HUDTheme.textMuted : (win.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary))
             }
             HUDQuotaBar(
-                percent: win.usedPercent,
+                percent: instance.provider == .claude && expired ? 0 : win.usedPercent,
                 brandColor: expired ? HUDTheme.textMuted : brand,
                 style: state.settings.quotaBarStyle,
                 segments: 28,

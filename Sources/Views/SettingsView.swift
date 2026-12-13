@@ -1146,9 +1146,11 @@ struct SettingsView: View {
                 modeColor: Color(hex: 0xD97757),
                 localPaths: [
                     "~/.claude/projects/**/*.jsonl",
-                    "~/Library/Application Support/Claude/plan-usage-history.json"
+                    "~/Library/Application Support/Claude/plan-usage-history.json",
+                    "~/Library/Application Support/Claude/config.json",
+                    "~/.claude.json"
                 ],
-                localNote: L("本機統計對話 Token，並於離線或 OAuth 過期時自動讀取桌面版 plan-usage-history.json 作為 5 小時與每週限額備援。", "本地统计对话 Token，并在离线或 OAuth 过期时自动读取桌面版 plan-usage-history.json 作为 5 小时与每周限额备用。", "Counts local tokens and reads desktop plan-usage-history.json as an offline fallback for 5h/weekly quotas."),
+                localNote: L("本機統計對話 Token，並依桌面版目前的組織讀取額度紀錄。開啟官方同步後，才會讀取 ~/.claude.json 的組織 ID 來核對 Claude Code 的額度來源。", "本地统计对话 Token，并按桌面版当前组织读取额度记录。开启官方同步后，才会读取 ~/.claude.json 的组织 ID 来核对 Claude Code 的额度来源。", "Counts local tokens and reads quota history for the active Desktop organization. Only with official sync enabled does the app check the Claude Code organization ID in ~/.claude.json."),
                 networkNote: L("僅在開啟官方額度授權且 Claude 桌面版執行中時，唯讀讀取鑰匙圈憑證查詢官方 OAuth 用量介面，取得精確重置倒數與各模型週限額。", "仅在开启官方额度授权且 Claude 桌面版运行中时，只读读取钥匙串凭证查询官方 OAuth 用量接口，获取精确重置倒计时与各模型周限额。", "When opted-in and Claude Desktop is open, reads Keychain OAuth token to fetch reset times & per-model limits."),
                 privacyNote: L("特別安全規矩：Claude 桌面版一關閉即刻停止一切檔案與網路讀取，畫面凍結變暗，重開後才自動恢復。", "特别安全规则：Claude 桌面版一关闭立刻停止一切文件与网络读取，画面冻结变暗，重开后才自动恢复。", "Safety rule: Immediately halts all reads and freezes/dims the card the moment Claude Desktop quits.")
             )

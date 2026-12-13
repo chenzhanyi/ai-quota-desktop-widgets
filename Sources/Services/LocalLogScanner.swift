@@ -4,8 +4,6 @@ import SQLite3
 struct LocalScanResult {
     var events: [TokenEventRecord] = []
     var sessions: [SessionRecord] = []
-    var claudeLocalQuota: ProviderQuotaSnapshot?
-    var claudeActiveOrgId: String?
     var claudeScanCompleted: Bool = false
     var codexLocalQuota: ProviderQuotaSnapshot?
     var grokBotSnapshot: GrokBotSnapshot = GrokBotSnapshot()
@@ -42,8 +40,6 @@ final class LocalLogScanner: @unchecked Sendable {
             if cl.completed && shouldContinueClaude() {
                 result.events.append(contentsOf: cl.events)
                 result.sessions.append(contentsOf: cl.sessions)
-                result.claudeLocalQuota = cl.localQuota
-                result.claudeActiveOrgId = cl.activeOrgId
                 result.claudeScanCompleted = true
             }
         }
@@ -230,18 +226,18 @@ final class LocalLogScanner: @unchecked Sendable {
         }
     }
 
-    func scanClaudeOnly(shouldContinue: () -> Bool = { true }) -> (events: [TokenEventRecord], sessions: [SessionRecord], localQuota: ProviderQuotaSnapshot?, activeOrgId: String?, completed: Bool) {
+    func scanClaudeOnly(shouldContinue: () -> Bool = { true }) -> (events: [TokenEventRecord], sessions: [SessionRecord], completed: Bool) {
         scanLock.withLock { scanClaude(shouldContinue: shouldContinue) }
     }
 
-    private func scanClaude(shouldContinue: () -> Bool) -> (events: [TokenEventRecord], sessions: [SessionRecord], localQuota: ProviderQuotaSnapshot?, activeOrgId: String?, completed: Bool) {
-        guard shouldContinue() else { return ([], [], nil, nil, false) }
+    private func scanClaude(shouldContinue: () -> Bool) -> (events: [TokenEventRecord], sessions: [SessionRecord], completed: Bool) {
+        guard shouldContinue() else { return ([], [], false) }
         let paths = findFiles(under: "\(home)/.claude/projects", ext: "jsonl").sorted()
         claudeLogs.retain(Set(paths))
         var events: [TokenEventRecord] = []
         var sessions: [String: SessionRangeAggregator.Totals] = [:]
         for path in paths {
-            guard shouldContinue() else { return ([], [], nil, nil, false) }
+            guard shouldContinue() else { return ([], [], false) }
             let url = URL(fileURLWithPath: path)
             let fileID = url.deletingPathExtension().lastPathComponent
             let workspace = Self.cleanClaudeProjectName(url.deletingLastPathComponent().lastPathComponent)
@@ -260,31 +256,46 @@ final class LocalLogScanner: @unchecked Sendable {
             }
             events.append(contentsOf: log.events)
         }
-        let (quota, org) = scanClaudeDesktopUsageHistory(shouldContinue: shouldContinue)
-        guard shouldContinue() else { return ([], [], nil, nil, false) }
-        return (events, sessions.values.map { $0.finish() }, quota, org, true)
+        guard shouldContinue() else { return ([], [], false) }
+        return (events, sessions.values.map { $0.finish() }, true)
     }
 
-    /// 讀取 Claude 桌面版寫在本機的 5 小時 (fh) 與每週 (sd) 額度快照（唯讀，僅在 Claude 桌面版執行時呼叫）
-    private func scanClaudeDesktopUsageHistory(shouldContinue: () -> Bool) -> (ProviderQuotaSnapshot?, String?) {
-        guard shouldContinue() else { return (nil, nil) }
-        let supportDir = "\(home)/Library/Application Support/Claude"
-        let histPath = "\(supportDir)/plan-usage-history.json"
+    struct ClaudeQuotaContext: Sendable {
+        var desktop: ProviderQuotaSnapshot?
+        var activeOrgId: String?
+        var codeOrgId: String?
+    }
 
-        // 優先對應目前啟用的組織 ID（已知組織時嚴格隔離，不回退到其他組織樣本）
-        var activeOrg: String?
-        let cfgPath = "\(supportDir)/config.json"
-        if let cfgData = try? Data(contentsOf: URL(fileURLWithPath: cfgPath)),
-           let cfg = try? JSONSerialization.jsonObject(with: cfgData) as? [String: Any],
-           let rawOrg = cfg["lastActiveOrgUuid"] as? String, !rawOrg.isEmpty {
-            activeOrg = rawOrg
+    // This read uses only immutable paths. It never waits for the transcript scanner's lock.
+    func claudeQuotaContext(includeCode: Bool, shouldContinue: () -> Bool) -> ClaudeQuotaContext {
+        let directory = URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/Claude")
+        var context = ClaudeQuotaContext()
+        guard shouldContinue() else { return context }
+        if let data = try? Data(contentsOf: directory.appendingPathComponent("config.json")),
+           let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            context.activeOrgId = Self.organizationID(config["lastActiveOrgUuid"] as? String)
         }
+        if shouldContinue(), let data = try? Data(contentsOf: directory.appendingPathComponent("plan-usage-history.json")) {
+            context.desktop = Self.parseClaudeDesktopUsageHistory(data: data, activeOrg: context.activeOrgId)
+        }
+        if includeCode, shouldContinue() {
+            // This is a local display hint only. It must never be assigned to the OAuth response.
+            struct Profile: Decodable {
+                struct Account: Decodable { let organizationUuid: String? }
+                let oauthAccount: Account?
+            }
+            let url = URL(fileURLWithPath: home).appendingPathComponent(".claude.json")
+            if let data = try? Data(contentsOf: url),
+               let profile = try? JSONDecoder().decode(Profile.self, from: data) {
+                context.codeOrgId = Self.organizationID(profile.oauthAccount?.organizationUuid)
+            }
+        }
+        return context
+    }
 
-        guard shouldContinue(),
-              let data = try? Data(contentsOf: URL(fileURLWithPath: histPath)) else {
-            return (nil, activeOrg)
-        }
-        return (Self.parseClaudeDesktopUsageHistory(data: data, activeOrg: activeOrg), activeOrg)
+    private static func organizationID(_ value: String?) -> String? {
+        guard let id = value?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { return nil }
+        return id
     }
 
     /// 嚴格依組織 ID 解析 Claude Desktop plan-usage-history.json（獨立純函式，便於單元測試）
@@ -298,7 +309,7 @@ final class LocalLogScanner: @unchecked Sendable {
         let matching: [[String: Any]]
         if let org = activeOrg, !org.isEmpty {
             // 已知目前組織 ID 時嚴格只讀該組織，絕不退回其他組織的舊數值
-            matching = samples.filter { ($0["org"] as? String) == org }
+            matching = samples.filter { ($0["org"] as? String)?.caseInsensitiveCompare(org) == .orderedSame }
             guard !matching.isEmpty else { return nil }
         } else {
             matching = samples
@@ -314,7 +325,7 @@ final class LocalLogScanner: @unchecked Sendable {
         let resolvedOrg = (latest["org"] as? String) ?? activeOrg
 
         var windows: [QuotaWindow] = []
-        if let fh = (u["fh"] as? NSNumber)?.doubleValue {
+        if let fh = QuotaWindow.claudeUtilization(u["fh"]) {
             windows.append(QuotaWindow(
                 label: "5 小時限額",
                 usedPercent: fh,
@@ -323,7 +334,7 @@ final class LocalLogScanner: @unchecked Sendable {
                 depletionEstimate: nil
             ))
         }
-        if let sd = (u["sd"] as? NSNumber)?.doubleValue {
+        if let sd = QuotaWindow.claudeUtilization(u["sd"]) {
             windows.append(QuotaWindow(
                 label: "每週限額",
                 usedPercent: sd,
