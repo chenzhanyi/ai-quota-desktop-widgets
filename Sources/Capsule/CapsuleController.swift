@@ -21,19 +21,12 @@ final class CapsuleController: NSObject, NSMenuDelegate {
     private var cancellables = Set<AnyCancellable>()
     private let root = NSMenuItem()
     private let menu = NSMenu()
-    private var connection: NSMenuItem!
-    private var masterItem: NSMenuItem!
-    private var monitorItem: NSMenuItem!
-    private var grokItem: NSMenuItem!
-    private var grokFormsItem: NSMenuItem!
+    private var statusItem: NSMenuItem!
     private var pendingItem: NSMenuItem!
-    private var sourcesItem: NSMenuItem!
-    private var remoteItem: NSMenuItem!
-    private var audioItem: NSMenuItem!
-    private var demoItem: NSMenuItem!
-    private var configItem: NSMenuItem!
-    private var checkItem: NSMenuItem!
-    private var gatedItems = [NSMenuItem]()
+    private var settingsItem: NSMenuItem!
+    private let model: CapsuleSettingsModel
+    /// 開啟偏好設定的「任務膠囊」分頁，由 AppDelegate 接上。
+    var openSettings: () -> Void = {}
     private var grokStatus = ""
     private var grokEnabled = false
     private var active = false
@@ -47,7 +40,9 @@ final class CapsuleController: NSObject, NSMenuDelegate {
 
     @MainActor init(state: AppState?) {
         self.state = state
+        self.model = state?.capsuleSettings ?? CapsuleSettingsModel()
         super.init()
+        bindModel()
         buildMenu()
         presenter.intent = { [weak self] in self?.act($0) }
         service.available = { [weak self] in self?.active == true && self?.awake == true && consoleUnlocked() }
@@ -67,7 +62,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         }
         grok.status = { [weak self] in
             self?.grokStatus = $0
-            self?.grokItem.title = "Grok Bot · " + $0
+            self?.model.grokStatus = $0
         }
         service.status = { [weak self] in self?.serviceChanged($0) }
         signals.changed = { [weak self] in
@@ -170,7 +165,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
             name:NSApplication.didChangeScreenParametersNotification,object:nil)
     }
 
-    // MARK: - 選單
+    // MARK: - 選單（精簡：狀態、待處理、開啟設定）
 
     private func buildMenu() {
         root.title = L("任務膠囊", "任务胶囊", "Task Capsule")
@@ -178,252 +173,252 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         root.submenu = menu
         menu.autoenablesItems = false
         menu.delegate = self
-        func item(_ label:String,_ selector:Selector?) -> NSMenuItem {
-            let mi = menu.addItem(withTitle:label,action:selector,keyEquivalent:"")
-            mi.target = self
-            return mi
-        }
-        masterItem = item("",#selector(toggleMaster))
-        connection = item("",#selector(reconnect))
-        menu.addItem(.separator())
-        monitorItem = item("唯讀監看四個平台的新事件",#selector(toggle))
-        monitorItem.toolTip = "Codex、Claude Code、DeepSeek Harness 與 Antigravity 的本機紀錄。每次啟動預設關閉。"
-        grokItem = item("Grok Bot · 唯讀任務提醒",#selector(toggleGrok))
-        grokItem.toolTip = "唯讀檢查 Bot 清單、任務狀態與可見問卷控制項，需要輔助使用授權。"
-        grokFormsItem = item("Grok Bot · 膠囊作答與原生對話",#selector(toggleGrokForms))
-        grokFormsItem.toolTip = "只在你點選後讀取當前問卷或開啟 Grok 聊天窗。提交前逐步核對，不操作權限。"
-        pendingItem = item("待處理清單",nil)
-        pendingItem.submenu = NSMenu(title:"待處理清單")
+        statusItem = menu.addItem(withTitle:"",action:nil,keyEquivalent:"")
+        statusItem.isEnabled = false
+        pendingItem = menu.addItem(withTitle:"",action:nil,keyEquivalent:"")
+        pendingItem.submenu = NSMenu()
+        pendingItem.submenu?.autoenablesItems = false
         pendingItem.submenu?.delegate = self
-        sourcesItem = item("來源狀態",nil)
-        sourcesItem.submenu = NSMenu(title:"來源狀態")
-        sourcesItem.submenu?.delegate = self
-        remoteItem = item("遠端桌面",nil)
-        remoteItem.image = NSImage(systemSymbolName:"display.2",accessibilityDescription:nil)
-        let desktop = NSMenu(title:"遠端桌面")
-        desktop.delegate = self
-        remoteItem.submenu = desktop
-        audioItem = item("提示音",nil)
-        audioItem.image = NSImage(systemSymbolName:"speaker.wave.2",accessibilityDescription:nil)
-        audioItem.submenu = sounds.menu()
         menu.addItem(.separator())
-        demoItem = item("示範",nil)
-        let demos = NSMenu(title:"示範")
-        demos.autoenablesItems = false
-        for (label,selector) in [("任務完成",#selector(sampleDone)),("單題",#selector(sampleSingle)),("多題",#selector(sampleMulti)),
-                                 ("Grok Bot 問卷",#selector(sampleGrok)),("拒絕審批",#selector(sampleApproval))] {
-            demos.addItem(withTitle:"示範 · "+label,action:selector,keyEquivalent:"").target = self
-        }
-        demoItem.submenu = demos
-        menu.addItem(.separator())
-        configItem = item("產生接入設定片段…",#selector(generateConfig))
-        configItem.toolTip = "依目前安裝路徑產生九份 MCP／Hook 範本，並唯讀檢查舊版路徑。不會修改任何客戶端設定。"
-        checkItem = item("檢查本機接收器",#selector(checkReceiver))
-        _ = item("使用說明",#selector(help))
-        gatedItems = [connection,monitorItem,grokItem,grokFormsItem,pendingItem,sourcesItem,remoteItem,audioItem,demoItem,checkItem]
+        settingsItem = menu.addItem(withTitle:L("任務膠囊設定…", "任务胶囊设置…", "Task Capsule Settings…"),
+                                    action:#selector(showSettings),keyEquivalent:"")
+        settingsItem.target = self
     }
 
     private func refreshMenu() {
-        masterItem.title = L("啟用任務膠囊", "启用任务胶囊", "Enable Task Capsule")
-        masterItem.state = active ? .on : .off
-        masterItem.toolTip = "關閉後停止接收器、監看、面板與提示音，用量監視照常運作。"
-        for mi in gatedItems { mi.isHidden = !active }
-        guard active else { return }
-        if online {
-            connection.title = "本機接收器已就緒"
-        } else if service.occupied {
-            connection.title = "通道正由另一個膠囊使用 · 按此重試"
-        } else {
-            connection.title = "接收器離線 · 按此重試"
-        }
-        connection.isEnabled = !online
-        monitorItem.isEnabled = online
-        monitorItem.state = monitoring ? .on : .off
-        grokItem.state = grokEnabled ? .on : .off
-        grokFormsItem.state = grok.native ? .on : .off
+        syncModel()
+        statusItem.title = statusText
         let pending = inbox.cards.filter { $0.event.kind != .done }.count
-        pendingItem.title = pending > 0 ? "待處理清單（\(pending)）" : "待處理清單"
+        pendingItem.title = L("待處理（\(pending)）", "待处理（\(pending)）", "Pending (\(pending))")
+        pendingItem.isHidden = !active || pending == 0
+    }
+
+    private var statusText: String {
+        guard active else { return L("未啟用", "未启用", "Off") }
+        if online { return monitoring ? L("接收器就緒 · 監看中", "接收器就绪 · 监看中", "Receiver ready · Watching")
+                                      : L("接收器就緒", "接收器就绪", "Receiver ready") }
+        if service.occupied { return L("通道正由另一個膠囊使用", "通道正由另一个胶囊使用", "Channel used by another capsule") }
+        return L("接收器離線", "接收器离线", "Receiver offline")
     }
 
     func menuWillOpen(_ menu: NSMenu) {
         if menu === self.menu { refreshMenu() }
     }
 
-    // Refresh the available displays, the queue and source states when a submenu opens.
     func menuNeedsUpdate(_ menu:NSMenu) {
         if menu === self.menu { refreshMenu(); return }
-        if menu === pendingItem.submenu { pendingMenu(menu); return }
-        if menu === sourcesItem.submenu { sourcesMenu(menu); return }
-        guard menu === remoteItem.submenu else { return }
-        let screens = NSScreen.screens
-        presenter.reconcileDisplays(screens)
-        menu.removeAllItems()
-        let share = menu.addItem(withTitle:"允許擷取膠囊與問卷",action:#selector(toggleRemoteDesktop),keyEquivalent:"")
-        share.target=self
-        share.state=presenter.remoteDesktop ? .on : .off
-        share.toolTip="只限本次啟動。螢幕分享及錄影可能顯示問題和草稿。關閉也無法保證防止擷取。"
-        menu.addItem(.separator())
-        func choice(_ name:String,_ id:NSNumber?) {
-            let item=menu.addItem(withTitle:name,action:#selector(chooseDisplay(_:)),keyEquivalent:"")
-            item.target=self
-            item.representedObject=id
-            item.state=presenter.pinnedDisplay == id ? .on : .off
-        }
-        choice("跟隨滑鼠所在螢幕",nil)
-        for (i,screen) in screens.enumerated() {
-            guard let id=screen.islandDisplayID else { continue }
-            let type = CGDisplayIsBuiltin(id.uint32Value) != 0 ? "內建" : "外接"
-            choice("螢幕 \(i+1) · \(type) · \(Int(screen.frame.width)) × \(Int(screen.frame.height))",id)
-        }
+        if menu === pendingItem.submenu { pendingMenu(menu) }
     }
 
     private func pendingMenu(_ menu: NSMenu) {
         menu.removeAllItems()
-        let show = menu.addItem(withTitle:"顯示待裁定項目",action:#selector(reshow),keyEquivalent:"")
+        let show = menu.addItem(withTitle:L("顯示目前項目", "显示当前项目", "Show Current Item"),action:#selector(reshow),keyEquivalent:"")
         show.target = self
-        let cards = inbox.cards.filter { $0.event.kind != .done }
         menu.addItem(.separator())
-        if cards.isEmpty {
-            menu.addItem(withTitle:"目前沒有待處理項目",action:nil,keyEquivalent:"").isEnabled = false
-            return
-        }
-        for (i,card) in cards.enumerated() {
-            let e = card.event
-            let kind: String
-            switch e.kind {
-            case .ask: kind = "等待作答"
-            case .approval: kind = "權限裁定"
-            case .notice: kind = "請回原程式"
-            case .done: kind = "完成"
-            }
-            let label = (i == 0 && inbox.first === card ? "▸ " : "") + "\(e.provider.title) · \(kind) · " +
-                (e.demo ? "本機示範" : "會話 "+e.session) + (card.busy ? " · 等待確認" : "")
-            let mi = menu.addItem(withTitle:label,action:#selector(focusPending(_:)),keyEquivalent:"")
+        for item in pendingItems() {
+            let mi = menu.addItem(withTitle:(item.front ? "▸ " : "")+item.title,action:#selector(focusPendingItem(_:)),keyEquivalent:"")
             mi.target = self
-            mi.representedObject = e.id
+            mi.representedObject = item.id
             mi.isEnabled = !(inbox.first?.busy ?? false) && !withdrawing
         }
     }
 
-    private func sourcesMenu(_ menu: NSMenu) {
-        menu.removeAllItems()
+    @objc private func showSettings() { openSettings() }
+    @objc private func focusPendingItem(_ item:NSMenuItem) {
+        if let id = item.representedObject as? String { focusPending(id) }
+    }
+
+    // MARK: - 偏好設定頁
+
+    private func bindModel() {
+        let m = model
+        m.refresh = { [weak self] in self?.refreshAll() }
+        m.reconnect = { [weak self] in self?.reconnect() }
+        m.checkReceiver = { [weak self] in self?.checkReceiver() }
+        m.setMonitoring = { [weak self] in self?.setMonitoring($0) }
+        m.setGrokReminders = { [weak self] in self?.setGrokReminders($0) }
+        m.setGrokForms = { [weak self] in self?.setGrokForms($0) }
+        m.setRemoteCapture = { [weak self] on in
+            guard let self, self.active else { return }
+            self.presenter.remoteDesktop = on
+            self.syncModel()
+        }
+        m.chooseDisplay = { [weak self] in self?.chooseDisplay($0) }
+        m.setSoundsEnabled = { [weak self] in self?.sounds.enabled = $0; self?.syncSounds() }
+        m.setCue = { [weak self] raw,on in
+            guard let cue = IslandCue(rawValue:raw) else { return }
+            self?.sounds.setEnabled(cue,on); self?.syncSounds()
+        }
+        m.setVolume = { [weak self] in self?.sounds.levelIndex = $0; self?.syncSounds() }
+        m.preview = { [weak self] raw in if let cue = IslandCue(rawValue:raw) { self?.sounds.audition(cue) } }
+        m.showDemo = { [weak self] demo in
+            guard let self else { return }
+            switch demo {
+            case .done: self.add(.sample(.done,.codex))
+            case .single: self.add(.sample(.ask,.antigravity,single:true))
+            case .multi: self.add(.sample(.ask))
+            case .grok: self.add(.sample(.ask,.grok))
+            case .approval: self.add(.sample(.approval,.claude))
+            }
+        }
+        m.focusPending = { [weak self] in self?.focusPending($0) }
+        m.showPending = { [weak self] in self?.reshow() }
+        m.generateConfig = { [weak self] in self?.generateConfig() }
+        m.openGuide = { [weak self] in self?.help() }
+        m.channelPath = "~/Library/Caches/\(CapsuleRuntime.channel)"
+        m.volumeLevels = [L("輕柔", "轻柔", "Soft"), L("標準", "标准", "Normal"), L("清晰", "清晰", "Clear")]
+        syncSounds()
+    }
+
+    /// 偏好設定頁打開時：重新整理螢幕、來源與授權狀態。
+    private func refreshAll() {
+        presenter.reconcileDisplays(NSScreen.screens)
+        var displays = [CapsuleSettingsModel.Display(id:nil,name:L("跟隨滑鼠所在螢幕", "跟随鼠标所在屏幕", "Follow the pointer"))]
+        for (i,screen) in NSScreen.screens.enumerated() {
+            guard let id = screen.islandDisplayID else { continue }
+            let type = CGDisplayIsBuiltin(id.uint32Value) != 0 ? L("內建", "内建", "Built-in") : L("外接", "外接", "External")
+            displays.append(.init(id:id.uint32Value,name:"\(L("螢幕", "屏幕", "Display")) \(i+1) · \(type) · \(Int(screen.frame.width)) × \(Int(screen.frame.height))"))
+        }
+        model.displays = displays
         let home = FileManager.default.homeDirectoryForCurrentUser
         let roots: [(Service,String)] = [(.codex,".codex/sessions"),(.claude,".claude/projects"),
                                          (.deepseek,".dsh/sessions"),(.antigravity,".gemini/antigravity/conversations")]
-        for (service,path) in roots {
+        model.sources = roots.map { service,path in
             var isDir: ObjCBool = false
             let present = FileManager.default.fileExists(atPath:home.appendingPathComponent(path).path,isDirectory:&isDir) && isDir.boolValue
             let running = !NSRunningApplication.runningApplications(withBundleIdentifier:service.bundleID).isEmpty
-            let watch = !present ? "未找到本機紀錄" : (monitoring && online ? "唯讀監看中" : "監看未啟用")
-            menu.addItem(withTitle:"\(service.title) · \(watch) · \(running ? "程式執行中" : "程式未執行")",action:nil,keyEquivalent:"").isEnabled = false
+            let watch = !present ? L("未找到本機紀錄", "未找到本地记录", "No local history")
+                : (monitoring && online ? L("唯讀監看中", "只读监看中", "Watching read-only") : L("監看未啟用", "监看未启用", "Not watching"))
+            let app = running ? L("程式執行中", "程序运行中", "App running") : L("程式未執行", "程序未运行", "App not running")
+            return .init(id:service.rawValue,title:service.title,detail:"\(watch) · \(app)",ok:present)
         }
-        let grokState = grokEnabled ? (grokStatus.isEmpty ? "等待任務列表" : grokStatus) : "未啟用"
-        menu.addItem(withTitle:"Grok Bot · \(grokState) · 輔助使用\(AXIsProcessTrusted() ? "已授權" : "未授權")",action:nil,keyEquivalent:"").isEnabled = false
-        menu.addItem(.separator())
-        menu.addItem(withTitle:"通道：~/Library/Caches/\(CapsuleRuntime.channel)",action:nil,keyEquivalent:"").isEnabled = false
-        menu.addItem(withTitle:"可提交問卷需 aq_ask、相容 Hook 或 Grok 原生表單；唯讀紀錄只提醒。",action:nil,keyEquivalent:"").isEnabled = false
+        syncModel()
     }
 
-    @MainActor @objc private func toggleMaster() {
-        guard var settings = state?.settings else { setActive(!active); return }
-        settings.taskCapsuleEnabled.toggle()
-        state?.settings = settings
-        state?.saveSettings()
+    private func syncModel() {
+        let m = model
+        m.receiver = !active ? .disabled : (online ? .ready : (service.occupied ? .occupied : .offline))
+        m.monitoring = monitoring
+        m.grokReminders = grokEnabled
+        m.grokForms = grok.native
+        m.grokStatus = grokStatus
+        m.accessibilityGranted = AXIsProcessTrusted()
+        m.remoteCapture = presenter.remoteDesktop
+        m.pinnedDisplay = presenter.pinnedDisplay?.uint32Value
+        m.pending = pendingItems()
     }
-    @objc private func focusPending(_ item:NSMenuItem) {
-        guard active, awake, !withdrawing, let id = item.representedObject as? String,
-              inbox.first?.busy != true, !mode.isResult else { return }
+
+    private func syncSounds() {
+        model.soundsEnabled = sounds.enabled
+        model.cues = IslandCue.allCases.map { .init(id:$0.rawValue,label:Self.cueLabel($0),enabled:sounds.isEnabled($0)) }
+        model.volumeLevel = sounds.levelIndex
+    }
+
+    static func cueLabel(_ cue:IslandCue) -> String {
+        switch cue {
+        case .done: return L("任務完成", "任务完成", "Task done")
+        case .review: return L("需要審核", "需要审核", "Needs review")
+        case .question: return L("等待作答", "等待作答", "Waiting for answers")
+        case .submitted: return L("已提交", "已提交", "Submitted")
+        }
+    }
+
+    private func pendingItems() -> [CapsuleSettingsModel.Pending] {
+        inbox.cards.filter { $0.event.kind != .done }.map { card in
+            let e = card.event
+            let kind: String
+            switch e.kind {
+            case .ask: kind = L("等待作答", "等待作答", "Waiting for answers")
+            case .approval: kind = L("權限裁定", "权限裁定", "Permission decision")
+            case .notice: kind = L("請回原程式", "请回原程序", "Return to the app")
+            case .done: kind = L("完成", "完成", "Done")
+            }
+            let where_ = e.demo ? L("本機示範", "本地示范", "Local demo") : L("會話", "会话", "Session")+" "+e.session
+            let busy = card.busy ? " · "+L("等待確認", "等待确认", "Confirming") : ""
+            return .init(id:e.id,title:"\(e.provider.title) · \(kind) · \(where_)\(busy)",front:inbox.first === card)
+        }
+    }
+
+    private func focusPending(_ id:String) {
+        guard active, awake, !withdrawing, inbox.first?.busy != true, !mode.isResult else { return }
         guard inbox.bringToFront(id) else { return }
         showNext()
     }
-    @objc private func toggleRemoteDesktop() {
+    private func chooseDisplay(_ raw:UInt32?) {
         guard active, awake, !hidden, consoleUnlocked() else { return }
-        presenter.remoteDesktop.toggle()
-    }
-    @objc private func chooseDisplay(_ item:NSMenuItem) {
-        guard active, awake, !hidden, consoleUnlocked() else { return }
-        let id = item.representedObject as? NSNumber
+        let id = raw.map { NSNumber(value:$0) }
         guard id == nil || NSScreen.screens.contains(where: { $0.islandDisplayID == id }) else { return }
         presenter.pinnedDisplay = id
         if !withdrawing, let card=inbox.first { presenter.present(card,mode,animate:false,relocate:true) }
+        syncModel()
     }
-    @objc private func sampleDone() { add(.sample(.done,.codex)) }
-    @objc private func sampleSingle() { add(.sample(.ask,.antigravity,single:true)) }
-    @objc private func sampleMulti() { add(.sample(.ask)) }
-    @objc private func sampleGrok() { add(.sample(.ask,.grok)) }
-    @objc private func sampleApproval() { add(.sample(.approval,.claude)) }
-    @objc private func help() {
+    private func help() {
         if let url = Bundle.main.url(forResource:"CapsuleGuide",withExtension:"md",subdirectory:"Capsule") {
             NSWorkspace.shared.open(url)
         }
     }
-    @objc private func generateConfig() {
+    private func generateConfig() {
         do {
             let folder = try IslandConfig.generate()
+            model.configMessage = L("已產生於 ", "已生成于 ", "Created in ")+folder.path
             NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("README.md")])
         } catch {
-            let alert = NSAlert()
-            alert.messageText = "設定片段建立失敗"
-            alert.informativeText = "請檢查 ~/Library/Application Support 的資料夾權限。"
-            alert.runModal()
+            model.configMessage = L("建立失敗，請檢查 ~/Library/Application Support 的資料夾權限。", "创建失败，请检查 ~/Library/Application Support 的文件夹权限。", "Could not create the files. Check permissions of ~/Library/Application Support.")
         }
     }
-    @objc private func checkReceiver() {
-        guard let exe = Bundle.main.executableURL else { return }
+    private func checkReceiver() {
+        guard let exe = Bundle.main.executableURL, !model.checkingReceiver else { return }
         let task = Process()
         task.executableURL = exe
         task.arguments = ["--check-receiver"]
-        let pipe = Pipe()
-        task.standardOutput = pipe
+        task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
-        checkItem.isEnabled = false
-        checkItem.title = "正在檢查本機接收器…"
+        model.checkingReceiver = true
+        model.receiverCheck = nil
         task.terminationHandler = { [weak self] p in
             let ok = p.terminationStatus == 0
             DispatchQueue.main.async {
-                self?.checkItem.isEnabled = true
-                self?.checkItem.title = ok ? "檢查本機接收器 · 隔離自檢通過" : "檢查本機接收器 · 自檢失敗"
+                self?.model.checkingReceiver = false
+                self?.model.receiverCheck = ok ? L("隔離自檢通過", "隔离自检通过", "Isolated self-check passed")
+                                               : L("自檢失敗", "自检失败", "Self-check failed")
             }
         }
         do { try task.run() } catch {
-            checkItem.isEnabled = true
-            checkItem.title = "檢查本機接收器 · 無法啟動"
+            model.checkingReceiver = false
+            model.receiverCheck = L("無法啟動自檢", "无法启动自检", "Could not start the self-check")
         }
     }
-    @objc private func reconnect() { if active && !online { service.start() } }
-    @objc private func toggle() {
-        guard active, online else { return }
-        monitoring.toggle()
-        monitorItem.state = monitoring ? .on : .off
+    private func reconnect() { if active && !online { service.start() } }
+    private func setMonitoring(_ on:Bool) {
+        guard active, online, on != monitoring else { syncModel(); return }
+        monitoring = on
         syncMonitoring()
+        refreshAll()
     }
-    @objc private func toggleGrok() {
-        guard active else { return }
-        if grok.native {
+    private func setGrokReminders(_ on:Bool) {
+        guard active, on != grokEnabled else { syncModel(); return }
+        if !on && grok.native {
             grok.native = false
-            grokFormsItem.state = .off
             cancelGrokAction()
             grok.stop()
         }
-        grokEnabled.toggle()
-        grokItem.state = grokEnabled ? .on : .off
-        grokItem.title = grokEnabled ? "Grok Bot · 等待任務列表" : "Grok Bot · 唯讀任務提醒"
-        if !grokEnabled { grokStatus = "" }
-        if grokEnabled && awake && consoleUnlocked() { GrokMonitor.requestAccess() }
+        grokEnabled = on
+        if !on { grokStatus = "" }
+        if on && awake && consoleUnlocked() { GrokMonitor.requestAccess() }
         syncMonitoring()
+        syncModel()
     }
-    @objc private func toggleGrokForms() {
-        guard active else { return }
+    private func setGrokForms(_ on:Bool) {
+        guard active, on != grok.native else { syncModel(); return }
         cancelGrokAction()
         grok.stop()
-        grok.native.toggle()
-        grokFormsItem.state = grok.native ? .on : .off
-        if grok.native && !grokEnabled {
+        grok.native = on
+        if on && !grokEnabled {
             grokEnabled = true
-            grokItem.state = .on
             if awake && consoleUnlocked() { GrokMonitor.requestAccess() }
         }
         syncMonitoring()
+        syncModel()
     }
     private func syncMonitoring() {
         guard active else { return }
@@ -533,6 +528,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         if inbox.first !== old && !withdrawing { showNext() }
     }
     private func showNext() {
+        defer { model.pending = pendingItems() }
         updateTimer()
         deadline=nil; mode = .pill
         guard active, awake, let card=inbox.first else { presenter.hide(); return }
@@ -633,6 +629,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         else if !service.send(payload) { complete(card.event.id,"uncertain") }
     }
     private func complete(_ id:String,_ state:String) {
+        defer { model.pending = pendingItems() }
         grokPages[id] = nil
         guard let card=inbox.first else { return }
         guard !withdrawing, id==card.event.id else {

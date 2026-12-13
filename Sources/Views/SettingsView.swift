@@ -6,6 +6,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case deepseek
     case traffic
+    case capsule
     case update
     case sources
 
@@ -15,8 +16,9 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .general: return 0
         case .deepseek: return 1
         case .traffic: return 2
-        case .update: return 3
-        case .sources: return 4
+        case .capsule: return 3
+        case .update: return 4
+        case .sources: return 5
         }
     }
     var label: String {
@@ -24,6 +26,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .general: return L("一般與授權", "常规与授权", "General")
         case .deepseek: return "DeepSeek"
         case .traffic: return L("流量連結", "流量链接", "Traffic")
+        case .capsule: return L("任務膠囊", "任务胶囊", "Task Capsule")
         case .update: return L("版本更新", "版本更新", "Updates")
         case .sources: return L("資料來源", "数据来源", "Sources")
         }
@@ -106,7 +109,9 @@ struct SettingsView: View {
                         Text(tab.label)
                             .font(.system(size: 12.5, weight: active ? .semibold : .medium))
                             .foregroundColor(active ? .white : HUDTheme.textSecondary)
-                            .padding(.horizontal, 14)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 11)
                             .padding(.vertical, 7)
                             .background {
                                 if active {
@@ -187,6 +192,8 @@ struct SettingsView: View {
                 deepSeekTab
             case .traffic:
                 trafficTab
+            case .capsule:
+                CapsuleSettingsTab(state: state, model: state.capsuleSettings)
             case .update:
                 updateTab
             case .sources:
@@ -487,37 +494,6 @@ struct SettingsView: View {
                     .padding(.trailing, 12)
                 }
                 .toggleStyle(.switch)
-            }
-
-            settingsCard(title: L("任務膠囊", "任务胶囊", "Task Capsule")) {
-                Toggle(isOn: Binding(
-                    get: { state.settings.taskCapsuleEnabled },
-                    set: { newVal in
-                        state.settings.taskCapsuleEnabled = newVal
-                        state.saveSettings()
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("啟用任務膠囊（完成提醒、問卷與單次拒絕）", "启用任务胶囊（完成提醒、问卷与单次拒绝）", "Enable Task Capsule (completions, questions, one-time denial)"))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundColor(HUDTheme.textPrimary)
-                        Text(L("關閉時停止本機接收器、監看、面板與提示音，用量監視照常運作。監看、Grok Bot 與遠端桌面擷取每次啟動預設關閉，請從選單列「任務膠囊」開啟。", "关闭时停止本地接收器、监看、面板与提示音，用量监视照常运作。监看、Grok Bot 与远程桌面截取每次启动默认关闭，请从菜单栏「任务胶囊」开启。", "Turning it off stops the local receiver, watchers, panel and sounds; usage monitoring keeps running. Watching, Grok Bot and capture permission reset to off on every launch — use the menu bar “Task Capsule” submenu."))
-                            .font(.system(size: 11))
-                            .foregroundColor(HUDTheme.textMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, 12)
-                }
-                .toggleStyle(.switch)
-
-                Divider().background(HUDTheme.subtleDivider)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    bullet(L("唯讀解析 Codex、Claude Code、DeepSeek Harness 與 Antigravity 的本機紀錄；Antigravity 只分析私有暫存副本。只讀到歷史時僅提醒並提供回原程式入口。", "只读解析 Codex、Claude Code、DeepSeek Harness 与 Antigravity 的本地记录；Antigravity 只分析私有临时副本。只读到历史时仅提醒并提供回原程序入口。", "Reads local Codex, Claude Code, DeepSeek Harness and Antigravity logs read-only (Antigravity via a private temporary copy). History alone only reminds you and offers a way back to the app."))
-                    bullet(L("可提交的問卷只來自本機 aq_ask、相容 Hook 或 Grok 原生表單；一般權限只能單次拒絕或回原程式，不會自動核准。", "可提交的问卷只来自本地 aq_ask、兼容 Hook 或 Grok 原生表单；一般权限只能单次拒绝或回原程序，不会自动批准。", "Submittable questions only come from local aq_ask, compatible Hooks or Grok native forms. Permissions can only be denied once or handed back — never auto-approved."))
-                    bullet(L("不使用官方 Remote Control 或雲端硬碟，不讀取憑據，不上傳對話；通道限本機同一使用者。", "不使用官方 Remote Control 或云端硬盘，不读取凭据，不上传对话；通道限本地同一用户。", "No vendor Remote Control or cloud drive, no credentials, no uploads; the channel is local to your user account."))
-                }
             }
 
             settingsCard(title: L("桌面互動說明", "桌面交互说明", "Desktop Tips")) {
@@ -1433,11 +1409,30 @@ struct SettingsView: View {
     }
 
     private func settingsCard<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        SettingsCard(title: title, content: content)
+    }
+
+    private func bullet(_ text: String) -> some View {
+        SettingsBullet(text: text)
+    }
+}
+
+/// 偏好設定各分頁共用的卡片樣式。
+struct SettingsCard<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(HUDTheme.textPrimary)
-            content()
+            content
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1445,8 +1440,12 @@ struct SettingsView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(HUDTheme.hairlineBorder, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
+}
 
-    private func bullet(_ text: String) -> some View {
+struct SettingsBullet: View {
+    let text: String
+
+    var body: some View {
         HStack(alignment: .top, spacing: 7) {
             Text("•").foregroundColor(HUDTheme.textMuted)
             Text(text)

@@ -38,6 +38,8 @@ final class AppState: ObservableObject {
     @Published var isRefreshing: Bool = false
     @Published var lastRefreshAt: Date?
     @Published var requestedSettingsTab: SettingsTab? = nil
+    /// 任務膠囊偏好設定頁的狀態，由 CapsuleController 填入。
+    let capsuleSettings = CapsuleSettingsModel()
 
     // 各家資料快照
     @Published private(set) var usage = UsageAnalytics()

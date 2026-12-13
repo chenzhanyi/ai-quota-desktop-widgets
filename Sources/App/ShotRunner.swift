@@ -16,6 +16,24 @@ enum ShotRunner {
         var actions: [String] = []
     }
 
+    /// 截圖模式沒有執行中的膠囊，填入合成狀態以呈現「任務膠囊」設定頁。
+    static func seedCapsuleSettings(_ m: CapsuleSettingsModel) {
+        m.receiver = .ready
+        m.channelPath = "~/Library/Caches/AIQuota-Island"
+        m.sources = [
+            .init(id: "codex", title: "Codex", detail: L("監看未啟用 · 程式未執行", "监看未启用 · 程序未运行", "Not watching · App not running"), ok: true),
+            .init(id: "claude", title: "Claude Code", detail: L("監看未啟用 · 程式執行中", "监看未启用 · 程序运行中", "Not watching · App running"), ok: true),
+            .init(id: "deepseek", title: "DeepSeek Harness", detail: L("監看未啟用 · 程式未執行", "监看未启用 · 程序未运行", "Not watching · App not running"), ok: true),
+            .init(id: "antigravity", title: "Antigravity", detail: L("未找到本機紀錄 · 程式未執行", "未找到本地记录 · 程序未运行", "No local history · App not running"), ok: false),
+        ]
+        m.displays = [.init(id: nil, name: L("跟隨滑鼠所在螢幕", "跟随鼠标所在屏幕", "Follow the pointer"))]
+        m.cues = [("done", L("任務完成", "任务完成", "Task done")), ("review", L("需要審核", "需要审核", "Needs review")),
+                  ("question", L("等待作答", "等待作答", "Waiting for answers")), ("submitted", L("已提交", "已提交", "Submitted"))]
+            .map { .init(id: $0.0, label: $0.1, enabled: true) }
+        m.volumeLevels = [L("輕柔", "轻柔", "Soft"), L("標準", "标准", "Normal"), L("清晰", "清晰", "Clear")]
+        m.pending = [.init(id: "demo", title: "Claude · " + L("等待作答", "等待作答", "Waiting for answers") + " · " + L("本機示範", "本地示范", "Local demo"), front: true)]
+    }
+
     static func parse(_ raw: String) -> Options {
         var opts = Options()
         let tokens = raw.split(whereSeparator: { $0.isWhitespace }).map(String.init)
@@ -261,6 +279,7 @@ enum ShotRunner {
             )
         } else if let setSpec = opts.settingsSpec {
             let tab = SettingsTab(rawValue: setSpec) ?? .general
+            if tab == .capsule { seedCapsuleSettings(state.capsuleSettings) }
             image = renderAutoSizedSwiftUIView(
                 FakeWallpaperFrame(padding: 24) {
                     SettingsView(state: state, onEnterEditMode: {}, onOpenGallery: {}, selectedTab: tab)

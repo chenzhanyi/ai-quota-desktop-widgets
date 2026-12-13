@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let capsule = CapsuleController(state: appState)
         self.capsule = capsule
         coord.statusMenuExtension = { [weak capsule] in capsule?.menuItem }
+        capsule.openSettings = { [weak coord] in MainActor.assumeIsolated { coord?.openSettings(tab: .capsule) } }
         if CommandLine.arguments.contains("--demo") { capsule.showDemoOnLaunch() }
         coord.startLiveDesktop()
     }

@@ -135,6 +135,27 @@ final class IslandSounds: NSObject {
         output.stop()
     }
 
+    // MARK: - 偏好設定頁使用的狀態與操作（與選單共用同一組偏好鍵）
+
+    var enabled: Bool {
+        get { defaults.bool(forKey:master) }
+        set { defaults.set(newValue,forKey:master); if !newValue { silence() } }
+    }
+    var levelIndex: Int {
+        get { defaults.integer(forKey:level) }
+        set { if levels.indices.contains(newValue) { defaults.set(newValue,forKey:level) } }
+    }
+    func isEnabled(_ cue:IslandCue) -> Bool { defaults.bool(forKey:key(cue)) }
+    func setEnabled(_ cue:IslandCue,_ on:Bool) {
+        defaults.set(on,forKey:key(cue))
+        if !on { silence() }
+    }
+    /// 試聽：總開關關閉或目前不允許發聲（鎖屏、膠囊停用）時不播放。
+    func audition(_ cue:IslandCue) {
+        guard available(),defaults.bool(forKey:master) else { return }
+        play(cue)
+    }
+
     func menu() -> NSMenu {
         let menu=NSMenu(title:"提示音")
         menu.autoenablesItems=false
@@ -184,8 +205,7 @@ final class IslandSounds: NSObject {
         update(menu)
     }
     @objc private func preview(_ item:NSMenuItem) {
-        guard available(),defaults.bool(forKey:master),let raw=item.representedObject as? String,
-              let cue=IslandCue(rawValue:raw) else { return }
-        play(cue)
+        guard let raw=item.representedObject as? String, let cue=IslandCue(rawValue:raw) else { return }
+        audition(cue)
     }
 }

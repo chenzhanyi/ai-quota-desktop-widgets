@@ -122,5 +122,24 @@ private final class Recorder: CueOutput {
         fresh.arrived(.sample(.notice))
         settle()
         check(sink.events == [.review,.question] && item(freshMenu,"任務完成").state == .off,"unmuting preserves individual choices")
+        // The Preferences tab uses the same keys as the menu.
+        let settingsAPI=engine()
+        check(!settingsAPI.isEnabled(.done) && settingsAPI.levelIndex==0 && settingsAPI.enabled,"settings API reads the saved choices")
+        settingsAPI.setEnabled(.done,true)
+        settingsAPI.levelIndex=2
+        let menuView=engine().menu()
+        check(item(menuView,"任務完成").state == .on && item(item(menuView,"音量").submenu!,"清晰").state == .on,"settings API changes persist")
+        let before=sink.events.count
+        settingsAPI.enabled=false
+        settingsAPI.audition(.review)
+        active=false
+        settingsAPI.enabled=true
+        settingsAPI.audition(.review)
+        check(sink.events.count==before,"settings preview stays silent when muted or unavailable")
+        active=true
+        settingsAPI.audition(.review)
+        check(sink.events.count==before+1 && sink.events.last == .review && sink.volume==1,"settings preview plays at the chosen volume")
+        settingsAPI.levelIndex=9
+        check(settingsAPI.levelIndex==2,"out-of-range volume is ignored")
     }
 }
