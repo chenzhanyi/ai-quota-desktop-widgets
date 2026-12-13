@@ -382,6 +382,19 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
                     self.pingTimer?.cancel()
                     self.pingTimer = nil
                     if !self.isShuttingDown && self.config.enabled {
+                        let statusCode = (task.response as? HTTPURLResponse)?.statusCode
+                        if statusCode == 401 || statusCode == 403 {
+                            self.clearSecrets()
+                            self.config.pairId = ""
+                            self.config.phonePublicKey = ""
+                            self.config.phoneName = ""
+                            self.symmetricKey = nil
+                            self.currentPairCode = nil
+                            self.saveConfig()
+                            self.lastError = L("中繼伺服器驗證失敗（HTTP \(statusCode ?? 401)），請確認伺服器資訊後重新配對。", "中继服务器验证失败（HTTP \(statusCode ?? 401)），请确认服务器信息后重新配对。", "Relay authentication failed (HTTP \(statusCode ?? 401)). Check server info and pair again.")
+                            self.setState(.unconfigured)
+                            return
+                        }
                         self.lastError = error.localizedDescription
                         self.setState(self.config.isPaired ? .pairedOffline : .waitingForPair)
                         self.scheduleReconnect()

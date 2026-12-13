@@ -88,6 +88,18 @@ private fun AIQuotaRemoteApp(initialUri: Uri?) {
     var pairingBusy by remember { mutableStateOf(false) }
     var pairError by remember { mutableStateOf<String?>(null) }
 
+    // Return to Server Info screen cleanly whenever auth/login fails, preserving last server URL
+    LaunchedEffect(uiState.authError, uiState.lastRelayUrl) {
+        if (uiState.profile == null) {
+            if (relayUrl.isBlank() && uiState.lastRelayUrl.isNotBlank()) {
+                relayUrl = uiState.lastRelayUrl
+            }
+            if (!uiState.authError.isNullOrBlank()) {
+                pairError = uiState.authError
+            }
+        }
+    }
+
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val raw = result.contents ?: return@rememberLauncherForActivityResult
@@ -144,7 +156,30 @@ private fun AIQuotaRemoteApp(initialUri: Uri?) {
             }
             if (uiState.profile != null) {
                 TextButton(onClick = { RemoteStateBus.onDisconnectAndUnpair?.invoke() }) {
-                    Text("解除", color = TextSecondary, fontSize = 12.sp)
+                    Text("更換伺服器", color = TextSecondary, fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (uiState.profile != null && !uiState.socketConnected && uiState.statusNote.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x22AE313A))
+                    .border(1.dp, Color(0x55E04F5F), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "連線失敗：${uiState.statusNote}",
+                    color = AmberAccent,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { RemoteStateBus.onDisconnectAndUnpair?.invoke() }) {
+                    Text("返回填寫伺服器", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

@@ -137,14 +137,25 @@ class RelayForegroundService : Service() {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                RemoteStateBus.update { it.copy(socketConnected = false, macOnline = false, statusNote = t.message ?: "連線中斷") }
+                val code = response?.code
+                if (code == 401 || code == 403) {
+                    clearLocalPairAndStop("伺服器驗證失敗（HTTP $code），請重新確認伺服器資訊並配對。")
+                    return
+                }
+                RemoteStateBus.update {
+                    it.copy(
+                        socketConnected = false,
+                        macOnline = false,
+                        statusNote = t.message ?: "無法連線至伺服器",
+                    )
+                }
                 scheduleReconnect()
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 RemoteStateBus.update { it.copy(socketConnected = false, macOnline = false) }
                 if (code == 4001) {
-                    clearLocalPairAndStop()
+                    clearLocalPairAndStop("配對已被撤銷或失效，請重新確認伺服器並配對。")
                 } else {
                     scheduleReconnect()
                 }
@@ -170,7 +181,7 @@ class RelayForegroundService : Service() {
                     nm.notify(LiveIslandNotifier.NOTIF_KEEPALIVE_ID, notifier.buildKeepaliveNotification(online, it.macName))
                 }
             }
-            "revoked" -> clearLocalPairAndStop()
+            "revoked" -> clearLocalPairAndStop("配對已在 Mac 端解除，請重新配對。")
             "envelope" -> {
                 val p = profile ?: return
                 val key = symmetricKey ?: return
@@ -268,11 +279,17 @@ class RelayForegroundService : Service() {
         clearLocalPairAndStop()
     }
 
-    private fun clearLocalPairAndStop() {
+    private fun clearLocalPairAndStop(errorMessage: String? = null) {
+        val prevUrl = profile?.relayUrl ?: RemoteStateBus.state.value.lastRelayUrl
         store.clear()
         profile = null
         symmetricKey = null
-        RemoteStateBus.update { RemoteUiState() }
+        RemoteStateBus.update {
+            RemoteUiState(
+                lastRelayUrl = prevUrl,
+                authError = errorMessage,
+            )
+        }
         stopSelf()
     }
 }

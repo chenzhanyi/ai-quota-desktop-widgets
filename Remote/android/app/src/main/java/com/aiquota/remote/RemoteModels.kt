@@ -78,12 +78,14 @@ data class PairedProfile(
 
 data class RemoteUiState(
     val profile: PairedProfile? = null,
+    val lastRelayUrl: String = "",
     val socketConnected: Boolean = false,
     val macOnline: Boolean = false,
     val macLocked: Boolean = false,
     val allowLockedReplies: Boolean = false,
     val tasks: List<RemoteTask> = emptyList(),
     val statusNote: String = "",
+    val authError: String? = null,
 )
 
 object RemoteStateBus {
