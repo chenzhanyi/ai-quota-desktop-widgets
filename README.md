@@ -103,6 +103,25 @@
 
 ---
 
+## 任務膠囊（v1.6.0 開發驗收版）
+
+從選單列 AI 額度圖示打開 **任務膠囊**。黑色膠囊會在目前螢幕上緣中央彈出、不搶焦點：任務完成約 3.5 秒後收起，待作答或待裁定保持置頂，直到處理、取消或過期。支援單題、多題、單選、複選、自由輸入與「其他」，推薦選項不預選；收合保留草稿，多個任務可在「待處理清單」切換。
+
+- **來源**：唯讀監看 Codex、Claude Code、DeepSeek Harness（v4 壓縮紀錄）與 Antigravity（私有暫存副本）的本機紀錄，以及 Grok Bot 任務列表（需輔助使用授權）。監看、Grok 與遠端桌面擷取每次啟動預設關閉。
+- **可提交的路徑**：本機 MCP 工具 `aq_ask`／`aq_done`、相容的 Claude `PreToolUse` 問卷 Hook、`PermissionRequest` 單次拒絕，以及 Grok Bot 原生問卷。只讀到歷史時只提醒並提供回原程式入口。一般權限永遠不會被自動核准。
+- **接入**：選「產生接入設定片段…」或執行 `"/Applications/AI 額度.app/Contents/MacOS/AIQuota" --config`，在 `~/Library/Application Support/AIQuota/capsule-config` 產生九份範本與遷移、回退說明。程式不會修改任何客戶端設定。
+- **安全**：本機 Unix socket 限同一使用者（資料夾 0700、socket 0600），請求綁定裝置、平台、會話、回合、請求與有效期；鎖屏、重放、逾時或桌面已處理都會停止提交。不使用官方 Remote Control 或雲端硬碟，不讀取憑據、不上傳對話。
+- **提示音**：任務完成、需要審核、等待作答、已提交四種音效，可個別開關、調整音量與試聽，不改系統音量。
+
+開發驗收版可與正式版並存：
+
+```bash
+AIQUOTA_VARIANT=dev ./build.sh
+open "build/AI 額度 Dev.app"
+```
+
+---
+
 ## 安裝方式
 
 ### 方式一：DMG 直接安裝（推薦）
@@ -156,7 +175,7 @@ App 內建 **「偏好設定 → 資料從哪來」** 完整列出每項來源�
 ## 開發者測試與截圖自檢
 
 ```bash
-# 一鍵執行全部單元與回歸測試（含 build.sh 語法檢查、Claude Ready、Grok Bot、DeepSeek Harness 與回歸套件）
+# 一鍵執行全部單元與回歸測試（含 build.sh 語法檢查、Claude Ready、Grok Bot、DeepSeek Harness、回歸套件與任務膠囊）
 ./test.sh
 
 # 離屏截圖自檢（支援 lang=zh-Hant|zh-Hans|en，不影響真實桌面與個人設定）

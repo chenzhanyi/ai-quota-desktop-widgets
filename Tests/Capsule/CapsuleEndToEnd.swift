@@ -256,6 +256,7 @@ private final class Child {
         // TEST: read-only history for four platforms (synthetic files, incremental, no replay).
         historyChecks()
         configChecks(exe)
+        settingsChecks()
 
         service.stop()
         check(!FileManager.default.fileExists(atPath: folder + "/events.sock"), "停止接收器後移除 socket")
@@ -325,6 +326,22 @@ private final class Child {
         let base = ag.lastPathComponent
         check(names.isSubset(of: [base, base + "-wal", base + "-shm"]) && names.contains(base),
               "Antigravity 只分析私有暫存副本，原資料夾未新增檔案")
+    }
+
+    static func settingsChecks() {
+        // v1.5.7 settings (no capsule key) upgrade with the capsule on; the older app ignores the new key on rollback.
+        let legacy = Data(#"{"language":"zh-Hant","refreshIntervalSeconds":120,"widgets":[]}"#.utf8)
+        let upgraded = try? JSONDecoder().decode(AppSettings.self, from: legacy)
+        check(upgraded?.taskCapsuleEnabled == true && upgraded?.refreshIntervalSeconds == 120, "舊版設定升級：保留原值，膠囊總開關預設開啟")
+        var off = upgraded ?? AppSettings()
+        off.taskCapsuleEnabled = false
+        let encoded = (try? JSONEncoder().encode(off)) ?? Data()
+        let reread = try? JSONDecoder().decode(AppSettings.self, from: encoded)
+        let raw = (try? JSONSerialization.jsonObject(with: encoded)) as? [String: Any]
+        check(reread?.taskCapsuleEnabled == false && raw?["taskCapsuleEnabled"] as? Bool == false && raw?["refreshIntervalSeconds"] as? Int == 120,
+              "關閉膠囊後寫回設定，其他偏好不變")
+        check(AppVariant.supportFolderName == "AIQuota" && CapsuleRuntime.defaultChannel == "AIQuota-Island" &&
+              CapsuleRuntime.developmentChannel != CapsuleRuntime.defaultChannel, "正式版沿用設定資料夾與舊通道，開發版使用獨立通道")
     }
 
     static func configChecks(_ exe: String) {
