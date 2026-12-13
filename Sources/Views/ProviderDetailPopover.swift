@@ -549,24 +549,31 @@ struct ProviderDetailPopover: View {
                         .font(.caption).foregroundColor(HUDTheme.textSecondary)
                 }
                 ForEach(quota.windows) { w in
-                    let expired = kind == .claude && w.isExpired()
+                    let oldDesktop = kind == .claude && state.claudeDesktopOutdated
+                    let expired = oldDesktop || (kind == .claude && w.isExpired())
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
                             Text(L10n.localizedWindowLabel(w.label))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundColor(HUDTheme.textPrimary)
                             Spacer()
+                            if oldDesktop {
+                                Text(L("上次 ", "上次 ", "Previous ") + Formatters.percent(w.usedPercent))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundColor(HUDTheme.textMuted)
+                            }
                             Text(expired ? "—" : Formatters.percent(w.usedPercent))
                                 .font(.system(size: 11.5, weight: .bold).monospacedDigit())
                                 .foregroundColor(!expired && w.isDanger ? HUDTheme.dangerRed : HUDTheme.textPrimary)
                         }
-                        HUDQuotaBar(percent: expired ? 0 : w.usedPercent, brandColor: kind.brandColor, style: state.settings.quotaBarStyle, segments: 24, height: 6.5)
+                        HUDQuotaBar(percent: expired ? 0 : w.usedPercent, brandColor: expired ? HUDTheme.textMuted : kind.brandColor, style: state.settings.quotaBarStyle, segments: 24, height: 6.5)
+                            .opacity(expired ? 0.55 : 1)
                         HStack {
                             Text(Formatters.resetCountdown(w.resetsAt))
                                 .font(.system(size: 9.5))
                                 .foregroundColor(HUDTheme.textMuted)
                             Spacer()
-                            if let est = L10n.localizedDepletion(w) {
+                            if !expired, let est = L10n.localizedDepletion(w) {
                                 Text(est)
                                     .font(.system(size: 9.5))
                                     .foregroundColor(HUDTheme.textSecondary)

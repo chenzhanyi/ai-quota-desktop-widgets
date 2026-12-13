@@ -279,22 +279,25 @@ final class LocalLogScanner: @unchecked Sendable {
            let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             context.activeOrgId = Self.organizationID(config["lastActiveOrgUuid"] as? String)
         }
-        if shouldContinue(), let data = try? Data(contentsOf: claudeHistoryURL) {
-            context.desktop = Self.parseClaudeDesktopUsageHistory(data: data, activeOrg: context.activeOrgId)
+        if let active = context.activeOrgId, shouldContinue(), let data = try? Data(contentsOf: claudeHistoryURL) {
+            context.desktop = Self.parseClaudeDesktopUsageHistory(data: data, activeOrg: active)
         }
         if includeCode, shouldContinue() {
-            // This is a local display hint only. It must never be assigned to the OAuth response.
-            struct Profile: Decodable {
-                struct Account: Decodable { let organizationUuid: String? }
-                let oauthAccount: Account?
-            }
-            let url = URL(fileURLWithPath: home).appendingPathComponent(".claude.json")
-            if let data = try? Data(contentsOf: url),
-               let profile = try? JSONDecoder().decode(Profile.self, from: data) {
-                context.codeOrgId = Self.organizationID(profile.oauthAccount?.organizationUuid)
-            }
+            context.codeOrgId = claudeCodeOrganizationID()
         }
         return context
+    }
+
+    // This is a local display hint only. It must never be assigned to the OAuth response.
+    func claudeCodeOrganizationID() -> String? {
+        struct Profile: Decodable {
+            struct Account: Decodable { let organizationUuid: String? }
+            let oauthAccount: Account?
+        }
+        let url = URL(fileURLWithPath: home).appendingPathComponent(".claude.json")
+        guard let data = try? Data(contentsOf: url),
+              let profile = try? JSONDecoder().decode(Profile.self, from: data) else { return nil }
+        return Self.organizationID(profile.oauthAccount?.organizationUuid)
     }
 
     private static func organizationID(_ value: String?) -> String? {
@@ -304,32 +307,22 @@ final class LocalLogScanner: @unchecked Sendable {
 
     /// 嚴格依組織 ID 解析 Claude Desktop plan-usage-history.json（獨立純函式，便於單元測試）
     static func parseClaudeDesktopUsageHistory(data: Data, activeOrg: String?, now: Date = Date()) -> ProviderQuotaSnapshot? {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let samples = root["samples"] as? [[String: Any]],
-              !samples.isEmpty else {
-            return nil
+        guard let org = organizationID(activeOrg),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let samples = root["samples"] as? [[String: Any]] else { return nil }
+        // A missing timestamp must never turn a pre-reset reading into a new sample.
+        let nowMs = now.timeIntervalSince1970 * 1000
+        let matching = samples.lazy.filter { sample in
+            guard (sample["org"] as? String)?.caseInsensitiveCompare(org) == .orderedSame,
+                  let t = sample["t"] as? NSNumber, CFGetTypeID(t) != CFBooleanGetTypeID() else { return false }
+            return t.doubleValue > 0 && t.doubleValue <= nowMs
         }
-
-        let matching: [[String: Any]]
-        if let org = activeOrg, !org.isEmpty {
-            // 已知目前組織 ID 時嚴格只讀該組織，絕不退回其他組織的舊數值
-            matching = samples.filter { ($0["org"] as? String)?.caseInsensitiveCompare(org) == .orderedSame }
-            guard !matching.isEmpty else { return nil }
-        } else {
-            matching = samples
-        }
-
         guard let latest = matching.max(by: { Self.int64Value($0["t"]) < Self.int64Value($1["t"]) }),
-              let u = latest["u"] as? [String: Any] else {
-            return nil
-        }
-
-        let tsMs = Self.int64Value(latest["t"])
-        let observedAt = tsMs > 0 ? Date(timeIntervalSince1970: Double(tsMs) / 1000.0) : now
-        let resolvedOrg = (latest["org"] as? String) ?? activeOrg
+              let u = latest["u"] as? [String: Any] else { return nil }
+        let observedAt = Date(timeIntervalSince1970: Double(Self.int64Value(latest["t"])) / 1000.0)
 
         var windows: [QuotaWindow] = []
-        if let fh = QuotaWindow.claudeUtilization(u["fh"]) {
+        if let fh = QuotaWindow.claudeUtilization(u["fh"]), fh <= 100 {
             windows.append(QuotaWindow(
                 label: "5 小時限額",
                 usedPercent: fh,
@@ -338,7 +331,7 @@ final class LocalLogScanner: @unchecked Sendable {
                 depletionEstimate: nil
             ))
         }
-        if let sd = QuotaWindow.claudeUtilization(u["sd"]) {
+        if let sd = QuotaWindow.claudeUtilization(u["sd"]), sd <= 100 {
             windows.append(QuotaWindow(
                 label: "每週限額",
                 usedPercent: sd,
@@ -349,14 +342,13 @@ final class LocalLogScanner: @unchecked Sendable {
         }
         guard !windows.isEmpty else { return nil }
 
-        let ageSec = now.timeIntervalSince(observedAt)
-        let isStale = ageSec > 20 * 60
+        let isStale = now.timeIntervalSince(observedAt) >= ProviderQuotaSnapshot.claudeDesktopMaxAge
         let reason = isStale ? L("桌面版紀錄（\(Formatters.relativeTime(observedAt))）", "桌面版记录（\(Formatters.relativeTime(observedAt))）", "Desktop cache (\(Formatters.relativeTime(observedAt)))") : nil
 
         return ProviderQuotaSnapshot(
             provider: .claude,
             planLabel: "Desktop",
-            organizationId: resolvedOrg,
+            organizationId: org,
             windows: windows,
             updatedAt: observedAt,
             isStale: isStale,

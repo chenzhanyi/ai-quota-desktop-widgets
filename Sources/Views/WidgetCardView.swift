@@ -546,8 +546,9 @@ struct WidgetCardView: View {
         guard instance.provider == .claude else { return nil }
         if isClaudePaused { return L("已凍結", "已冻结", "Frozen") }
         if state.isRefreshingClaudeQuota { return L("更新中…", "更新中…", "Refreshing…") }
+        if state.claudeCardQuota.coversClaudeUsage(at: Date()) { return nil }
         if let retry = state.claudeRetryAt {
-            return L("重試 ", "重试 ", "Retry ") + Formatters.timeOnlyFormatter.string(from: retry)
+            return L("限流至 ", "限流至 ", "Until ") + Formatters.timeOnlyFormatter.string(from: retry)
         }
         if state.claudeDesktopOutdated {
             return L("舊紀錄", "旧记录", "Cached")
@@ -595,7 +596,7 @@ struct WidgetCardView: View {
         pausedMessage: String?
     ) -> some View {
         let brand = kind.brandColor
-        let statusMessage = pausedMessage ?? (kind == .claude ? state.claudeSyncNotice : nil)
+        let statusMessage = pausedMessage ?? (kind == .claude ? state.claudeCardNotice : nil)
         let inc = state.settings.includeCacheReads
         let pts = state.usage.weekPoints(for: kind)
         let tok7d = state.usage.week.tokens(for: kind, includeCacheRead: inc)
@@ -786,7 +787,7 @@ struct WidgetCardView: View {
                 }
 
                 if !quota.windows.isEmpty {
-                    if kind == .claude, pausedMessage == nil, let notice = state.claudeSyncNotice {
+                    if kind == .claude, pausedMessage == nil, let notice = state.claudeCardNotice {
                         Text(notice).font(.caption).foregroundColor(HUDTheme.textSecondary).lineLimit(2)
                     }
                     VStack(spacing: 9) {

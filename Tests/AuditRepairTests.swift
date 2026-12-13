@@ -67,6 +67,7 @@ enum AuditRepairTests {
         try ranges(in: tmp)
         await httpResponses()
         try await claudeRefresh(in: tmp.appendingPathComponent("claude-quota"))
+        try await claudeDesktopFirst(in: tmp.appendingPathComponent("desktop-first"))
         try await quotaAccess(in: tmp.appendingPathComponent("quota-access"))
         try await refreshes(in: tmp)
     }
@@ -318,6 +319,105 @@ enum AuditRepairTests {
         precondition(closed.claudeLastCheckedAt == nil && closed.claudeCardQuota.windows.isEmpty)
     }
 
+    @MainActor private static func claudeDesktopFirst(in home: URL) async throws {
+        let desktop = home.appendingPathComponent("Library/Application Support/Claude")
+        try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
+        let config = desktop.appendingPathComponent("config.json")
+        let history = desktop.appendingPathComponent("plan-usage-history.json")
+        try Data(#"{"lastActiveOrgUuid":"A"}"#.utf8).write(to: config)
+        let scanner = LocalLogScanner(home: home)
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        func record(age: Int, usage: String = #"{"fh":0,"sd":100}"#) throws -> Data {
+            let t = Int(now.timeIntervalSince1970 - Double(age)) * 1000
+            let raw = """
+            {"samples":[{"org":"a","t":\(t),"u":\(usage)},
+                        {"org":"b","t":\(t+500),"u":{"fh":10,"sd":12}},
+                        {"org":"a","t":\(t-1000),"u":{"fh":30,"sd":88}}]}
+            """
+            let data = Data(raw.utf8)
+            try data.write(to: history, options: .atomic)
+            return data
+        }
+        let freshData = try record(age: 60)
+        func parse(_ data: Data, _ org: String? = "A", at date: Date = now) -> ProviderQuotaSnapshot? {
+            LocalLogScanner.parseClaudeDesktopUsageHistory(data: data, activeOrg: org, now: date)
+        }
+        precondition(parse(freshData, nil) == nil && parse(freshData, " ") == nil)
+        for t in ["null", "0", "true", "9999999999999"] {
+            precondition(parse(Data(#"{"samples":[{"org":"a","t":\#(t),"u":{"fh":0,"sd":0}}]}"#.utf8)) == nil)
+        }
+        let expiry = now.addingTimeInterval(1140)
+        precondition(parse(freshData, at: expiry.addingTimeInterval(-1))?.coversClaudeUsage(at: now) == true)
+        precondition(parse(freshData, at: expiry)?.isStale == true)
+
+        let manual = AtomicUInt64(0)
+        let local = AppState(ephemeralShotMode: true, scanner: scanner, claudeRunning: { true },
+                             requestClaude: { interactive, check in
+            precondition(interactive && check(), "Fresh Desktop must skip background OAuth")
+            manual.increment()
+            return .rateLimited("limited", retryAfter: now.addingTimeInterval(600))
+        })
+        local.settings.allowOfficialQuotaFetch = true
+        await local.refreshClaudeOnly()
+        await local.refreshClaudeOnly()
+        precondition(manual.get() == 0 && local.claudeCardQuota.windows.map(\.usedPercent) == [0, 100])
+        precondition(local.nextClaudeRefresh(at: now) == expiry)
+        await local.refreshWidget(for: .claude)
+        precondition(manual.get() == 1 && local.claudeRetryAt != nil)
+        precondition(local.claudeCardNotice == nil && local.claudeSyncNotice != nil)
+        precondition(local.nextClaudeRefresh(at: now) == local.claudeRetryAt)
+        await local.refreshWidget(for: .claude)
+        _ = try record(age: 1300)
+        await local.refreshClaudeOnly()
+        await local.refreshWidget(for: .claude)
+        precondition(manual.get() == 1 && local.claudeDesktopOutdated && local.claudeCardNotice != nil)
+
+        let background = AtomicUInt64(0)
+        func automatic() -> AppState {
+            let state = AppState(ephemeralShotMode: true, scanner: scanner, claudeRunning: { true },
+                                 requestClaude: { interactive, check in
+                precondition(!interactive && check())
+                background.increment()
+                return .unavailable("offline")
+            })
+            state.settings.allowOfficialQuotaFetch = true
+            return state
+        }
+        await automatic().refreshClaudeOnly()
+        precondition(background.get() == 1, "Old Desktop should fall back to Claude Code")
+        for partial in [#"{"fh":0}"#, #"{"fh":false,"sd":7}"#, #"{"fh":101,"sd":7}"#] {
+            _ = try record(age: 10, usage: partial)
+            let state = automatic()
+            await state.refreshClaudeOnly()
+            precondition(state.claudeCardQuota.windows.count == 1)
+        }
+        precondition(background.get() == 4, "Missing or invalid windows must not suppress the fallback")
+
+        // A pre-reset sample can be just seconds old. Only a verified reset for this org applies.
+        let boundary = now.addingTimeInterval(-10)
+        _ = try record(age: 12)
+        for source in ["other", "a"] {
+            let state = automatic()
+            await state.refreshClaudeOnly()
+            let window = QuotaWindow(label: "每週限額", usedPercent: 100, windowMinutes: 10080, resetsAt: boundary)
+            let official = ProviderQuotaSnapshot(provider: .claude, organizationId: source, windows: [window],
+                                                  updatedAt: now.addingTimeInterval(-60))
+            state.applyClaudeQuotaResult(.success(official), activeOrgId: "A")
+            let next = state.nextClaudeRefresh(at: boundary.addingTimeInterval(-1))
+            precondition((next == boundary.addingTimeInterval(2)) == (source == "a"))
+            await state.refreshClaudeOnly()
+            precondition(state.claudeDesktopOutdated == (source == "a"))
+        }
+        precondition(background.get() == 5, "Only a matching weekly reset invalidates fresh history")
+        _ = try record(age: 2, usage: #"{"fh":0,"sd":0}"#)
+        let state = automatic()
+        await state.refreshClaudeOnly()
+        precondition(state.claudeCardQuota.windows.map(\.usedPercent) == [0, 0] && background.get() == 5)
+        try FileManager.default.removeItem(at: config)
+        await state.refreshClaudeOnly()
+        precondition(state.claudeQuota.windows.isEmpty && background.get() == 6)
+    }
+
     @MainActor private static func quotaAccess(in home: URL) async throws {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         precondition(ClaudeQuotaBackoff.retryDate(" 60 ", now: now) == now.addingTimeInterval(60))
@@ -341,6 +441,7 @@ enum AuditRepairTests {
         }
         let directory = home.appendingPathComponent("Library/Application Support/Claude")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(#"{"lastActiveOrgUuid":"a"}"#.utf8).write(to: directory.appendingPathComponent("config.json"))
         let history = directory.appendingPathComponent("plan-usage-history.json")
         func record(_ weekly: Int) throws {
             let text = #"{"samples":[{"org":"a","t":1700000000000,"u":{"fh":9,"sd":\#(weekly)}}]}"#

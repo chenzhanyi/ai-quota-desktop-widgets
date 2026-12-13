@@ -175,6 +175,19 @@ struct ProviderQuotaSnapshot: Codable, Equatable {
     var staleReason: String?
     var sourceNote: String = ""
 
+    static let claudeDesktopMaxAge: TimeInterval = 20 * 60
+
+    var claudeDesktopExpiry: Date? {
+        guard provider == .claude, planLabel == "Desktop" else { return nil }
+        return updatedAt?.addingTimeInterval(Self.claudeDesktopMaxAge)
+    }
+
+    func coversClaudeUsage(at now: Date) -> Bool {
+        guard !isStale, let expiry = claudeDesktopExpiry, now < expiry,
+              let updatedAt, updatedAt <= now, organizationId?.isEmpty == false else { return false }
+        return windows.contains { $0.windowMinutes == 300 } && windows.contains { $0.windowMinutes == 10080 }
+    }
+
     func nextWeeklyReset(after now: Date = Date()) -> Date? {
         windows.compactMap { window in
             guard window.windowMinutes == 10080, let date = window.resetsAt, date > now else { return nil }

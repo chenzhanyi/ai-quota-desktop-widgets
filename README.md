@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20編譯-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.5-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.5.6-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -129,7 +129,7 @@ chmod +x build.sh
 
 - **桌面互動**：無須進入編輯模式即可直接拖曳小工具；靠近其他小工具或螢幕邊緣會自動磁吸（按住 `⌥` 暫時取消）；在任意卡片按右鍵可切換尺寸、移至另一螢幕、切換「分段方格／連續條」或「液態玻璃／純黑深色」。
 - **官方額度授權（可選）**：點選單列 → **「偏好設定 → 一般與授權」** 開啟官方額度查詢（預設關閉，嚴格唯讀不保存憑證、不自動續登）。
-  - **Claude** 在「官方額度查詢授權」選擇「自動」，以 Claude Code 查詢官方額度，同時比對同組織的 Desktop 紀錄。收到限流回應會顯示重試時間，點 `↻` 仍可重讀本機紀錄。「僅 Desktop」不讀 Claude Code 的鑰匙圈項目。桌面版可能延遲寫入，超過 20 分鐘的讀數會標成舊紀錄，可在 Claude「設定 → 使用量」核對。
+  - **Claude** 在「官方額度查詢授權」選擇「自動」後，背景優先讀取目前組織的 Desktop 紀錄。5 小時與每週額度都齊全且未滿 20 分鐘時，會略過 Claude Code 查詢。紀錄過期、缺值或早於已確認的週重置時間時，才會自動補查。點 Claude 卡片的 `↻` 可手動查詢。限流期間只重讀本機，詳情會顯示限制到何時。「僅 Desktop」不讀 Claude Code 鑰匙圈，也不查詢線上額度。Desktop 寫入可能延遲，可在 Claude「設定 → 使用量」核對。
   - **Antigravity**：安裝並登入官方 CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`）即可自動顯示四項模型剩餘額度。
 - **鑰匙圈授權** 啟動和背景查詢不彈出驗證框。若卡片提示授權，點該卡片的 `↻`，確認 App 和項目名稱。若想讓同一版本在重啟後繼續使用，請針對該項目選「永遠允許」（Always Allow）。Claude Code 和 DeepSeek 分開授權。臨時簽章的新版可能需要重新授權。
 - **DeepSeek 金鑰**：選單列 → **「設定 DeepSeek 餘額金鑰…」** 貼上 `sk-...`（安全存於 macOS 鑰匙圈），可選填滿格基準金額與低餘額警示門檻。

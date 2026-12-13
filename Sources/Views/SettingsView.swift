@@ -306,7 +306,7 @@ struct SettingsView: View {
                     }
                     Text(state.settings.claudeDesktopOnly
                          ? L("僅讀取 Desktop 寫入的歷史紀錄，可能落後於使用量頁面。", "仅读取 Desktop 写入的历史记录，可能落后于使用量页面。", "Reads only Desktop history. It may lag behind the Usage page.")
-                         : L("自動核對 Claude Code 與 Desktop，採用同組織較新的讀數。遇到限流會等待後再試。", "自动核对 Claude Code 与 Desktop，采用同组织较新的读数。遇到限流会等待后再试。", "Auto uses the newer reading for matching Claude Code and Desktop organizations and backs off when rate limited."))
+                         : L("背景優先讀取 Desktop。紀錄滿 20 分鐘、已跨週重置或缺少額度時，才查 Claude Code。按卡片 ↻ 可手動查詢，限流期間只讀本機。", "后台优先读取 Desktop。记录满 20 分钟、已过每周重置时间或缺少额度时，才查 Claude Code。点击卡片 ↻ 可手动查询，限流期间只读本地。", "Auto checks Claude Code only when Desktop readings are missing, 20 minutes old or from before a known weekly reset. Click ↻ on the card to check manually. During rate limits, only local data is read."))
                         .font(.caption).foregroundColor(HUDTheme.textSecondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Text(L("啟動與背景刷新不會彈出鑰匙圈視窗。如需授權，請點該卡片的 ↻。", "启动与后台刷新不会弹出钥匙串窗口。如需授权，请点对应卡片的 ↻。", "Startup and background refresh are silent. Click ↻ on a card to authorize Keychain access."))
@@ -1180,7 +1180,7 @@ struct SettingsView: View {
                     "~/.claude.json"
                 ],
                 localNote: L("本機統計對話 Token，並依桌面版目前的組織讀取額度紀錄。開啟官方同步並選擇自動模式後，才會讀取 ~/.claude.json 的組織 ID 來核對 Claude Code 的額度來源。", "本地统计对话 Token，并按桌面版当前组织读取额度记录。开启官方同步并选择自动模式后，才会读取 ~/.claude.json 的组织 ID 来核对 Claude Code 的额度来源。", "Counts local tokens and reads quota history for the active Desktop organization. Only in Auto with official sync enabled does the app check the Claude Code organization ID in ~/.claude.json."),
-                networkNote: L("僅在開啟官方額度授權且 Claude 桌面版執行中時，唯讀讀取鑰匙圈憑證查詢官方 OAuth 用量介面，取得精確重置倒數與各模型週限額。", "仅在开启官方额度授权且 Claude 桌面版运行中时，只读读取钥匙串凭证查询官方 OAuth 用量接口，获取精确重置倒计时与各模型周限额。", "When opted-in and Claude Desktop is open, reads Keychain OAuth token to fetch reset times & per-model limits."),
+                networkNote: L("開啟官方同步並選擇「自動」後，Desktop 紀錄過期、缺少額度或手動刷新 Claude 卡片時，才會透過鑰匙圈授權查詢 Claude Code。「僅 Desktop」不連線查詢額度。", "开启官方同步并选择「自动」后，Desktop 记录过期、缺少额度或手动刷新 Claude 卡片时，才会通过钥匙串授权查询 Claude Code。「仅 Desktop」不联网查询额度。", "With official sync enabled, Auto uses the Claude Code Keychain item to check stale or missing readings and manual card refreshes. Desktop only makes no quota requests."),
                 privacyNote: L("特別安全規矩：Claude 桌面版一關閉即刻停止一切檔案與網路讀取，畫面凍結變暗，重開後才自動恢復。", "特别安全规则：Claude 桌面版一关闭立刻停止一切文件与网络读取，画面冻结变暗，重开后才自动恢复。", "Safety rule: Immediately halts all reads and freezes/dims the card the moment Claude Desktop quits.")
             )
         case .claudeReady:

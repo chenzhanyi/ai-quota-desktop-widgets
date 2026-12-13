@@ -49,8 +49,10 @@ final class AppState: ObservableObject {
     @Published private(set) var claudeLastCheckedAt: Date?
     @Published private(set) var claudeQuotaError: String?
     @Published private var activeClaudeQuotaTask: Task<Void, Never>?
+    private var claudeManualRefreshPending = false
     private var claudeCodeOrgId: String?
-    private var claudeResetTask: Task<Void, Never>?
+    private var claudeDesktopWeeklyReset: Date?
+    private var claudeRefreshTask: Task<Void, Never>?
     private var claudeHistoryWatch: AnyCancellable?
     private static let backoffKey = "ClaudeQuotaRetry.v1"
     private let retryDefaults: UserDefaults?
@@ -67,9 +69,14 @@ final class AppState: ObservableObject {
     var claudeSyncNotice: String? {
         if let until = claudeRetryAt {
             let time = Formatters.quotaTime(until)
-            return L("CLI 限流 · \(time) 重試", "CLI 限流 · \(time) 重试", "CLI limited · retry \(time)")
+            return L("CLI 限流至 \(time)", "CLI 限流至 \(time)", "CLI limited until \(time)")
         }
         return claudeQuotaError
+    }
+
+    // Keep CLI diagnostics in the popover and refresh tooltip when Desktop is healthy.
+    var claudeCardNotice: String? {
+        claudeCardQuota.coversClaudeUsage(at: Date()) ? nil : claudeSyncNotice
     }
 
     private func saveBackoff(_ backoff: ClaudeQuotaBackoff?) {
@@ -211,7 +218,7 @@ final class AppState: ObservableObject {
     }
 
     deinit {
-        claudeResetTask?.cancel()
+        claudeRefreshTask?.cancel()
         let service = claudeReadyService
         Task { @MainActor in service.stopNetworkMonitor() }
     }
@@ -278,14 +285,16 @@ final class AppState: ObservableObject {
         _ = bumpClaudeGeneration()
         activeClaudeQuotaTask?.cancel()
         activeClaudeQuotaTask = nil
-        claudeResetTask?.cancel()
-        claudeResetTask = nil
+        claudeManualRefreshPending = false
+        claudeRefreshTask?.cancel()
+        claudeRefreshTask = nil
         claudeHistoryWatch = nil
         lastClaudeRequestAt = nil
         if !usesClaudeCode {
             claudeOfficialQuota = nil
             claudeQuotaError = nil
             claudeCodeOrgId = nil
+            claudeDesktopWeeklyReset = nil
             claudeLastCheckedAt = nil
         }
         activeClaudeOnlyTask?.cancel()
@@ -570,6 +579,7 @@ final class AppState: ObservableObject {
                 }.value
                 guard check() else { return }
                 self.applyClaudeLocalQuota(context.desktop, activeOrgId: context.activeOrgId)
+                self.scheduleClaudeRefresh()
             }
         }
         claudeHistoryWatch = AnyCancellable { source.cancel() }
@@ -609,6 +619,7 @@ final class AppState: ObservableObject {
     // The card, popover, weekly reset and periodic refresh share the same in-flight request.
     private func refreshClaudeQuota(interactive: Bool = false, scheduled: Bool = false) async {
         guard !isDemoDataMode, claudeRunning() else { return }
+        if interactive { claudeManualRefreshPending = true }
         if let activeClaudeQuotaTask {
             await activeClaudeQuotaTask.value
             return
@@ -617,40 +628,50 @@ final class AppState: ObservableObject {
         let task = Task { @MainActor [weak self] in
             guard let self, self.currentClaudeGeneration() == generation else { return }
             defer {
-                if self.currentClaudeGeneration() == generation { self.activeClaudeQuotaTask = nil }
+                if self.currentClaudeGeneration() == generation {
+                    self.activeClaudeQuotaTask = nil
+                    self.claudeManualRefreshPending = false
+                    self.scheduleClaudeRefresh()
+                }
             }
-            await self.readClaudeQuota(interactive: interactive, scheduled: scheduled)
+            await self.readClaudeQuota(scheduled: scheduled)
         }
         activeClaudeQuotaTask = task
         await task.value
     }
 
-    private func readClaudeQuota(interactive: Bool, scheduled: Bool) async {
+    private func readClaudeQuota(scheduled: Bool) async {
         watchClaudeHistory()
         let shouldContinue = claudeWorkGuard()
         let sync = usesClaudeCode
-        let context = await Task.detached(priority: .userInitiated) { [scanner] in
-            scanner.claudeQuotaContext(includeCode: sync, shouldContinue: shouldContinue)
+        // Revalidate any previously displayed CLI account. Otherwise defer even the profile
+        // lookup until we know that an OAuth request is necessary.
+        let checkProfile = sync && claudeOfficialQuota != nil
+        var context = await Task.detached(priority: .userInitiated) { [scanner] in
+            scanner.claudeQuotaContext(includeCode: checkProfile, shouldContinue: shouldContinue)
         }.value
         guard shouldContinue() else { return }
-        if sync && claudeOfficialQuota != nil && claudeCodeOrgId?.lowercased() != context.codeOrgId?.lowercased() {
+        if checkProfile && claudeCodeOrgId?.lowercased() != context.codeOrgId?.lowercased() {
             claudeOfficialQuota = nil
-            claudeResetTask?.cancel()
+            claudeDesktopWeeklyReset = nil
         }
         applyClaudeLocalQuota(context.desktop, activeOrgId: context.activeOrgId)
         claudeLastCheckedAt = Date()
-        guard sync, usesClaudeCode else { return }
-        // Local history can still change during a 429. Do not even request a token until the deadline.
-        if claudeRetryAt != nil {
-            scheduleClaudeRefresh()
-            return
+        guard sync, usesClaudeCode, claudeRetryAt == nil else { return }
+        if !claudeManualRefreshPending {
+            guard !claudeQuota.coversClaudeUsage(at: Date()) else { return }
+            if !scheduled, let last = lastClaudeRequestAt, Date().timeIntervalSince(last) < 60 { return }
         }
-        if !interactive, !scheduled, let last = lastClaudeRequestAt, Date().timeIntervalSince(last) < 60 {
-            scheduleClaudeRefresh()
-            return
+        if !checkProfile {
+            context.codeOrgId = await Task.detached(priority: .userInitiated) { [scanner] in
+                shouldContinue() ? scanner.claudeCodeOrganizationID() : nil
+            }.value
+            guard shouldContinue(), usesClaudeCode else { return }
+            // The file watcher may have delivered a new sample while the profile was read.
+            if !claudeManualRefreshPending, claudeQuota.coversClaudeUsage(at: Date()) { return }
         }
         lastClaudeRequestAt = Date()
-        let response = await requestClaude(interactive, shouldContinue)
+        let response = await requestClaude(claudeManualRefreshPending, shouldContinue)
         guard shouldContinue(), usesClaudeCode else { return }
 
         // A sign-in, organization switch or Desktop sample may arrive while OAuth is in flight.
@@ -662,46 +683,61 @@ final class AppState: ObservableObject {
         if context.activeOrgId?.lowercased() != latest.activeOrgId?.lowercased()
             || context.codeOrgId?.lowercased() != latest.codeOrgId?.lowercased() {
             claudeOfficialQuota = nil
-            claudeResetTask?.cancel()
+            claudeDesktopWeeklyReset = nil
             claudeQuotaError = L("Claude 帳號已切換，請重新整理", "Claude 账号已切换，请重新刷新", "Claude account changed. Refresh again.")
             return
         }
         applyClaudeQuotaResult(response, activeOrgId: latest.activeOrgId, codeOrgId: latest.codeOrgId)
-        scheduleClaudeRefresh()
+    }
+
+    // All wake-ups re-read Desktop before deciding whether to contact Claude Code.
+    func nextClaudeRefresh(at now: Date) -> Date? {
+        var deadlines = [Date]()
+        if !claudeQuota.isStale, let expiry = claudeQuota.claudeDesktopExpiry {
+            deadlines.append(expiry)
+        }
+        if usesClaudeCode {
+            if let retry = claudeBackoff?.until, retry > now { deadlines.append(retry) }
+            // A newer local sample has no reset field. Keep the confirmed same-org boundary.
+            let cutoff = now.addingTimeInterval(-2)
+            if let reset = claudeDesktopWeeklyReset, reset > cutoff {
+                deadlines.append(reset.addingTimeInterval(2))
+            }
+            if let reset = claudeCardQuota.nextWeeklyReset(after: cutoff) {
+                deadlines.append(reset.addingTimeInterval(2))
+            }
+        }
+        return deadlines.min()
     }
 
     private func scheduleClaudeRefresh() {
-        claudeResetTask?.cancel()
-        guard !isEphemeralShotMode, usesClaudeCode else { return }
-        let next: Date
-        if let retry = claudeRetryAt {
-            next = retry
-        } else if let reset = claudeCardQuota.nextWeeklyReset(after: Date().addingTimeInterval(-2)) {
-            next = reset.addingTimeInterval(2)
-        } else {
-            return
-        }
-        claudeResetTask = Task { @MainActor [weak self] in
+        claudeRefreshTask?.cancel()
+        guard !isEphemeralShotMode, claudeRunning(), let next = nextClaudeRefresh(at: Date()) else { return }
+        claudeRefreshTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow))) }
             catch { return }
-            guard let self, !Task.isCancelled, self.usesClaudeCode, self.claudeRunning() else { return }
+            guard let self, !Task.isCancelled, self.claudeRunning() else { return }
             await self.refreshClaudeQuota(scheduled: true)
         }
     }
 
     /// 依組織 ID 嚴格套用 Claude 本機桌面版快照（無論官方同步是否開啟，只要組織已切換且新組織尚無紀錄，皆立即清除舊組織數字）
     func applyClaudeLocalQuota(_ localQuota: ProviderQuotaSnapshot?, activeOrgId: String?) {
-        if let org = activeOrgId ?? localQuota?.organizationId, !org.isEmpty,
-           claudeQuota.organizationId?.caseInsensitiveCompare(org) != .orderedSame {
+        if claudeQuota.organizationId?.lowercased() != activeOrgId?.lowercased() {
             // An unattributed reading must not follow a Desktop organization switch.
             claudeOfficialQuota = nil
-            claudeResetTask?.cancel()
+            claudeDesktopWeeklyReset = nil
+            claudeQuotaError = nil
         }
-        if let localQuota {
+        if var localQuota, let activeOrgId,
+           localQuota.organizationId?.caseInsensitiveCompare(activeOrgId) == .orderedSame {
+            if let reset = claudeDesktopWeeklyReset, let sample = localQuota.updatedAt,
+               sample < reset, reset <= Date() {
+                localQuota.isStale = true
+                localQuota.staleReason = L("已過週重置時間，等待新資料", "已过周重置时间，等待新数据", "Weekly reset passed. Awaiting a new reading.")
+            }
             claudeQuota = localQuota
-        } else if let activeOrgId, !activeOrgId.isEmpty,
-                  claudeQuota.organizationId?.caseInsensitiveCompare(activeOrgId) != .orderedSame {
-            // 使用者已切換至尚無本機紀錄的新組織：無論是否開啟官方同步皆先清除舊組織百分比，避免官方查詢逾時／過期時沿用舊組織數值
+        } else {
             self.claudeQuota = ProviderQuotaSnapshot(
                 provider: .claude,
                 planLabel: "Desktop",
@@ -715,13 +751,21 @@ final class AppState: ObservableObject {
     }
 
     func applyClaudeQuotaResult(_ result: QuotaFetchResult, activeOrgId: String? = nil, codeOrgId: String? = nil) {
-        applyClaudeLocalQuota(nil, activeOrgId: activeOrgId)
+        if let activeOrgId, claudeQuota.organizationId?.caseInsensitiveCompare(activeOrgId) != .orderedSame {
+            applyClaudeLocalQuota(nil, activeOrgId: activeOrgId)
+        }
         claudeLastCheckedAt = Date()
         switch result {
         case .success(var snapshot):
             saveBackoff(nil)
             claudeQuotaError = nil
             claudeCodeOrgId = codeOrgId
+            if let org = claudeQuota.organizationId,
+               (snapshot.organizationId ?? codeOrgId)?.caseInsensitiveCompare(org) == .orderedSame {
+                claudeDesktopWeeklyReset = snapshot.windows.first { $0.label == "每週限額" }?.resetsAt
+            } else {
+                claudeDesktopWeeklyReset = nil
+            }
             snapshot.planLabel = "CLI · " + (snapshot.planLabel ?? "Claude Code")
             claudeOfficialQuota = snapshot
         case .authExpired(let message):
@@ -730,8 +774,10 @@ final class AppState: ObservableObject {
         case .unavailable(let message), .rateLimited(let message, _):
             if case .rateLimited(_, let after) = result {
                 saveBackoff(.next(after: claudeBackoff, retryAfter: after))
+                claudeQuotaError = nil
+            } else {
+                claudeQuotaError = message
             }
-            claudeQuotaError = message
             if var previous = claudeOfficialQuota, codeOrgId?.lowercased() == claudeCodeOrgId?.lowercased(),
                (previous.updatedAt ?? .distantPast) > (claudeQuota.updatedAt ?? .distantPast) {
                 previous.isStale = true
