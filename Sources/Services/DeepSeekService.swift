@@ -228,8 +228,7 @@ final class DeepSeekService: Sendable {
 
     private var effectiveLedgerURL: URL {
         if let customLedgerURL { return customLedgerURL }
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("AIQuota", isDirectory: true)
+        let dir = AppVariant.supportDirectory
         return dir.appendingPathComponent("deepseek-ledger.json")
     }
 

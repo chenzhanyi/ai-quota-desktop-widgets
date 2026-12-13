@@ -300,9 +300,11 @@ struct AppSettings: Codable, Equatable {
     var selectedDeepSeekAccountId: UUID?
     /// 桌面上的小工具實例清單
     var widgets: [WidgetInstance] = []
+    /// 任務膠囊總開關（接收器、問卷與提醒）。唯讀監看、Grok 與遠端桌面擷取每次啟動仍預設關閉。
+    var taskCapsuleEnabled: Bool = true
 
     enum CodingKeys: String, CodingKey {
-        case language, allowOfficialQuotaFetch, claudeDesktopOnly, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, claudeReadyAutoCheckOnNetworkChange, claudeReadyNotifyOnRisk, trafficLinks, selectedTrafficLinkId, deepSeekAccounts, selectedDeepSeekAccountId, widgets
+        case language, allowOfficialQuotaFetch, claudeDesktopOnly, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, claudeReadyAutoCheckOnNetworkChange, claudeReadyNotifyOnRisk, trafficLinks, selectedTrafficLinkId, deepSeekAccounts, selectedDeepSeekAccountId, widgets, taskCapsuleEnabled
     }
 
     init() {}
@@ -326,6 +328,7 @@ struct AppSettings: Codable, Equatable {
         deepSeekAccounts = try c.decodeIfPresent([DeepSeekAccountConfig].self, forKey: .deepSeekAccounts) ?? []
         selectedDeepSeekAccountId = try c.decodeIfPresent(UUID.self, forKey: .selectedDeepSeekAccountId)
         widgets = try c.decodeIfPresent([WidgetInstance].self, forKey: .widgets) ?? []
+        taskCapsuleEnabled = try c.decodeIfPresent(Bool.self, forKey: .taskCapsuleEnabled) ?? true
     }
 
     var activeTrafficLink: TrafficLinkConfig? {

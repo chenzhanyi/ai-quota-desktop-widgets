@@ -1,0 +1,354 @@
+// 端對端檢查：以合併後的 AIQuota 執行檔充當 Hook／MCP 呼叫端，測試程序內的 LocalService 充當接收器。
+// 全部使用臨時 HOME、獨立通道名稱與合成題目，不連接任何真實客戶端、桌面會話或使用中的膠囊。
+import Foundation
+import SQLite3
+
+private var failures = 0
+private func check(_ ok: Bool, _ label: String) {
+    print((ok ? "PASS " : "FAIL ") + label)
+    if !ok { failures += 1 }
+}
+private func spin(_ seconds: Double, until done: () -> Bool = { false }) {
+    let end = Date(timeIntervalSinceNow: seconds)
+    while Date() < end && !done() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+}
+
+private final class Child {
+    let process = Process()
+    let input = Pipe(), output = Pipe()
+    private var buffer = Data()
+    private let lock = NSLock()
+    init(_ exe: String, _ args: [String], home: URL, channel: String) throws {
+        process.executableURL = URL(fileURLWithPath: exe)
+        process.arguments = args
+        process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8",
+                               "AIQUOTA_CAPSULE_CHANNEL": channel]
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        output.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            guard let self, !d.isEmpty else { return }
+            self.lock.withLock { self.buffer.append(d) }
+        }
+        try process.run()
+    }
+    func write(_ object: Any) {
+        let data = try! JSONSerialization.data(withJSONObject: object) + Data([10])
+        input.fileHandleForWriting.write(data)
+    }
+    func close() { try? input.fileHandleForWriting.close() }
+    var text: String { lock.withLock { String(decoding: buffer, as: UTF8.self) } }
+    func lines() -> [[String: Any]] {
+        text.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
+    func waitExit(_ seconds: Double) -> Int32? {
+        spin(seconds) { !process.isRunning }
+        return process.isRunning ? nil : process.terminationStatus
+    }
+}
+
+@main struct CapsuleEndToEnd {
+    static func main() throws {
+        signal(SIGPIPE, SIG_IGN)
+        let exe = CommandLine.arguments.dropFirst().first ?? ""
+        check(exe.hasSuffix(".app/Contents/MacOS/AIQuota") && FileManager.default.isExecutableFile(atPath: exe),
+              "測的是合併後 AI 額度 App 內的 AIQuota 執行檔")
+        let channel = "AIQuota-Island-E2E-" + String(UUID().uuidString.prefix(8))
+        setenv("AIQUOTA_CAPSULE_CHANNEL", channel, 1)
+        let home = URL(fileURLWithPath: "/tmp/aq-e2e-" + Wire.id().prefix(10)).resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        // Receiver self-test is run against the merged executable itself.
+        let selfTest = try Child(exe, ["--check-receiver"], home: home, channel: channel)
+        check(selfTest.waitExit(8) == 0 && selfTest.text.hasPrefix("PASS native receiver"), "--check-receiver 隔離自檢與輸出格式")
+
+        let service = LocalService()
+        var shown = [IslandEvent](), closed = [(String, String)]()
+        service.message = { item in
+            switch item {
+            case .show(let e): shown.append(e)
+            case .close(let id, let state): closed.append((id, state))
+            }
+        }
+        var unlocked = true
+        service.available = { unlocked }
+        service.start(testHome: home)
+        check(service.online, "接收器在臨時 HOME 與獨立通道上線")
+        service.configure(enabled: false, unlocked: true, signals: false)
+        var st = stat()
+        let folder = home.appendingPathComponent("Library/Caches/\(channel)").path
+        check(lstat(folder, &st) == 0 && st.st_mode & 0o777 == 0o700 && lstat(folder + "/events.sock", &st) == 0 &&
+              st.st_mode & 0o777 == 0o600, "通道資料夾 0700、socket 0600")
+
+        let rival = LocalService()
+        rival.start(testHome: home)
+        check(!rival.online && rival.occupied, "第二個接收器不會搶占已持有的通道（回報 occupied）")
+
+        func hook(_ provider: String, _ payload: [String: Any]) throws -> Child {
+            let c = try Child(exe, ["--hook", provider], home: home, channel: channel)
+            c.write(payload)
+            c.close()
+            return c
+        }
+        func waitShown(_ n: Int) -> IslandEvent? {
+            spin(5) { shown.count >= n }
+            return shown.count >= n ? shown[n - 1] : nil
+        }
+
+        // TEST: Claude AskUserQuestion — three fixed answers, multi-select array joined for the Hook.
+        let questions: [[String: Any]] = [
+            ["question": "報告要使用哪種語言？", "header": "語言", "multiSelect": false,
+             "options": [["label": "繁體中文"], ["label": "English"]]],
+            ["question": "要包含哪些內容？", "header": "內容", "multiSelect": true,
+             "options": [["label": "摘要"], ["label": "圖表"], ["label": "附錄"]]],
+            ["question": "還有什麼需要補充？", "header": "備註", "multiSelect": false,
+             "options": [["label": "沒有"], ["label": "稍後補充"]]]
+        ]
+        let ask: [String: Any] = ["hook_event_name": "PreToolUse", "session_id": "sess-B", "tool_use_id": "toolu_q1",
+                                  "tool_name": "AskUserQuestion", "tool_input": ["questions": questions]]
+        let h1 = try hook("claude", ask)
+        let e1 = waitShown(1)
+        check(e1?.kind == .ask && e1?.source == "Hook" && e1?.questions.count == 3 &&
+              e1?.questions[1].mode == "multiple" && e1?.questions.allSatisfy({ !$0.options.contains(where: \.recommended) }) == true,
+              "Claude PreToolUse 原題進入膠囊（複選、無預選推薦）")
+        let answers: [[String: Any]] = [["id": "q1", "selected": [0], "other": ""],
+                                        ["id": "q2", "selected": [0, 1], "other": ""],
+                                        ["id": "q3", "selected": [], "other": "自訂 AQ"]]
+        let partial = service.send(["id": e1?.id ?? "", "action": "answers", "answers": Array(answers.prefix(2))])
+        check(!partial, "未答完的問卷不能提交")
+        check(h1.waitExit(5) == 0 && h1.text.trimmingCharacters(in: .whitespacesAndNewlines) == "{}",
+              "格式不符的提交關閉請求，Hook 交回原程式（不送出部分答案）")
+        let h1b = try hook("claude", ask)
+        check(h1b.waitExit(5) == 0 && h1b.text.trimmingCharacters(in: .whitespacesAndNewlines) == "{}" && shown.count == 1,
+              "同一請求重放被拒（裝置、會話、回合、請求綁定）")
+        let ask2: [String: Any] = ask.merging(["tool_use_id": "toolu_q2"]) { $1 }
+        let h2 = try hook("claude", ask2)
+        let e2 = waitShown(2)
+        let sent = service.send(["id": e2?.id ?? "", "action": "answers", "answers": answers])
+        let again = service.send(["id": e2?.id ?? "", "action": "answers", "answers": answers])
+        check(sent && !again, "整批作答只送出一次，重複提交被拒")
+        check(h2.waitExit(5) == 0, "Hook 收到回覆後以 0 結束")
+        let out = (try? JSONSerialization.jsonObject(with: Data(h2.text.utf8))) as? [String: Any]
+        let specific = out?["hookSpecificOutput"] as? [String: Any]
+        let updated = specific?["updatedInput"] as? [String: Any]
+        let mapped = updated?["answers"] as? [String: String]
+        check(specific?["hookEventName"] as? String == "PreToolUse" && specific?["permissionDecision"] as? String == "allow" &&
+              mapped == ["報告要使用哪種語言？": "繁體中文", "要包含哪些內容？": "摘要, 圖表", "還有什麼需要補充？": "自訂 AQ"] &&
+              (updated?["questions"] as? [Any])?.count == 3,
+              "Hook 輸出：繁體中文／摘要、圖表（未選附錄）／自訂 AQ，原題保留")
+        spin(1) { closed.contains { $0.0 == e2?.id && $0.1 == "accepted" } }
+        check(closed.contains { $0.0 == e2?.id && $0.1 == "accepted" }, "呼叫端寫出結果後才回 ack，膠囊記為已提交")
+
+        // TEST: one-time denial for a permission request; no approval path.
+        let perm: [String: Any] = ["hook_event_name": "PermissionRequest", "session_id": "sess-B", "tool_use_id": "toolu_p1",
+                                   "tool_name": "Bash", "tool_input": ["command": "printf AQ_TEST"]]
+        let h3 = try hook("claude", perm)
+        let e3 = waitShown(3)
+        check(e3?.kind == .approval && e3?.detail.contains("printf") == false, "權限請求只帶工具名與摘要，不含完整參數")
+        check(!service.send(["id": e3?.id ?? "", "action": "allow"]), "無法核准操作（allow 被拒且連線結束）")
+        check(h3.waitExit(5) == 0 && h3.text.trimmingCharacters(in: .whitespacesAndNewlines) == "{}", "被拒的核准嘗試讓 Hook 交回原程式")
+        let perm2: [String: Any] = perm.merging(["tool_use_id": "toolu_p2"]) { $1 }
+        let h4 = try hook("claude", perm2)
+        let e4 = waitShown(4)
+        check(service.send(["id": e4?.id ?? "", "action": "decline"]), "單次拒絕送出")
+        _ = h4.waitExit(5)
+        let deny = ((try? JSONSerialization.jsonObject(with: Data(h4.text.utf8))) as? [String: Any])?["hookSpecificOutput"] as? [String: Any]
+        check((deny?["decision"] as? [String: Any])?["behavior"] as? String == "deny" && deny?["hookEventName"] as? String == "PermissionRequest",
+              "PermissionRequest 輸出 deny")
+
+        // TEST: Codex permission requires a turn id; Grok has no Hook.
+        let codexPerm: [String: Any] = ["hook_event_name": "PermissionRequest", "session_id": "c1", "tool_name": "shell",
+                                        "tool_input": ["command": ["ls"]]]
+        let h5 = try hook("codex", codexPerm)
+        check(h5.waitExit(5) == 0 && h5.text.trimmingCharacters(in: .whitespacesAndNewlines) == "{}" && shown.count == 4,
+              "缺 turn_id 的 Codex 權限請求不進膠囊")
+
+        // TEST: Stop -> completion notice with receipt.
+        let stop: [String: Any] = ["hook_event_name": "Stop", "session_id": "sess-B", "turn_id": "t-1"]
+        let h6 = try hook("codex", stop)
+        let e6 = waitShown(5)
+        check(e6?.kind == .done && h6.waitExit(5) == 0, "Stop Hook 送出完成通知並結束")
+
+        // TEST: similar sessions stay isolated.
+        let a = try hook("claude", ask.merging(["session_id": "sess-A", "tool_use_id": "toolu_s"]) { $1 })
+        let ea = waitShown(6)
+        let b = try hook("claude", ask.merging(["session_id": "sess-B", "tool_use_id": "toolu_s"]) { $1 })
+        let eb = waitShown(7)
+        check(ea != nil && eb != nil && ea?.session != eb?.session && ea?.id != eb?.id, "兩個相似會話的同名請求分開識別")
+        check(service.send(["id": eb?.id ?? "", "action": "answers", "answers": answers]), "只回答 B")
+        _ = b.waitExit(5)
+        check(a.process.isRunning && a.text.isEmpty, "A 未收到 B 的答案，仍在等待")
+        check(service.send(["id": ea?.id ?? "", "action": "defer"]), "A 交回原程式")
+        _ = a.waitExit(5)
+        spin(0.5) { closed.contains { $0.0 == ea?.id } }
+        check(a.text.trimmingCharacters(in: .whitespacesAndNewlines) == "{}" && closed.contains { $0.0 == ea?.id && $0.1 == "deferred" },
+              "交回原程式不送答案，記為「請回原程式」")
+
+        // TEST: expiry with no answer never reports success.
+        let shortReq = Connect.request(.codex, "MCP", "ask", "exp", "1", "aq_ask", "e1", ttl: 2)
+        var expiringReq = shortReq
+        expiringReq["questions"] = [["id": "lang", "question": "語言？", "options": [["label": "繁體中文"], ["label": "English"]]]]
+        var delivered: Bool?
+        let owner = try OwnerConnection(expiringReq, home: home) { _ in true }
+        owner.ended = { delivered = $0 }
+        let ee = waitShown(8)
+        spin(4) { delivered != nil }
+        check(ee?.kind == .ask && delivered == false && closed.contains { $0.0 == ee?.id && $0.1 == "expired" },
+              "過期未送：呼叫端未收到答案，膠囊記為已過期")
+        check(!service.send(["id": ee?.id ?? "", "action": "answers", "answers": [["id": "lang", "selected": [0], "other": ""]]]),
+              "過期後無法再提交")
+
+        // TEST: locked console blocks new requests.
+        unlocked = false
+        let h7 = try hook("claude", ask.merging(["tool_use_id": "toolu_lock"]) { $1 })
+        check(h7.waitExit(5) == 0 && h7.text.trimmingCharacters(in: .whitespacesAndNewlines) == "{}" && shown.count == 8,
+              "鎖屏或不可用時拒收請求，Hook 交回原程式")
+        unlocked = true
+
+        // TEST: MCP aq_ask / aq_done / cancellation through the merged executable.
+        let mcp = try Child(exe, ["--mcp", "codex"], home: home, channel: channel)
+        mcp.write(["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [:]])
+        mcp.write(["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
+        spin(3) { mcp.lines().count >= 2 }
+        let listed = mcp.lines()
+        let tools = ((listed.first { ($0["id"] as? Int) == 2 }?["result"] as? [String: Any])?["tools"] as? [[String: Any]])?
+            .compactMap { $0["name"] as? String }
+        check((listed.first?["result"] as? [String: Any])?["protocolVersion"] as? String == "2025-06-18" && tools == ["aq_ask", "aq_done"],
+              "MCP 初始化與工具清單（aq_ask、aq_done）")
+        let rows: [[String: Any]] = [
+            ["id": "lang", "header": "報告語言", "question": "報告要使用哪種語言？", "options": [["label": "繁體中文"], ["label": "English"]]],
+            ["id": "parts", "header": "報告內容", "question": "要包含哪些內容？", "multi_select": true,
+             "options": [["label": "摘要"], ["label": "圖表"], ["label": "附錄"]]],
+            ["id": "note", "header": "備註", "question": "還有什麼需要補充？"]
+        ]
+        mcp.write(["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "aq_ask", "arguments": ["questions": rows]]])
+        let em = waitShown(9)
+        check(em?.source == "MCP" && em?.questions.map(\.mode) == ["single", "multiple", "text"], "aq_ask 題型：單選、複選、文字")
+        check(service.send(["id": em?.id ?? "", "action": "answers", "answers": [
+            ["id": "lang", "selected": [0], "other": ""], ["id": "parts", "selected": [0, 1], "other": ""],
+            ["id": "note", "selected": [], "other": "自訂 AQ"]]]), "MCP 問卷送出")
+        spin(4) { mcp.lines().contains { ($0["id"] as? Int) == 3 } }
+        let reply = mcp.lines().first { ($0["id"] as? Int) == 3 }?["result"] as? [String: Any]
+        let body = ((reply?["content"] as? [[String: Any]])?.first?["text"] as? String).flatMap {
+            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        check(reply?["isError"] as? Bool == false &&
+              (body?["answers"] as? [String: [String]]) == ["lang": ["繁體中文"], "parts": ["摘要", "圖表"], "note": ["自訂 AQ"]],
+              "MCP 回覆：繁體中文／摘要、圖表／自訂 AQ")
+        mcp.write(["jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": ["name": "aq_ask", "arguments": ["questions": rows]]])
+        let ec = waitShown(10)
+        mcp.write(["jsonrpc": "2.0", "method": "notifications/cancelled", "params": ["requestId": 4]])
+        spin(3) { closed.contains { $0.0 == ec?.id } }
+        check(closed.contains { $0.0 == ec?.id && $0.1 == "cancelled" } &&
+              !service.send(["id": ec?.id ?? "", "action": "answers", "answers": []]), "MCP 取消後膠囊收起且無法提交")
+        mcp.write(["jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": ["name": "aq_done", "arguments": [:]]])
+        let ed = waitShown(11)
+        spin(3) { mcp.lines().contains { ($0["id"] as? Int) == 5 } }
+        check(ed?.kind == .done && mcp.text.contains("delivered"), "aq_done 完成通知與回執")
+        mcp.write(["jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": ["name": "run_shell", "arguments": [:]]])
+        spin(3) { mcp.lines().contains { ($0["id"] as? Int) == 6 } }
+        check((mcp.lines().first { ($0["id"] as? Int) == 6 }?["result"] as? [String: Any])?["isError"] as? Bool == true && shown.count == 11,
+              "未知工具不會執行任何操作")
+        mcp.close()
+        check(mcp.waitExit(5) == 0, "MCP stdin 關閉後結束")
+
+        // TEST: read-only history for four platforms (synthetic files, incremental, no replay).
+        historyChecks()
+        configChecks(exe)
+
+        service.stop()
+        check(!FileManager.default.fileExists(atPath: folder + "/events.sock"), "停止接收器後移除 socket")
+        print(failures == 0 ? "CapsuleEndToEnd PASSED" : "CapsuleEndToEnd FAILED (\(failures))")
+        exit(failures == 0 ? 0 : 1)
+    }
+
+    static func historyChecks() {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: "/tmp/aq-hist-" + Wire.id().prefix(10)).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: root) }
+        let codexDir = root.appendingPathComponent(".codex/sessions/2026/12/13")
+        let claudeDir = root.appendingPathComponent(".claude/projects/demo")
+        let dshDir = root.appendingPathComponent(".dsh/sessions/test/0f6a2c1e-session")
+        let agDir = root.appendingPathComponent(".gemini/antigravity/conversations")
+        for d in [codexDir, claudeDir, dshDir, agDir] { try! fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        let codex = codexDir.appendingPathComponent("rollout-2026-12-13T00-00-00-0193a2b4-1111-2222-3333-444455556666.jsonl")
+        let claude = claudeDir.appendingPathComponent("5d0b6f9e-0000-1111-2222-333344445555.jsonl")
+        let dsh = dshDir.appendingPathComponent("session.v4.jsonl.zstd")
+        let ag = agDir.appendingPathComponent("7c1e9a0b-aaaa-bbbb-cccc-ddddeeeeffff.db")
+        func line(_ o: Any) -> Data { try! JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes]) + Data([10]) }
+        func append(_ url: URL, _ data: Data) {
+            if !fm.fileExists(atPath: url.path) { fm.createFile(atPath: url.path, contents: nil) }
+            let h = try! FileHandle(forWritingTo: url); h.seekToEndOfFile(); h.write(data); try! h.close()
+        }
+        // A zstd frame made of raw blocks: decoded incrementally exactly as DeepSeek appends.
+        func rawBlock(_ payload: Data, last: Bool = false) -> Data {
+            let header = UInt32(payload.count) << 3 | (last ? 1 : 0)
+            return Data([UInt8(header & 255), UInt8(header >> 8 & 255), UInt8(header >> 16 & 255)]) + payload
+        }
+        append(codex, line(["type": "event_msg", "payload": ["type": "task_complete", "turn_id": "old"]]))
+        append(claude, line(["type": "assistant", "message": ["id": "msg_old", "stop_reason": "end_turn", "content": []]]))
+        append(dsh, Data([0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x58]) +
+               rawBlock(line(["type": "turn/end", "data": ["reason": ["kind": "completed"], "turn": 1]])))
+        var db: OpaquePointer?
+        sqlite3_open(ag.path, &db)
+        sqlite3_exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE trajectory_meta(cascade_id TEXT, trajectory_id TEXT);" +
+                     "INSERT INTO trajectory_meta VALUES('7c1e9a0b-aaaa-bbbb-cccc-ddddeeeeffff','t');" +
+                     "CREATE TABLE steps(idx INTEGER, step_type INTEGER, status INTEGER, step_payload BLOB);" +
+                     "INSERT INTO steps VALUES(1,15,3,NULL);", nil, nil, nil)
+        let reader = HistoryReader(home: root)
+        check(reader.poll().isEmpty, "四平台：啟用時只建立基準，不補播舊事件")
+        append(codex, line(["type": "event_msg", "payload": ["type": "task_complete", "turn_id": "t2"]]))
+        append(claude, line(["type": "assistant", "isSidechain": true, "message": ["id": "side", "stop_reason": "end_turn", "content": []]]))
+        append(claude, line(["type": "assistant", "message": ["id": "msg_q", "stop_reason": "tool_use", "content": [
+            ["type": "tool_use", "name": "AskUserQuestion", "id": "toolu_h", "input": ["questions": [
+                ["question": "語言？", "header": "語言", "multiSelect": false, "options": [["label": "繁體中文"], ["label": "English"]]]]]]]]]))
+        append(dsh, rawBlock(line(["type": "turn/end", "data": ["reason": ["kind": "completed"], "turn": 2]])))
+        sqlite3_exec(db, "INSERT INTO steps VALUES(2,15,3,NULL);", nil, nil, nil)
+        var rows = reader.poll()
+        spin(0.05)
+        rows += reader.poll()  // Antigravity waits for one stable snapshot.
+        let shows = rows.compactMap { item -> IslandEvent? in if case .show(let e) = item { return e }; return nil }
+        let byProvider = Dictionary(grouping: shows, by: \.provider)
+        check(byProvider[.codex]?.map(\.kind) == [.done], "Codex 新完成事件")
+        check(byProvider[.claude]?.map(\.kind) == [.notice] && byProvider[.claude]?.first?.questions.count == 1,
+              "Claude 待答提醒（唯讀、不可直接提交）；側鏈完成不提醒")
+        check(byProvider[.deepseek]?.map(\.kind) == [.done], "DeepSeek v4 壓縮紀錄增量解碼")
+        check(byProvider[.antigravity]?.map(\.kind) == [.done], "Antigravity 臨時副本解析完成事件")
+        check(shows.allSatisfy { $0.source == "唯讀" && !$0.isInteractive }, "歷史只產生唯讀提醒")
+        append(claude, line(["type": "user", "message": ["content": [["type": "tool_result", "tool_use_id": "toolu_h"]]]]))
+        let resolved = reader.poll()
+        check(resolved.contains { if case .close(_, "resolved") = $0 { return true }; return false }, "原程式作答後提醒自動關閉")
+        check(reader.poll().isEmpty, "重複輪詢沒有重播")
+        sqlite3_close(db)
+        let names = Set((try? fm.contentsOfDirectory(atPath: agDir.path)) ?? [])
+        let base = ag.lastPathComponent
+        check(names.isSubset(of: [base, base + "-wal", base + "-shm"]) && names.contains(base),
+              "Antigravity 只分析私有暫存副本，原資料夾未新增檔案")
+    }
+
+    static func configChecks(_ exe: String) {
+        let fm = FileManager.default
+        let base = URL(fileURLWithPath: "/tmp/aq-cfg-" + Wire.id().prefix(8)).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: base) }
+        let fakeHome = base.appendingPathComponent("home")
+        try? fm.createDirectory(at: fakeHome.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        try? Data(#"{"hooks":{"Stop":[{"hooks":[{"command":"'/x/AIQuota Island.app/Contents/MacOS/Island' --hook claude"}]}]}}"#.utf8)
+            .write(to: fakeHome.appendingPathComponent(".claude/settings.json"))
+        let target = base.appendingPathComponent("含 空格 與中文/接入")
+        let fakeExe = "/Applications/AI 額度.app/Contents/MacOS/AIQuota"
+        guard let out = try? IslandConfig.generate(into: target, executable: fakeExe, home: fakeHome) else {
+            check(false, "設定片段產生"); return
+        }
+        let files = (try? fm.contentsOfDirectory(atPath: out.path).filter { $0 != "README.md" }.sorted()) ?? []
+        check(files.count == 9, "產生九份設定片段（含空格與中文路徑）")
+        let hooks = (try? String(contentsOf: out.appendingPathComponent("claude-hooks.json"), encoding: .utf8)) ?? ""
+        let toml = (try? String(contentsOf: out.appendingPathComponent("codex-mcp.toml"), encoding: .utf8)) ?? ""
+        check(hooks.contains("'/Applications/AI 額度.app/Contents/MacOS/AIQuota' --hook claude") &&
+              toml.contains("command = \"/Applications/AI 額度.app/Contents/MacOS/AIQuota\""), "片段指向最終安裝路徑並正確引號")
+        let readme = (try? String(contentsOf: out.appendingPathComponent("README.md"), encoding: .utf8)) ?? ""
+        check(readme.contains("~/.claude/settings.json：1 處舊路徑") && readme.contains("## 回退"), "唯讀偵測舊版路徑並附回退說明")
+        check(fm.contents(atPath: fakeHome.appendingPathComponent(".claude/settings.json").path).map {
+            String(decoding: $0, as: UTF8.self).contains("AIQuota Island.app") } == true, "不修改客戶端設定")
+    }
+}

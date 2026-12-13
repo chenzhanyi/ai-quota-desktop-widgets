@@ -11,11 +11,12 @@ trap 'rm -rf "$OUT_DIR"' EXIT
 mkdir -p "$OUT_DIR/home"
 export CFFIXED_USER_HOME="$OUT_DIR/home" DSH_HOME="$OUT_DIR/home/.dsh" GROKBOT_PERSISTENCE_DIR="$OUT_DIR/home/grok"
 
-echo "==> [1/5] Shell 語法檢查 (build.sh & test.sh)..."
+echo "==> [1/6] Shell 語法檢查 (build.sh & test.sh)..."
 bash -n "$ROOT_DIR/build.sh"
 bash -n "$ROOT_DIR/test.sh"
+bash -n "$ROOT_DIR/Tests/Capsule/run-capsule-tests.sh"
 
-echo "==> [2/5] ClaudeReadyTests..."
+echo "==> [2/6] ClaudeReadyTests..."
 CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -parse-as-library \
   -module-cache-path "$MOD_CACHE" \
@@ -30,7 +31,7 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -o "$OUT_DIR/check-claudeready"
 "$OUT_DIR/check-claudeready"
 
-echo "==> [3/5] GrokBotScannerTests..."
+echo "==> [3/6] GrokBotScannerTests..."
 CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -parse-as-library \
   -module-cache-path "$MOD_CACHE" \
@@ -43,7 +44,7 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -o "$OUT_DIR/check-grokbot"
 "$OUT_DIR/check-grokbot"
 
-echo "==> [4/5] DeepSeekHarnessScannerTests..."
+echo "==> [4/6] DeepSeekHarnessScannerTests..."
 CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -parse-as-library \
   -module-cache-path "$MOD_CACHE" \
@@ -60,7 +61,7 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -o "$OUT_DIR/check-harness"
 "$OUT_DIR/check-harness"
 
-echo "==> [5/5] CodeReviewRegressionTests..."
+echo "==> [5/6] CodeReviewRegressionTests..."
 CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -swift-version 5 -strict-concurrency=complete -warnings-as-errors \
   -parse-as-library \
@@ -83,4 +84,23 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -o "$OUT_DIR/check-regressions"
 "$OUT_DIR/check-regressions"
 
-echo "✅ 全部 5 項測試檢查皆通過！"
+echo "==> [6/6] 任務膠囊（介面、動畫、Grok、檔案通知、提示音與合併後執行檔端對端）..."
+# 指定 AIQUOTA_TEST_APP 可對已建置的 App 執行提示音與端對端檢查；未指定時自動找 build 內的 App。
+TEST_APP="${AIQUOTA_TEST_APP:-}"
+if [[ -z "$TEST_APP" ]]; then
+  for candidate in "$ROOT_DIR/build/AI 額度 Dev.app" "$ROOT_DIR/build/AI 額度.app"; do
+    if [[ -x "$candidate/Contents/MacOS/AIQuota" && -d "$candidate/Contents/Resources/Capsule" ]]; then TEST_APP="$candidate"; break; fi
+  done
+fi
+if [[ -z "$TEST_APP" ]]; then
+  echo "   （找不到含任務膠囊的已建置 App，略過提示音與端對端檢查；請先執行 AIQUOTA_VARIANT=dev ./build.sh）"
+fi
+if ! "$ROOT_DIR/Tests/Capsule/run-capsule-tests.sh" "$OUT_DIR/capsule" "$TEST_APP" > "$OUT_DIR/capsule.log" 2>&1; then
+  cat "$OUT_DIR/capsule.log"
+  echo "❌ 任務膠囊檢查失敗" >&2
+  exit 1
+fi
+grep -vE "^PASS |^gap " "$OUT_DIR/capsule.log" || true
+echo "   任務膠囊檢查通過 $(grep -c '^PASS ' "$OUT_DIR/capsule.log") 項"
+
+echo "✅ 全部 6 項測試檢查皆通過！"

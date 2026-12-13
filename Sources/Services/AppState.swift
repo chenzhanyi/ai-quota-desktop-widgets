@@ -192,8 +192,7 @@ final class AppState: ObservableObject {
     var onLanguageChanged: (() -> Void)?
 
     private static var settingsFileURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("AIQuota", isDirectory: true)
+        let dir = AppVariant.supportDirectory
         return dir.appendingPathComponent("settings.json")
     }
 
@@ -236,7 +235,7 @@ final class AppState: ObservableObject {
             setupClaudeWorkspaceMonitor()
             updateClaudeReadyNetworkMonitor()
             restartTimer()
-            if settings.autoCheckUpdatesOnLaunch {
+            if settings.autoCheckUpdatesOnLaunch && !AppVariant.isDevelopment {
                 let repo = settings.updateRepoURL
                 Task { [weak self] in
                     await self?.updater.checkForUpdates(repoURL: repo)

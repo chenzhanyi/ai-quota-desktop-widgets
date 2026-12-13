@@ -1,0 +1,223 @@
+import AppKit
+import SwiftUI
+
+enum Service: String, Codable, CaseIterable {
+    case codex, deepseek, claude, antigravity, grok
+    var title: String {
+        switch self {
+        case .codex: return "Codex"
+        case .deepseek: return "DeepSeek"
+        case .claude: return "Claude"
+        case .antigravity: return "Antigravity"
+        case .grok: return "Grok Bot"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .codex: return "terminal.fill"
+        case .deepseek: return "water.waves"
+        case .claude: return "sun.max.fill"
+        case .antigravity: return "sparkle"
+        case .grok: return "circle.slash"
+        }
+    }
+    /// 對應主程式的平台模型，品牌色與用量卡片共用 `ProviderKind.brandColor`。
+    var provider: ProviderKind {
+        switch self {
+        case .codex: return .codex
+        case .deepseek: return .deepseek
+        case .claude: return .claude
+        case .antigravity: return .antigravity
+        case .grok: return .grokbot
+        }
+    }
+    var tint: Color { provider.brandColor }
+    var bundleID: String {
+        switch self {
+        case .codex: return "com.openai.codex"
+        case .deepseek: return "com.deepseek.dsh"
+        case .claude: return "com.anthropic.claudefordesktop"
+        case .antigravity: return "com.google.antigravity"
+        case .grok: return "com.anysphere.sand"
+        }
+    }
+}
+
+struct Choice: Codable {
+    let label: String
+    var description: String = ""
+    var recommended = false
+}
+struct Question: Codable {
+    let id: String
+    let header: String
+    let question: String
+    let mode: String
+    let options: [Choice]
+    let allowOther: Bool
+}
+enum Delivery {
+    case show(IslandEvent)
+    case close(String, String)
+}
+
+enum TaskKind: String, Codable { case done, ask, approval, notice }
+// Only populated by the local Grok monitor. No external request can set a route.
+struct GrokRoute: Equatable {
+    let key: String
+    let window: UInt
+    let message: UInt
+    var isForm = true
+    var step = 0
+    var total = 0
+}
+
+struct IslandEvent: Codable {
+    let id: String
+    let provider: Service
+    let kind: TaskKind
+    let source: String
+    let session: String
+    var questions: [Question] = []
+    var detail: String = ""
+    var expires: Double? = nil
+    // A route cannot enter through a JSON file, Hook or local socket.
+    private enum CodingKeys:String,CodingKey { case id,provider,kind,source,session,questions,detail,expires }
+    var grokRoute: GrokRoute? = nil
+    var completionText: String { provider == .grok && source == "唯讀" && detail == "回合已結束" ? detail : "任務已完成" }
+    var demo: Bool { source == "示範" }
+    var isInteractive: Bool { kind == .ask || kind == .approval }
+    var expired: Bool { expires.map { $0 <= Date().timeIntervalSince1970 } ?? false }
+    var acceptable: Bool {
+        !id.isEmpty && !expired && (kind != .ask || !questions.isEmpty) && questions.count <= 12 &&
+          Set(questions.map(\.id)).count == questions.count &&
+          questions.allSatisfy { ["single","multiple","text"].contains($0.mode) && $0.options.count <= 24 }
+    }
+    static func sample(_ kind: TaskKind, _ provider: Service = .deepseek, single: Bool = false) -> Self {
+        let questions = [
+            Question(id:"lang",header:"報告語言",question:"報告要使用哪種語言？",mode:"single",
+                     options:[Choice(label:"繁體中文",recommended:true), Choice(label:"English")],allowOther:false),
+            Question(id:"parts",header:"報告內容",question:"要包含哪些內容？",mode:"multiple",
+                     options:["摘要","圖表","附錄"].map { Choice(label:$0) },allowOther:false),
+            Question(id:"note",header:"備註",question:"還有什麼需要補充？",mode:"text",options:[],allowOther:true)
+        ]
+        return Self(id: UUID().uuidString, provider: provider, kind: kind, source: "示範", session:"B",
+                    questions:kind == .ask ? Array(questions.prefix(single ? 1 : 3)) : [],
+                    detail:kind == .approval ? "Bash · printf AQ_TEST" : "")
+    }
+}
+
+struct Draft {
+    var selected = Set<Int>()
+    var custom = false
+    var text = ""
+    var clean: String { text.trimmingCharacters(in:.whitespacesAndNewlines) }
+    func valid(_ q: Question) -> Bool {
+        let other = q.mode == "text" || custom
+        if other && (!q.allowOther || clean.isEmpty || text.utf8.count > 2000 || text.unicodeScalars.count > 500 ||
+            q.options.contains { $0.label.trimmingCharacters(in:.whitespacesAndNewlines) == clean }) { return false }
+        let count = selected.count + (other ? 1 : 0)
+        return count > 0 && (q.mode == "multiple" || count == 1)
+    }
+}
+
+final class TaskCard: ObservableObject {
+    let event: IslandEvent
+    @Published var drafts: [Draft]
+    @Published var busy = false
+    @Published var handoffFailed = false
+    @Published var count = 0
+    @Published var recent: IslandEvent?
+    var recentUntil: Date?
+    init(_ e: IslandEvent) {
+        event = e
+        drafts = Array(repeating: Draft(), count: e.questions.count)
+    }
+    func pick(_ i: Int, _ j: Int?) {
+        guard !busy, !event.expired, drafts.indices.contains(i) else { return }
+        let q = event.questions[i]
+        guard let j = j else {
+            guard q.allowOther else { return }
+            if q.mode != "multiple" || event.grokRoute != nil { drafts[i].selected.removeAll() }
+            drafts[i].custom.toggle()
+            return
+        }
+        guard q.options.indices.contains(j) else { return }
+        if q.mode == "multiple" {
+            if event.grokRoute != nil { drafts[i].custom = false }
+            if !drafts[i].selected.insert(j).inserted { drafts[i].selected.remove(j) }
+        } else {
+            drafts[i].selected = [j]
+            drafts[i].custom = false
+        }
+    }
+    var answered: Int { drafts.indices.filter { drafts[$0].valid(event.questions[$0]) }.count }
+    func submission(_ action: String) -> [String:Any]? {
+        guard !busy, !event.expired, event.isInteractive, event.grokRoute == nil else { return nil }
+        var payload: [String:Any] = ["id":event.id,"action":action]
+        switch action {
+        case "answers":
+            guard event.kind == .ask, !drafts.isEmpty, answered == drafts.count else { return nil }
+            payload["answers"] = drafts.indices.map { i -> [String:Any] in
+                let q = event.questions[i], d = drafts[i]
+                return ["id":q.id,"selected":d.selected.sorted(),"other":q.mode == "text" || d.custom ? d.text : ""]
+            }
+        case "decline": guard event.kind == .approval else { return nil }
+        case "defer": break
+        default: return nil
+        }
+        busy = true
+        return payload
+    }
+}
+
+// A reply always belongs to the original card, even if another app sends a task mid-edit.
+final class Inbox {
+    private(set) var cards = [TaskCard]()
+    var first: TaskCard? { cards.first }
+    @discardableResult func add(_ e: IslandEvent) -> Bool {
+        guard e.acceptable, cards.count < 96, !cards.contains(where: { $0.event.id == e.id }) else { return false }
+        let card = TaskCard(e)
+        if e.kind == .done { cards.append(card) }
+        else { cards.insert(card, at: cards.firstIndex(where: { $0.event.kind == .done }) ?? cards.count) }
+        updateCount()
+        return true
+    }
+    @discardableResult func replaceFirst(_ current:TaskCard, with event:IslandEvent) -> Bool {
+        guard first === current, current.event.id == event.id, event.acceptable else { return false }
+        let next = TaskCard(event)
+        next.recent = current.recent
+        next.recentUntil = current.recentUntil
+        cards[0] = next
+        updateCount()
+        return true
+    }
+    func remove(_ id: String) { cards.removeAll { $0.event.id == id }; updateCount() }
+    // The presenter animates a snapshot. Detach the old card before another
+    // request can take its place, even if sleep cancels the animation.
+    func beginRetraction() -> Bool {
+        guard !cards.isEmpty else { return false }
+        cards.removeFirst()
+        updateCount()
+        return true
+    }
+    /// Chosen from the pending list. The current card keeps its draft and moves behind it.
+    @discardableResult func bringToFront(_ id: String) -> Bool {
+        guard let current = first, !current.busy, let index = cards.firstIndex(where: { $0.event.id == id }),
+              index > 0, cards[index].event.kind != .done else { return false }
+        let card = cards.remove(at: index)
+        cards.insert(card, at: 0)
+        updateCount()
+        return true
+    }
+    func next() {
+        guard let current = first, !current.busy, cards.count > 1 else { return }
+        cards.removeFirst()
+        cards.insert(current, at: cards.firstIndex(where: { $0.event.kind == .done }) ?? cards.count)
+        updateCount()
+    }
+    private func updateCount() {
+        let n = cards.filter { $0.event.kind != .done }.count
+        for c in cards where c.count != n { c.count = n }
+    }
+}

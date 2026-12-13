@@ -1,0 +1,298 @@
+import Foundation
+
+private struct Stamp: Equatable {
+    let inode: ino_t
+    let size: Int
+    let seconds: Int
+    let nanos: Int
+
+    init?(_ path: String) {
+        var s = stat()
+        guard lstat(path,&s) == 0, s.st_mode & S_IFMT == S_IFREG, s.st_size >= 0 else { return nil }
+        inode = s.st_ino
+        size = Int(s.st_size)
+        seconds = s.st_mtimespec.tv_sec
+        nanos = s.st_mtimespec.tv_nsec
+    }
+}
+
+private struct Snapshot: Equatable {
+    let main: Stamp
+    let wal: Stamp?
+    init?(_ path: String, database: Bool) {
+        guard let stamp = Stamp(path) else { return nil }
+        main = stamp
+        wal = database ? Stamp(path+"-wal") : nil
+    }
+}
+
+private struct Cursor {
+    let stamp: Snapshot
+    var offset: Int?
+    var fingerprint: String?
+}
+
+private struct HistorySource {
+    let service: Service
+    let root: String
+    let depth: Int
+    func session(_ path: String, name: String) -> String? {
+        switch service {
+        case .codex:
+            guard name.hasPrefix("rollout-"), name.hasSuffix(".jsonl") else { return nil }
+            return String(name.dropLast(6).suffix(36))
+        case .claude: return name.hasSuffix(".jsonl") ? String(name.dropLast(6)) : nil
+        case .deepseek: return name == "session.v4.jsonl.zstd" ? path.split(separator:"/").last.map(String.init) : nil
+        case .grok: return nil  // Grok has no supported local history format.
+        case .antigravity: return name.hasSuffix(".db") ? String(name.dropLast(3)) : nil
+        }
+    }
+}
+
+private let histories = [
+    HistorySource(service:.codex,root:".codex/sessions",depth:3),
+    HistorySource(service:.claude,root:".claude/projects",depth:1),
+    HistorySource(service:.deepseek,root:".dsh/sessions",depth:2),
+    HistorySource(service:.antigravity,root:".gemini/antigravity/conversations",depth:0)
+]
+
+final class HistoryReader {
+    private let home: String
+    private var index = [String:Cursor]()
+    private var waiting = [String:Snapshot]()
+    private var decoders = [String:HarnessDecoder]()
+    private var order = [String]()
+    private var pending = [(id:String,path:String,key:String)]()
+    private var seen = Set<String>()
+    private var ring = [String]()
+    private var oldest = 0
+    private var started = false
+    private let lock = NSLock()
+    private var stopped = false
+    private var cancelled: Bool { lock.withLock { stopped } }
+    var settling: Bool { !waiting.isEmpty }
+    #if ISLAND_TESTING
+    var cursors: [String:Int] { decoders.mapValues { ObjectIdentifier($0).hashValue } }
+    var unsettled: [String] { Array(waiting.keys) }
+    var decoderCount: Int { decoders.count }
+    var seenCount: Int { seen.count }
+    var pendingCount: Int { pending.count }
+    #endif
+    init(home: URL) { self.home = home.resolvingSymlinksInPath().path }
+    func stop() { lock.withLock { stopped = true } }
+
+    private static func valid(_ id: String) -> Bool {
+        (1...128).contains(id.utf8.count) && id.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+        }
+    }
+
+    private func remember(_ id: String) -> Bool {
+        guard seen.insert(id).inserted else { return false }
+        if ring.count == 4096 {
+            seen.remove(ring[oldest])
+            ring[oldest] = id
+            oldest = (oldest+1) % ring.count
+        } else { ring.append(id) }
+        return true
+    }
+
+    private func clear(_ path: String, key: String? = nil, state: String = "cancelled", into out: inout [Delivery]) {
+        pending.removeAll { entry in
+            guard entry.path == path, key == nil || key == entry.key else { return false }
+            out.append(.close(entry.id,state))
+            return true
+        }
+    }
+
+    private func emit(_ row: HistoryRecord, _ provider: Service, _ sid: String, _ path: String, into out: inout [Delivery]) {
+        let key: String, questions: [Question]
+        switch row {
+        case .clear: clear(path,into:&out); return
+        case .resolved(let id): clear(path,key:id,state:"resolved",into:&out); return
+        case .done(let id):
+            clear(path,state:"resolved",into:&out)
+            key = id
+            questions = []
+        case .ask(let id,let qs): key = id; questions = qs
+        }
+        guard Self.valid(key) else { return }
+        let done = questions.isEmpty
+        let uid = Wire.digest(provider.rawValue,sid,done ? "done" : "ask",key)
+        guard remember(uid) else { return }
+        if !done {
+            if pending.count == 128 { out.append(.close(pending.removeFirst().id,"cancelled")) }
+            pending.append((uid,path,key))
+        }
+        let event = IslandEvent(id:uid,provider:provider,kind:done ? .done : .notice,source:"唯讀",
+                                session:String(Wire.digest(provider.rawValue,sid).prefix(8)),questions:questions,
+                                detail:done ? "" : "原程式持有這份問卷。請核對會話後，在原程式作答。")
+        out.append(.show(event))
+    }
+
+    private func discardDecoder(_ path: String) {
+        decoders.removeValue(forKey:path)
+        order.removeAll { $0 == path }
+    }
+
+    private func update(_ path: String, _ sig: Snapshot, _ provider: Service, _ sid: String, into out: inout [Delivery]) throws {
+        let prev = index[path]
+        if prev?.stamp == sig { waiting.removeValue(forKey:path); return }
+        let replaced = prev.map { $0.stamp.main.inode != sig.main.inode || $0.stamp.main.size > sig.main.size } ?? false
+        let first = !started || replaced
+        if replaced { clear(path,into:&out) }
+        if provider == .antigravity {
+            if !first && waiting[path] != sig { waiting[path] = sig; return }
+            waiting.removeValue(forKey:path)
+            let row = try Trajectory.tail(path,session:sid)
+            guard Snapshot(path,database:true) == sig else { waiting[path] = sig; return }
+            let fingerprint = Wire.sha(try JSONEncoder().encode(row))
+            index[path] = Cursor(stamp:sig,fingerprint:fingerprint)
+            if !first, let row, fingerprint != prev?.fingerprint {
+                if case .ask = row { clear(path,into:&out) }
+                emit(row,provider,sid,path,into:&out)
+            }
+            return
+        }
+        let size = sig.main.size
+        if first || prev?.stamp.main.size == size {
+            discardDecoder(path)
+            index[path] = Cursor(stamp:sig,offset:provider == .deepseek ? nil : size)
+            return
+        }
+        let fd = open(path,O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { throw Wire.Failure.unavailable }
+        defer { close(fd) }
+        var current = stat()
+        guard fstat(fd,&current) == 0, current.st_ino == sig.main.inode,
+              current.st_size >= size, current.st_mode & S_IFMT == S_IFREG else { throw Wire.Failure.invalid }
+        let result: (Int,[HistoryRecord])
+        if provider == .deepseek {
+            let decoder = try decoders[path] ?? HarnessDecoder(resume:prev?.offset)
+            discardDecoder(path)
+            result = try decoder.append(fd,size:size,baseline:prev?.stamp.main.size ?? 0,cancelled:{ self.cancelled })
+            if order.count == 4 { decoders.removeValue(forKey:order.removeFirst()) }
+            order.append(path)
+            decoders[path] = decoder
+        } else {
+            result = try readPlain(fd,provider,size:size,offset:prev?.offset ?? 0,cancelled:{ self.cancelled })
+        }
+        index[path] = Cursor(stamp:sig,offset:result.0)
+        for row in result.1 { emit(row,provider,sid,path,into:&out) }
+    }
+
+    func poll() -> [Delivery] {
+        var out = [Delivery]()
+        var existing = Set<String>()
+        existing.reserveCapacity(index.count)
+        func directory(_ path: String) -> Bool {
+            var s = stat()
+            return lstat(path,&s) == 0 && s.st_mode & S_IFMT == S_IFDIR
+        }
+        func visit(_ source: HistorySource, _ dir: String, depth: Int) {
+            // Stream names, never materialize an entire directory of Foundation URLs.
+            let fd = open(dir,O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            guard fd >= 0 else { return }
+            guard let entries = fdopendir(fd) else { close(fd); return }
+            defer { closedir(entries) }
+            while let entry = readdir(entries) {
+                if cancelled { return }
+                let type = Int32(entry.pointee.d_type)
+                guard type == DT_UNKNOWN || type == (depth > 0 ? DT_DIR : DT_REG) else { continue }
+                let length = Int(entry.pointee.d_namlen)
+                let name = withUnsafeBytes(of:&entry.pointee.d_name) { String(decoding:$0.prefix(length),as:UTF8.self) }
+                guard name != ".", name != ".." else { continue }
+                let path = dir+"/"+name
+                if depth > 0 {
+                    visit(source,path,depth:depth-1)
+                    continue
+                }
+                guard let sig = Snapshot(path,database:source.service == .antigravity) else { continue }
+                if let cursor = index[path], cursor.stamp == sig {
+                    existing.insert(path)
+                    waiting.removeValue(forKey:path)
+                    continue
+                }
+                guard let sid = source.session(dir,name:name), Self.valid(sid) else { continue }
+                existing.insert(path)
+                // Isolate partial writes or a malformed ledger from all other sessions.
+                try? update(path,sig,source.service,sid,into:&out)
+            }
+        }
+        for source in histories {
+            var dir = home
+            let present = source.root.split(separator:"/").allSatisfy { part in
+                dir += "/" + part
+                return directory(dir)
+            }
+            if present { visit(source,dir,depth:source.depth) }
+            if cancelled { return [] }
+        }
+        for path in index.keys where !existing.contains(path) {
+            clear(path,into:&out)
+            index.removeValue(forKey:path)
+            discardDecoder(path)
+        }
+        for path in waiting.keys where !existing.contains(path) { waiting.removeValue(forKey:path) }
+        started = true
+        // A question already resolved in the same batch should never flash on screen.
+        let closed = Set(out.compactMap { item -> String? in
+            if case .close(let id,_) = item { return id }
+            return nil
+        })
+        return out.filter { if case .show(let e) = $0 { return !closed.contains(e.id) }; return true }
+    }
+}
+
+final class HistoryMonitor {
+    private let queue = DispatchQueue(label:"local.aiquota.history",qos:.utility,autoreleaseFrequency:.workItem)
+    private var reader: HistoryReader?
+    private var timer: DispatchSourceTimer?
+    private var deliver: ([Delivery])->Void = { _ in }
+    private var signals = false
+    private var busy = false
+    private var dirty = false
+
+    func start(home: URL, signals: Bool, deliver: @escaping ([Delivery])->Void) {
+        self.signals = signals
+        self.deliver = deliver
+        guard reader == nil else { return }
+        reader = HistoryReader(home:home)
+        let timer = DispatchSource.makeTimerSource(queue:.main)
+        self.timer = timer
+        timer.setEventHandler { [weak self] in self?.changed() }
+        timer.resume()
+        changed()
+    }
+
+    func stop() {
+        reader?.stop()
+        reader = nil
+        timer?.cancel()
+        timer = nil
+        dirty = false
+        busy = false
+    }
+
+    func changed() {
+        guard let reader else { return }
+        if busy { dirty = true; return }
+        busy = true
+        queue.async { [weak self] in
+            let rows = reader.poll()
+            let settling = reader.settling
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.reader === reader else { return }
+                self.busy = false
+                self.deliver(rows)
+                if self.dirty {
+                    self.dirty = false
+                    self.changed()
+                } else {
+                    let delay: Double = self.signals && !settling ? 30 : 2
+                    self.timer?.schedule(deadline:.now()+delay,leeway:.milliseconds(100))
+                }
+            }
+        }
+    }
+}

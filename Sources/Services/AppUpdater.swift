@@ -101,14 +101,12 @@ final class AppUpdater: ObservableObject {
     }
 
     private static var updaterWorkspaceDir: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("AIQuota", isDirectory: true)
+        AppVariant.supportDirectory
             .appendingPathComponent("updater-repo", isDirectory: true)
     }
 
     private static var lastSwapErrorLogURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("AIQuota", isDirectory: true)
+        AppVariant.supportDirectory
             .appendingPathComponent("last-update-error.log")
     }
 
@@ -151,6 +149,12 @@ final class AppUpdater: ObservableObject {
         let cleanRepo = Self.normalizeRepoURL(repoURL)
         lastCheckedRepoURL = cleanRepo
         progressLog = []
+
+        // 開發驗收版不得替換 /Applications 內使用中的正式版。
+        if AppVariant.isDevelopment {
+            phase = .failed(L("開發驗收版不執行線上更新，請以 build.sh 重新建置。", "开发验收版不执行在线更新，请以 build.sh 重新构建。", "Development builds never self-update. Rebuild with build.sh."))
+            return
+        }
 
         // 先比對遠端與本機 Commit SHA，若已一致直接顯示「已是最新版本」；若遠端已前進超過使用者確認的 SHA，先提示新版本讓使用者重新確認
         if !force {

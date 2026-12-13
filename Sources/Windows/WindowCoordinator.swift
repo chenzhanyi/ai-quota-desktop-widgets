@@ -14,6 +14,8 @@ final class WindowCoordinator: NSObject {
     private var cancellables: Set<AnyCancellable> = []
     private var globalEscMonitor: Any?
     private var localEscMonitor: Any?
+    /// 由 App 層注入的額外選單（任務膠囊）。保持鬆耦合，Windows 模組不依賴膠囊型別。
+    var statusMenuExtension: (() -> NSMenuItem?)?
 
     init(state: AppState) {
         self.state = state
@@ -134,6 +136,11 @@ final class WindowCoordinator: NSObject {
         let trafficItem = NSMenuItem(title: L("設定流量查詢連結…", "设置流量查询链接…", "Configure Traffic Link…"), action: #selector(menuOpenTrafficSettings), keyEquivalent: "")
         trafficItem.target = self
         menu.addItem(trafficItem)
+
+        if let extra = statusMenuExtension?() {
+            menu.addItem(.separator())
+            menu.addItem(extra)
+        }
 
         menu.addItem(.separator())
 

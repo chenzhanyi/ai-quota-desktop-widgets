@@ -553,8 +553,7 @@ final class ClaudeReadyHistoryStore {
         if let fileURL {
             self.fileURL = fileURL
         } else {
-            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-                .appendingPathComponent("AIQuota", isDirectory: true)
+            let dir = AppVariant.supportDirectory
             self.fileURL = dir.appendingPathComponent("claude-ready-history.json")
         }
     }

@@ -5,7 +5,17 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="AI 額度"
 EXEC_NAME="AIQuota"
 BUNDLE_ID="com.local.aiquota"
-APP_VERSION="1.5.7"
+APP_VERSION="1.6.0"
+# AIQUOTA_VARIANT=dev 產生可與正式版並存的開發驗收版：獨立 Bundle ID、設定資料夾與任務膠囊通道，
+# 不執行線上更新，也不支援 --install（避免替換 /Applications 內使用中的正式版）。
+VARIANT="${AIQUOTA_VARIANT:-}"
+if [[ "$VARIANT" == "dev" ]]; then
+  APP_NAME="AI 額度 Dev"
+  BUNDLE_ID="com.local.aiquota.dev"
+elif [[ -n "$VARIANT" ]]; then
+  echo "❌ 未知的 AIQUOTA_VARIANT：$VARIANT（僅支援 dev）" >&2
+  exit 1
+fi
 DEFAULT_REPO_URL="https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
 GIT_SHA_FULL="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo "")"
 BUILD_DIR="$ROOT_DIR/build"
@@ -20,6 +30,10 @@ for arg in "$@"; do
     INSTALL=1
   fi
 done
+if [[ "$INSTALL" -eq 1 && "$VARIANT" == "dev" ]]; then
+  echo "❌ 開發驗收版不可安裝至 /Applications，請直接開啟 build 內的 App。" >&2
+  exit 1
+fi
 
 echo "==> 清理並建立 App Bundle 結構..."
 rm -rf "$APP_BUNDLE"
@@ -31,13 +45,29 @@ while IFS= read -r file; do
   SWIFT_FILES+=("$file")
 done < <(find "$ROOT_DIR/Sources" -name '*.swift' | sort)
 
-echo "==> 使用系統 Swift 編譯 (${#SWIFT_FILES[@]} 個檔案)..."
 MOD_CACHE="/tmp/aiquota-swift-module-cache"
 mkdir -p "$MOD_CACHE"
+
+echo "==> 編譯內附 Zstandard 1.5.7 解碼器（僅解壓功能，BSD 授權）..."
+ZSTD_SRC="$ROOT_DIR/ThirdParty/zstd/lib"
+ZSTD_OBJ="$(mktemp -d "${TMPDIR:-/tmp}/aiquota-zstd.XXXXXX")"
+trap 'rm -rf "$ZSTD_OBJ"' EXIT
+for unit in common/debug common/entropy_common common/error_private common/fse_decompress common/pool \
+            common/threading common/xxhash common/zstd_common decompress/huf_decompress decompress/zstd_ddict \
+            decompress/zstd_decompress decompress/zstd_decompress_block; do
+  clang -c -O2 -arch arm64 -mmacosx-version-min=14.0 -fvisibility=hidden \
+    -DZSTD_DISABLE_ASM=1 -DZSTD_LEGACY_SUPPORT=0 -DXXH_NAMESPACE=ZSTD_ \
+    -I"$ZSTD_SRC" -I"$ZSTD_SRC/common" "$ZSTD_SRC/$unit.c" -o "$ZSTD_OBJ/${unit//\//_}.o"
+done
+libtool -static -o "$ZSTD_OBJ/libzstd.a" "$ZSTD_OBJ"/*.o 2>/dev/null
+
+echo "==> 使用系統 Swift 編譯 (${#SWIFT_FILES[@]} 個檔案)..."
 CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -O \
   -parse-as-library \
   -import-objc-header "$ROOT_DIR/Sources/Support/KeychainInteraction.h" \
+  -I "$ROOT_DIR/Sources/Support/CZstd" \
+  -Xcc -I"$ZSTD_SRC" \
   -module-cache-path "$MOD_CACHE" \
   -target arm64-apple-macosx14.0 \
   -framework AppKit \
@@ -48,7 +78,13 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -framework Security \
   -lsqlite3 \
   "${SWIFT_FILES[@]}" \
+  "$ZSTD_OBJ/libzstd.a" \
   -o "$MACOS_DIR/$EXEC_NAME"
+
+echo "==> 複製任務膠囊資源（提示音、使用說明、第三方授權）..."
+mkdir -p "$RES_DIR/Capsule"
+cp "$ROOT_DIR"/Resources/Capsule/*.wav "$ROOT_DIR/Resources/Capsule/CapsuleGuide.md" "$RES_DIR/Capsule/"
+cp "$ROOT_DIR/ThirdParty/zstd/LICENSE" "$RES_DIR/Capsule/Zstandard-LICENSE.txt"
 
 echo "==> 生成 Info.plist..."
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
@@ -73,11 +109,13 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>14</string>
+    <string>15</string>
     <key>GitCommitSHA</key>
     <string>${GIT_SHA_FULL}</string>
     <key>GitRepoURL</key>
     <string>${DEFAULT_REPO_URL}</string>
+    <key>AIQuotaVariant</key>
+    <string>${VARIANT}</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>
