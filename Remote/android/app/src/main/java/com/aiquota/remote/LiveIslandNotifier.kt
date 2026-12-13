@@ -113,10 +113,13 @@ class LiveIslandNotifier(private val context: Context) {
             val progressStyle = Notification.ProgressStyle()
                 .setProgress(if (task.kind == "done") 100 else 50)
                 .setStyledByProgress(true)
+            val liveExtras = android.os.Bundle().apply {
+                putBoolean("android.requestPromotedOngoing", task.kind != "done")
+            }
             builder
                 .setStyle(progressStyle)
                 .setShortCriticalText(shortChip)
-                .setRequestPromotedOngoing(task.kind != "done")
+                .addExtras(liveExtras)
         }
 
         nm.notify(NOTIF_LIVE_TASK_ID, builder.build())
