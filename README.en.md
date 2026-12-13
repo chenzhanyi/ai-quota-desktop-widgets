@@ -6,13 +6,13 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-No%20Xcode%20Required-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.6.5-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.6.6-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
 [繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**
 
-<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.5/AIQuota-v1.6.5-macOS-arm64.dmg"><img src="https://img.shields.io/badge/Download-v1.6.5%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="Download" /></a>
+<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.6/AIQuota-v1.6.6-macOS-arm64.dmg"><img src="https://img.shields.io/badge/Download-v1.6.6%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="Download" /></a>
 
 [All releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases) · [Supported Providers](#supported-widgets) · [Screenshots](#screenshots) · [Installation](#installation) · [Privacy & Data Sources](#data-sources--privacy) · [Changelog](CHANGELOG.md)
 
@@ -130,7 +130,7 @@ The Settings window smoothly animates its height per tab. The **Updates** tab co
 
 ### Option 1: Direct DMG Install (Recommended)
 
-1. Download the latest `AIQuota-v1.6.5-macOS-arm64.dmg` from [GitHub Releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) (Apple Silicon, macOS 14+).
+1. Download the latest `AIQuota-v1.6.6-macOS-arm64.dmg` from [GitHub Releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) (Apple Silicon, macOS 14+).
 2. Open the DMG and drag **`AI 額度.app`** into `Applications`, then launch (quit any previous version from the menu bar before upgrading).
 
 ### Option 2: Build from Source (No Xcode Required)

@@ -6,13 +6,13 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20编译-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.6.5-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.6.6-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
 [繁體中文](README.md) · **简体中文** · [English](README.en.md)
 
-<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.5/AIQuota-v1.6.5-macOS-arm64.dmg"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BD%BD-v1.6.5%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="立即下载" /></a>
+<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.6/AIQuota-v1.6.6-macOS-arm64.dmg"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BD%BD-v1.6.6%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="立即下载" /></a>
 
 [历史版本](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases) · [功能总览](#支持项目一览) · [效果截图](#效果截图) · [快速安装](#安装方式) · [隐私与数据来源](#数据来源与隐私原则) · [更新日志](CHANGELOG.md)
 
@@ -130,7 +130,7 @@
 
 ### 方式一：DMG 直接安装（推荐）
 
-1. 前往 [Releases 发行页](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下载最新的 `AIQuota-v1.6.5-macOS-arm64.dmg`（支持 Apple Silicon M 系列、macOS 14+）。
+1. 前往 [Releases 发行页](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下载最新的 `AIQuota-v1.6.6-macOS-arm64.dmg`（支持 Apple Silicon M 系列、macOS 14+）。
 2. 打开 DMG，将 **`AI 額度.app`** 拖拽至「应用程序」文件夹后启动即可（升级前请先从顶部菜单栏退出旧版）。
 
 ### 方式二：从源码一键编译（免 Xcode）

@@ -6,13 +6,13 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20編譯-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.6.5-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.6.6-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
 **繁體中文** · [简体中文](README.zh-CN.md) · [English](README.en.md)
 
-<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.5/AIQuota-v1.6.5-macOS-arm64.dmg"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BC%89-v1.6.5%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="立即下載" /></a>
+<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.6/AIQuota-v1.6.6-macOS-arm64.dmg"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BC%89-v1.6.6%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="立即下載" /></a>
 
 [歷年版本](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases) · [功能總覽](#支援項目一覽) · [效果截圖](#效果截圖) · [快速安裝](#安裝方式) · [隱私與資料來源](#資料來源與隱私原則) · [更新日誌](CHANGELOG.md)
 
@@ -41,7 +41,7 @@
 - **🔊 四種提示音**：完成、需要審核、等待作答、已提交，可分別開關、試聽、調音量，不動系統音量。
 - **🔒 純本機**：只走同一使用者的本機 Unix socket，不用官方 Remote Control、不上雲、不讀憑據、不上傳對話。
 
-一切設定集中在「偏好設定 → 任務膠囊」，詳細用法見下方[任務膠囊](#任務膠囊v165)。
+一切設定集中在「偏好設定 → 任務膠囊」，詳細用法見下方[任務膠囊](#任務膠囊v166)。
 
 ---
 
@@ -126,12 +126,12 @@
 
 ---
 
-## 任務膠囊（v1.6.5）
+## 任務膠囊（v1.6.6）
 
 到 **偏好設定 → 任務膠囊** 設定監聽、接入助手、顯示與提示音。**授權中心** 集中處理輔助使用、系統通知、額度查詢和鑰匙圈。選單列只在有待辦時顯示「顯示待處理膠囊」。黑色膠囊會在目前螢幕上緣中央彈出，不搶焦點。完成提醒約 3.5 秒後收起，問卷與裁定則保持置頂，直到處理、取消或過期。支援單題、多題、單選、複選、自由輸入與「其他」。推薦選項不會預選。收合時保留草稿，可在「待處理與示範」切換任務。
 
 - 開啟 **全平台監聽 → 監聽所有對話** 即涵蓋 Codex、Claude Code、DeepSeek Harness、Antigravity 和 Grok Bot 的新事件，不用指定對話。初次啟動時監聽預設關閉。開啟後會記住監聽、Grok 任務提醒與原生問卷選擇。在「任務膠囊 → 截圖與遠端桌面」開放擷取後會保留選擇，錄影和分享畫面也可能顯示草稿。Codex 原對話、原生問卷、Grok 及審批視窗辨識需要輔助使用。
-- 本機工具 `aq_ask`、Claude 問卷 Hook、Grok Bot 及 [Codex Desktop 原生問卷](docs/images/capsule/codex-native.png) 可提交答案。Codex 需能在單一視窗核對唯一側欄會話和原生題目。Claude 和 Codex 的審批 Hook 可拒絕本次操作，Codex 需要先檢閱信任狀態。其他提示提供開啟原程式或對應視窗的入口。膠囊不核准任何操作。詳見[使用說明](Resources/Capsule/CapsuleGuide.md)。
+- 本機工具 `aq_ask`、Claude 問卷 Hook、Grok Bot，以及 [Codex Desktop](docs/images/capsule/codex-native.png)、DeepSeek Harness 和 Antigravity 的原生問卷都可在膠囊提交答案。DeepSeek 與 Antigravity 提交前會用原卡片的上一題／下一題逐頁核對每一題，畫面上只有一張問卷卡時才填寫。Codex 需能在單一視窗核對唯一側欄會話和原生題目。Claude 和 Codex 的審批 Hook 可拒絕本次操作，Codex 需要先檢閱信任狀態。其他提示提供開啟原程式或對應視窗的入口。膠囊不核准任何操作。詳見[使用說明](Resources/Capsule/CapsuleGuide.md)。
 - **[接入助手](docs/images/capsule/setup.png)**　在「任務膠囊 → 接入助手」勾選客戶端並按「安裝所選」，也可以複製指令或復原。設定套用到該平台的所有專案，寫入後請重新載入客戶端。Grok Bot 使用原生問卷。若要自行合併，請在同一張卡片點「匯出手動範本」。
 - **命令列**　執行 `"/Applications/AI 額度.app/Contents/MacOS/AIQuota" --setup install all` 預覽，加上 `--yes` 才會套用。腳本可以透過 `--call codex aq_done` 和 `--call codex aq_ask` 直接呼叫本機膠囊。詳見[平台差異與命令列範例](Resources/Capsule/CapsuleGuide.md)。
 - **安全**：本機 Unix socket 限同一使用者（資料夾 0700、socket 0600），請求綁定裝置、平台、會話、回合、請求與有效期；鎖屏、重放、逾時或桌面已處理都會停止提交。不使用官方 Remote Control 或雲端硬碟，不讀取憑據、不上傳對話。
@@ -150,7 +150,7 @@ open "build/AI 額度 Dev.app"
 
 ### 方式一：DMG 直接安裝（推薦）
 
-1. 前往 [Releases 發行頁](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下載最新的 `AIQuota-v1.6.5-macOS-arm64.dmg`（支援 Apple Silicon M 系列、macOS 14+）。
+1. 前往 [Releases 發行頁](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下載最新的 `AIQuota-v1.6.6-macOS-arm64.dmg`（支援 Apple Silicon M 系列、macOS 14+）。
 2. 打開 DMG，將 **`AI 額度.app`** 拖曳至「應用程式」資料夾後啟動即可（升級前請先從頂部選單列結束舊版）。
 
 ### 方式二：從原始碼一鍵編譯（免 Xcode）
