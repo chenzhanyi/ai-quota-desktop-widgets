@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="AI 額度"
 EXEC_NAME="AIQuota"
 BUNDLE_ID="com.local.aiquota"
-APP_VERSION="1.5.4"
+APP_VERSION="1.5.5"
 DEFAULT_REPO_URL="https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
 GIT_SHA_FULL="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo "")"
 BUILD_DIR="$ROOT_DIR/build"
@@ -37,6 +37,7 @@ mkdir -p "$MOD_CACHE"
 CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -O \
   -parse-as-library \
+  -import-objc-header "$ROOT_DIR/Sources/Support/KeychainInteraction.h" \
   -module-cache-path "$MOD_CACHE" \
   -target arm64-apple-macosx14.0 \
   -framework AppKit \
@@ -72,7 +73,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>11</string>
+    <string>12</string>
     <key>GitCommitSHA</key>
     <string>${GIT_SHA_FULL}</string>
     <key>GitRepoURL</key>
@@ -184,8 +185,8 @@ icns.append(body)
 try! icns.write(to: URL(fileURLWithPath: outFile))
 SWIFT_ICON
 
-echo "==> Ad-hoc 簽章與驗證..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+echo "==> 簽章與驗證..."
+codesign --force --deep --sign "${AIQUOTA_SIGN_IDENTITY:--}" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "✅ 編譯完成：$APP_BUNDLE"

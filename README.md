@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20編譯-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.4-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.5.5-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -129,8 +129,9 @@ chmod +x build.sh
 
 - **桌面互動**：無須進入編輯模式即可直接拖曳小工具；靠近其他小工具或螢幕邊緣會自動磁吸（按住 `⌥` 暫時取消）；在任意卡片按右鍵可切換尺寸、移至另一螢幕、切換「分段方格／連續條」或「液態玻璃／純黑深色」。
 - **官方額度授權（可選）**：點選單列 → **「偏好設定 → 一般與授權」** 開啟官方額度查詢（預設關閉，嚴格唯讀不保存憑證、不自動續登）。
-  - **Claude** 保持 Claude 桌面版開啟，點卡片上的 `↻` 可單獨刷新。登入 Claude Code 並開啟官方同步後，可查看重置倒數和各模型週限額。若官方提供每週重置時間，小工具會在重置後自動查詢。等待新資料時顯示「—」，同步失敗可點 Claude 圖示看原因。
+  - **Claude** 在「官方額度查詢授權」選擇「自動」，以 Claude Code 查詢官方額度，同時比對同組織的 Desktop 紀錄。收到限流回應會顯示重試時間，點 `↻` 仍可重讀本機紀錄。「僅 Desktop」不讀 Claude Code 的鑰匙圈項目。桌面版可能延遲寫入，超過 20 分鐘的讀數會標成舊紀錄，可在 Claude「設定 → 使用量」核對。
   - **Antigravity**：安裝並登入官方 CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`）即可自動顯示四項模型剩餘額度。
+- **鑰匙圈授權** 啟動和背景查詢不彈出驗證框。若卡片提示授權，點該卡片的 `↻`，確認 App 和項目名稱。若想讓同一版本在重啟後繼續使用，請針對該項目選「永遠允許」（Always Allow）。Claude Code 和 DeepSeek 分開授權。臨時簽章的新版可能需要重新授權。
 - **DeepSeek 金鑰**：選單列 → **「設定 DeepSeek 餘額金鑰…」** 貼上 `sk-...`（安全存於 macOS 鑰匙圈），可選填滿格基準金額與低餘額警示門檻。
 - **流量連結**：選單列 → **「設定流量查詢連結…」** 貼上 eSIM／漫遊查詢網址，並可選填套餐總量（GB）。
 - **語言切換**：於「偏好設定 → 一般與授權 → 介面語言」選擇 **跟隨系統 / 简体中文 / 繁體中文 / English**，立即生效免重啟。
@@ -143,7 +144,7 @@ chmod +x build.sh
 App 內建 **「偏好設定 → 資料從哪來」** 完整列出每項來源與網路行為：
 
 - **Antigravity**：唯讀 `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`、`conversation_summaries.db`；開啟授權且已裝 `agy` 時呼叫 `agy usage --json`。
-- **Claude** 唯讀 `~/.claude/projects/**/*.jsonl`，並依 Claude 桌面版 `config.json` 內的組織讀取 `plan-usage-history.json`。僅在啟用官方同步且桌面版執行時查詢 OAuth 用量，並讀取 `~/.claude.json` 的組織 ID。若官方回應未附組織 ID，會用這項本機資料核對來源。關閉桌面版即停止讀取。
+- **Claude** 唯讀 `~/.claude/projects/**/*.jsonl`，並依 Claude 桌面版 `config.json` 內的組織讀取 `plan-usage-history.json`。僅在啟用官方同步、選擇自動模式且桌面版執行時查詢 OAuth 用量，並讀取 `~/.claude.json` 的組織 ID。若官方回應未附組織 ID，會用這項本機資料核對來源。關閉桌面版即停止讀取。
 - **Claude Ready**：本機系統檢查公網 IPv6、DNS、代理／TUN、終端變數與時區，歷史基準僅存於 `~/Library/Application Support/AIQuota/claude-ready-history.json`；網路層不依賴第三方商業檢測站，僅直測 `claude.ai`／`api.anthropic.com`／`1.1.1.1`／`status.anthropic.com` 與標準 DNS／RIR RDAP。
 - **Codex**：唯讀 `~/.codex/sessions/**/*.jsonl`（含 Token 與 `rate_limits`）；開啟授權時唯讀同步官方介面。
 - **DeepSeek**：會話與 Token 唯讀自 `~/.dsh/sessions/`（支援 `DSH_HOME`）；API Key 存於系統鑰匙圈（`com.local.aiquota.deepseek`），僅查 `GET https://api.deepseek.com/user/balance`；本機每日差值帳本存於 `~/Library/Application Support/AIQuota/deepseek-ledger.json`。

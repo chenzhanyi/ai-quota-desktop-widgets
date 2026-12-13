@@ -266,16 +266,20 @@ final class LocalLogScanner: @unchecked Sendable {
         var codeOrgId: String?
     }
 
+    var claudeHistoryURL: URL {
+        URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/Claude/plan-usage-history.json")
+    }
+
     // This read uses only immutable paths. It never waits for the transcript scanner's lock.
     func claudeQuotaContext(includeCode: Bool, shouldContinue: () -> Bool) -> ClaudeQuotaContext {
-        let directory = URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/Claude")
+        let directory = claudeHistoryURL.deletingLastPathComponent()
         var context = ClaudeQuotaContext()
         guard shouldContinue() else { return context }
         if let data = try? Data(contentsOf: directory.appendingPathComponent("config.json")),
            let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             context.activeOrgId = Self.organizationID(config["lastActiveOrgUuid"] as? String)
         }
-        if shouldContinue(), let data = try? Data(contentsOf: directory.appendingPathComponent("plan-usage-history.json")) {
+        if shouldContinue(), let data = try? Data(contentsOf: claudeHistoryURL) {
             context.desktop = Self.parseClaudeDesktopUsageHistory(data: data, activeOrg: context.activeOrgId)
         }
         if includeCode, shouldContinue() {
@@ -346,7 +350,7 @@ final class LocalLogScanner: @unchecked Sendable {
         guard !windows.isEmpty else { return nil }
 
         let ageSec = now.timeIntervalSince(observedAt)
-        let isStale = ageSec > 3 * 3600
+        let isStale = ageSec > 20 * 60
         let reason = isStale ? L("桌面版紀錄（\(Formatters.relativeTime(observedAt))）", "桌面版记录（\(Formatters.relativeTime(observedAt))）", "Desktop cache (\(Formatters.relativeTime(observedAt)))") : nil
 
         return ProviderQuotaSnapshot(

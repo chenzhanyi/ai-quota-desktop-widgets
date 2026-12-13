@@ -271,6 +271,7 @@ struct AppSettings: Codable, Equatable {
     var language: AppLanguage = .system
     /// 是否允許連線官方伺服器查詢 Claude / Codex 額度（預設關閉，需使用者明確同意）
     var allowOfficialQuotaFetch: Bool = false
+    var claudeDesktopOnly: Bool = false
     /// 是否允許查詢使用者自訂的流量連結
     var allowTrafficFetch: Bool = true
     /// 自動刷新間隔（秒）
@@ -301,7 +302,7 @@ struct AppSettings: Codable, Equatable {
     var widgets: [WidgetInstance] = []
 
     enum CodingKeys: String, CodingKey {
-        case language, allowOfficialQuotaFetch, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, claudeReadyAutoCheckOnNetworkChange, claudeReadyNotifyOnRisk, trafficLinks, selectedTrafficLinkId, deepSeekAccounts, selectedDeepSeekAccountId, widgets
+        case language, allowOfficialQuotaFetch, claudeDesktopOnly, allowTrafficFetch, refreshIntervalSeconds, includeCacheReads, quotaBarStyle, widgetMaterial, updateRepoURL, autoCheckUpdatesOnLaunch, claudeReadyAutoCheckOnNetworkChange, claudeReadyNotifyOnRisk, trafficLinks, selectedTrafficLinkId, deepSeekAccounts, selectedDeepSeekAccountId, widgets
     }
 
     init() {}
@@ -309,6 +310,7 @@ struct AppSettings: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
+        claudeDesktopOnly = try c.decodeIfPresent(Bool.self, forKey: .claudeDesktopOnly) ?? false
         allowOfficialQuotaFetch = try c.decodeIfPresent(Bool.self, forKey: .allowOfficialQuotaFetch) ?? false
         allowTrafficFetch = try c.decodeIfPresent(Bool.self, forKey: .allowTrafficFetch) ?? true
         refreshIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalSeconds) ?? 300

@@ -286,6 +286,32 @@ struct SettingsView: View {
                 }
                 .toggleStyle(.switch)
 
+                if state.settings.allowOfficialQuotaFetch {
+                    HStack {
+                        Text(L("Claude 額度來源", "Claude 额度来源", "Claude quota source"))
+                        Spacer()
+                        Picker("", selection: Binding(
+                            get: { state.settings.claudeDesktopOnly },
+                            set: { desktopOnly in
+                                state.settings.claudeDesktopOnly = desktopOnly
+                                state.invalidateClaudeWork()
+                                state.saveSettings()
+                                Task { await state.refreshClaudeOnly() }
+                            }
+                        )) {
+                            Text(L("自動", "自动", "Auto")).tag(false)
+                            Text(L("僅 Desktop", "仅 Desktop", "Desktop only")).tag(true)
+                        }
+                        .labelsHidden().pickerStyle(.segmented).frame(width: 206)
+                    }
+                    Text(state.settings.claudeDesktopOnly
+                         ? L("僅讀取 Desktop 寫入的歷史紀錄，可能落後於使用量頁面。", "仅读取 Desktop 写入的历史记录，可能落后于使用量页面。", "Reads only Desktop history. It may lag behind the Usage page.")
+                         : L("自動核對 Claude Code 與 Desktop，採用同組織較新的讀數。遇到限流會等待後再試。", "自动核对 Claude Code 与 Desktop，采用同组织较新的读数。遇到限流会等待后再试。", "Auto uses the newer reading for matching Claude Code and Desktop organizations and backs off when rate limited."))
+                        .font(.caption).foregroundColor(HUDTheme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Text(L("啟動與背景刷新不會彈出鑰匙圈視窗。如需授權，請點該卡片的 ↻。", "启动与后台刷新不会弹出钥匙串窗口。如需授权，请点对应卡片的 ↻。", "Startup and background refresh are silent. Click ↻ on a card to authorize Keychain access."))
+                    .font(.caption).foregroundColor(HUDTheme.textSecondary).fixedSize(horizontal: false, vertical: true)
+
                 Divider().background(HUDTheme.subtleDivider)
 
                 HStack(spacing: 8) {
@@ -580,7 +606,10 @@ struct SettingsView: View {
                                 Spacer()
 
                                 Button(action: {
-                                    state.deleteDeepSeekAccount(id: acct.id)
+                                    guard state.deleteDeepSeekAccount(id: acct.id) else {
+                                        dsTestStatus = L("鑰匙圈未能刪除金鑰，已保留帳號設定", "钥匙串未能删除密钥，已保留账号设置", "Keychain deletion failed. Account settings were kept.")
+                                        return
+                                    }
                                     loadDeepSeekDraft(from: state.settings.activeDeepSeekAccount)
                                 }) {
                                     Image(systemName: "trash")
@@ -1150,7 +1179,7 @@ struct SettingsView: View {
                     "~/Library/Application Support/Claude/config.json",
                     "~/.claude.json"
                 ],
-                localNote: L("本機統計對話 Token，並依桌面版目前的組織讀取額度紀錄。開啟官方同步後，才會讀取 ~/.claude.json 的組織 ID 來核對 Claude Code 的額度來源。", "本地统计对话 Token，并按桌面版当前组织读取额度记录。开启官方同步后，才会读取 ~/.claude.json 的组织 ID 来核对 Claude Code 的额度来源。", "Counts local tokens and reads quota history for the active Desktop organization. Only with official sync enabled does the app check the Claude Code organization ID in ~/.claude.json."),
+                localNote: L("本機統計對話 Token，並依桌面版目前的組織讀取額度紀錄。開啟官方同步並選擇自動模式後，才會讀取 ~/.claude.json 的組織 ID 來核對 Claude Code 的額度來源。", "本地统计对话 Token，并按桌面版当前组织读取额度记录。开启官方同步并选择自动模式后，才会读取 ~/.claude.json 的组织 ID 来核对 Claude Code 的额度来源。", "Counts local tokens and reads quota history for the active Desktop organization. Only in Auto with official sync enabled does the app check the Claude Code organization ID in ~/.claude.json."),
                 networkNote: L("僅在開啟官方額度授權且 Claude 桌面版執行中時，唯讀讀取鑰匙圈憑證查詢官方 OAuth 用量介面，取得精確重置倒數與各模型週限額。", "仅在开启官方额度授权且 Claude 桌面版运行中时，只读读取钥匙串凭证查询官方 OAuth 用量接口，获取精确重置倒计时与各模型周限额。", "When opted-in and Claude Desktop is open, reads Keychain OAuth token to fetch reset times & per-model limits."),
                 privacyNote: L("特別安全規矩：Claude 桌面版一關閉即刻停止一切檔案與網路讀取，畫面凍結變暗，重開後才自動恢復。", "特别安全规则：Claude 桌面版一关闭立刻停止一切文件与网络读取，画面冻结变暗，重开后才自动恢复。", "Safety rule: Immediately halts all reads and freezes/dims the card the moment Claude Desktop quits.")
             )

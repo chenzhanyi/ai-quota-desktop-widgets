@@ -51,25 +51,70 @@ final class AppState: ObservableObject {
     @Published private var activeClaudeQuotaTask: Task<Void, Never>?
     private var claudeCodeOrgId: String?
     private var claudeResetTask: Task<Void, Never>?
+    private var claudeHistoryWatch: AnyCancellable?
+    private static let backoffKey = "ClaudeQuotaRetry.v1"
+    private let retryDefaults: UserDefaults?
+    @Published private var claudeBackoff: ClaudeQuotaBackoff?
+    private var lastClaudeRequestAt: Date?
+
+    var usesClaudeCode: Bool { settings.allowOfficialQuotaFetch && !settings.claudeDesktopOnly }
+
+    var claudeRetryAt: Date? {
+        guard usesClaudeCode, let until = claudeBackoff?.until, until > Date() else { return nil }
+        return until
+    }
+
+    var claudeSyncNotice: String? {
+        if let until = claudeRetryAt {
+            let time = Formatters.quotaTime(until)
+            return L("CLI 限流 · \(time) 重試", "CLI 限流 · \(time) 重试", "CLI limited · retry \(time)")
+        }
+        return claudeQuotaError
+    }
+
+    private func saveBackoff(_ backoff: ClaudeQuotaBackoff?) {
+        guard backoff != claudeBackoff else { return }
+        claudeBackoff = backoff
+        if let backoff, let data = try? JSONEncoder().encode(backoff) {
+            retryDefaults?.set(data, forKey: Self.backoffKey)
+        } else {
+            retryDefaults?.removeObject(forKey: Self.backoffKey)
+        }
+    }
 
     var isRefreshingClaudeQuota: Bool { activeClaudeQuotaTask != nil }
 
     var claudeCardQuota: ProviderQuotaSnapshot {
-        guard settings.allowOfficialQuotaFetch, let official = claudeOfficialQuota else { return claudeQuota }
+        guard usesClaudeCode, let official = claudeOfficialQuota else { return claudeQuota }
         // Never assign the Desktop organization to a CLI reading. An explicit server ID
         // takes precedence over the profile hint used to select the labelled CLI source.
         if let desktop = claudeQuota.organizationId, let source = official.organizationId ?? claudeCodeOrgId {
-            return desktop.caseInsensitiveCompare(source) == .orderedSame ? official : claudeQuota
+            guard desktop.caseInsensitiveCompare(source) == .orderedSame else { return claudeQuota }
+            if let local = claudeQuota.updatedAt, let remote = official.updatedAt, local > remote {
+                return claudeQuota
+            }
+            return official
         }
         return claudeQuota.windows.isEmpty ? official : claudeQuota
     }
 
+    var claudeDesktopOutdated: Bool {
+        let quota = claudeCardQuota
+        return quota.planLabel == "Desktop" && quota.isStale
+    }
+
     var claudeShowsSeparateCLI: Bool {
-        settings.allowOfficialQuotaFetch && claudeOfficialQuota != nil && claudeCardQuota != claudeOfficialQuota
+        guard usesClaudeCode, let official = claudeOfficialQuota else { return false }
+        if let desktop = claudeQuota.organizationId, let source = official.organizationId ?? claudeCodeOrgId {
+            return desktop.caseInsensitiveCompare(source) != .orderedSame
+        }
+        return !claudeQuota.windows.isEmpty
     }
 
     @Published var claudeReadySnapshot: ClaudeReadySnapshot = ClaudeReadySnapshot()
     @Published var codexQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .codex)
+    @Published private var refreshingDeepSeekAccount: DeepSeekAccountConfig?
+    var isRefreshingDeepSeek: Bool { refreshingDeepSeekAccount != nil }
     @Published var deepSeekSnapshot: DeepSeekSnapshot = DeepSeekSnapshot()
     @Published var grokBotSnapshot: GrokBotSnapshot = GrokBotSnapshot()
     @Published var trafficSnapshot: TrafficSnapshot = TrafficSnapshot()
@@ -87,7 +132,7 @@ final class AppState: ObservableObject {
 
     private let scanner: LocalLogScanner
     private let quotaFetcher = QuotaFetcher()
-    typealias ClaudeRequest = @Sendable (@escaping @Sendable () -> Bool) async -> QuotaFetchResult
+    typealias ClaudeRequest = @Sendable (Bool, @escaping @Sendable () -> Bool) async -> QuotaFetchResult
     private let requestClaude: ClaudeRequest
     private let claudeRunning: @Sendable () -> Bool
     private let trafficFetcher = TrafficFetcher()
@@ -120,21 +165,26 @@ final class AppState: ObservableObject {
     init(ephemeralShotMode: Bool = false, scanner: LocalLogScanner = LocalLogScanner(),
          readyProbe: (@Sendable () async -> ClaudeReadyProbeInput)? = nil,
          claudeRunning: @escaping @Sendable () -> Bool = { AppState.detectClaudeDesktopRunning() },
-         requestClaude: ClaudeRequest? = nil) {
+         requestClaude: ClaudeRequest? = nil, retryDefaults: UserDefaults? = nil,
+         deepSeekService: DeepSeekService? = nil) {
         self.claudeRunning = claudeRunning
-        self.requestClaude = requestClaude ?? { [quotaFetcher] check in
-            await quotaFetcher.fetchClaudeQuota(shouldContinue: check)
+        self.requestClaude = requestClaude ?? { [quotaFetcher] interactive, check in
+            await quotaFetcher.fetchClaudeQuota(interactive: interactive, shouldContinue: check)
         }
+        self.retryDefaults = retryDefaults ?? (ephemeralShotMode ? nil : .standard)
         self.scanner = scanner
         let service = ClaudeReadyService(historyStore: ClaudeReadyHistoryStore(ephemeral: ephemeralShotMode))
         self.claudeReadyService = service
         self.readyProbe = readyProbe ?? { await service.probe() }
         self.isEphemeralShotMode = ephemeralShotMode
-        self.deepSeekService = DeepSeekService(ephemeral: ephemeralShotMode)
+        self.deepSeekService = deepSeekService ?? DeepSeekService(ephemeral: ephemeralShotMode)
         if ephemeralShotMode {
             self.settings = AppSettings.defaultInitial()
         } else {
             self.settings = Self.loadSettings()
+        }
+        if let data = self.retryDefaults?.data(forKey: Self.backoffKey) {
+            self.claudeBackoff = try? JSONDecoder().decode(ClaudeQuotaBackoff.self, from: data)
         }
         L10n.apply(self.settings.language)
         self.isClaudeDesktopRunning = claudeRunning()
@@ -230,7 +280,9 @@ final class AppState: ObservableObject {
         activeClaudeQuotaTask = nil
         claudeResetTask?.cancel()
         claudeResetTask = nil
-        if !settings.allowOfficialQuotaFetch {
+        claudeHistoryWatch = nil
+        lastClaudeRequestAt = nil
+        if !usesClaudeCode {
             claudeOfficialQuota = nil
             claudeQuotaError = nil
             claudeCodeOrgId = nil
@@ -388,7 +440,7 @@ final class AppState: ObservableObject {
                 } else {
                     self.codexQuota = ProviderQuotaSnapshot(provider: .codex, isStale: true, staleReason: msg)
                 }
-            case .unavailable(let msg):
+            case .unavailable(let msg), .rateLimited(let msg, _):
                 if let fallback = localResult.codexLocalQuota {
                     self.codexQuota = fallback
                 } else if !codexQuota.windows.isEmpty {
@@ -480,10 +532,48 @@ final class AppState: ObservableObject {
 
     func refreshWidget(for provider: ProviderKind) async {
         switch provider {
-        case .claude: await refreshClaudeOnly()
+        case .claude: await refreshClaudeOnly(interactive: true)
+        case .deepseek: await refreshDeepSeekOnly(interactive: true)
         case .claudeReady: await refreshClaudeReadyOnly()
         default: await refreshAll()
         }
+    }
+
+    func isRefreshingWidget(_ provider: ProviderKind) -> Bool {
+        switch provider {
+        case .claude: return isRefreshingClaudeQuota
+        case .deepseek: return isRefreshingDeepSeek
+        default: return false
+        }
+    }
+
+    // Desktop writes this small history separately from the chat logs. Watch the
+    // file, including atomic replacements, without polling or performing OAuth.
+    private func watchClaudeHistory() {
+        guard !isEphemeralShotMode, claudeHistoryWatch == nil, claudeRunning() else { return }
+        let fd = open(scanner.claudeHistoryURL.path, O_EVTONLY | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+        let generation = currentClaudeGeneration()
+        source.setCancelHandler { close(fd) }
+        source.setEventHandler { [weak self] in
+            guard let self, self.currentClaudeGeneration() == generation else { return }
+            self.claudeHistoryWatch = nil
+            let check = self.claudeWorkGuard()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, check() else { return }
+                self.watchClaudeHistory()
+                let context = await Task.detached(priority: .utility) { [scanner = self.scanner] in
+                    scanner.claudeQuotaContext(includeCode: false, shouldContinue: check)
+                }.value
+                guard check() else { return }
+                self.applyClaudeLocalQuota(context.desktop, activeOrgId: context.activeOrgId)
+            }
+        }
+        claudeHistoryWatch = AnyCancellable { source.cancel() }
+        source.resume()
     }
 
     private func claudeWorkGuard() -> @Sendable () -> Bool {
@@ -494,7 +584,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    func refreshClaudeOnly() async {
+    func refreshClaudeOnly(interactive: Bool = false) async {
         guard !isDemoDataMode else { return }
         guard claudeRunning() else {
             isClaudeDesktopRunning = false
@@ -502,7 +592,7 @@ final class AppState: ObservableObject {
             return
         }
         isClaudeDesktopRunning = true
-        async let quota: Void = refreshClaudeQuota()
+        async let quota: Void = refreshClaudeQuota(interactive: interactive)
         let shouldContinue = claudeWorkGuard()
         let clLocal = await Task.detached(priority: .utility) { [scanner] in
             scanner.scanClaudeOnly(shouldContinue: shouldContinue)
@@ -517,7 +607,7 @@ final class AppState: ObservableObject {
     }
 
     // The card, popover, weekly reset and periodic refresh share the same in-flight request.
-    private func refreshClaudeQuota() async {
+    private func refreshClaudeQuota(interactive: Bool = false, scheduled: Bool = false) async {
         guard !isDemoDataMode, claudeRunning() else { return }
         if let activeClaudeQuotaTask {
             await activeClaudeQuotaTask.value
@@ -529,36 +619,45 @@ final class AppState: ObservableObject {
             defer {
                 if self.currentClaudeGeneration() == generation { self.activeClaudeQuotaTask = nil }
             }
-            await self.readClaudeQuota()
+            await self.readClaudeQuota(interactive: interactive, scheduled: scheduled)
         }
         activeClaudeQuotaTask = task
         await task.value
     }
 
-    private func readClaudeQuota() async {
+    private func readClaudeQuota(interactive: Bool, scheduled: Bool) async {
+        watchClaudeHistory()
         let shouldContinue = claudeWorkGuard()
-        let sync = settings.allowOfficialQuotaFetch
+        let sync = usesClaudeCode
         let context = await Task.detached(priority: .userInitiated) { [scanner] in
             scanner.claudeQuotaContext(includeCode: sync, shouldContinue: shouldContinue)
         }.value
         guard shouldContinue() else { return }
-        if sync && claudeCodeOrgId?.lowercased() != context.codeOrgId?.lowercased() {
+        if sync && claudeOfficialQuota != nil && claudeCodeOrgId?.lowercased() != context.codeOrgId?.lowercased() {
             claudeOfficialQuota = nil
             claudeResetTask?.cancel()
         }
         applyClaudeLocalQuota(context.desktop, activeOrgId: context.activeOrgId)
-        guard sync, settings.allowOfficialQuotaFetch else {
-            claudeLastCheckedAt = Date()
+        claudeLastCheckedAt = Date()
+        guard sync, usesClaudeCode else { return }
+        // Local history can still change during a 429. Do not even request a token until the deadline.
+        if claudeRetryAt != nil {
+            scheduleClaudeRefresh()
             return
         }
-        let response = await requestClaude(shouldContinue)
-        guard shouldContinue(), settings.allowOfficialQuotaFetch else { return }
+        if !interactive, !scheduled, let last = lastClaudeRequestAt, Date().timeIntervalSince(last) < 60 {
+            scheduleClaudeRefresh()
+            return
+        }
+        lastClaudeRequestAt = Date()
+        let response = await requestClaude(interactive, shouldContinue)
+        guard shouldContinue(), usesClaudeCode else { return }
 
         // A sign-in, organization switch or Desktop sample may arrive while OAuth is in flight.
         let latest = await Task.detached(priority: .userInitiated) { [scanner] in
             scanner.claudeQuotaContext(includeCode: true, shouldContinue: shouldContinue)
         }.value
-        guard shouldContinue(), settings.allowOfficialQuotaFetch else { return }
+        guard shouldContinue(), usesClaudeCode else { return }
         applyClaudeLocalQuota(latest.desktop, activeOrgId: latest.activeOrgId)
         if context.activeOrgId?.lowercased() != latest.activeOrgId?.lowercased()
             || context.codeOrgId?.lowercased() != latest.codeOrgId?.lowercased() {
@@ -568,20 +667,25 @@ final class AppState: ObservableObject {
             return
         }
         applyClaudeQuotaResult(response, activeOrgId: latest.activeOrgId, codeOrgId: latest.codeOrgId)
-        scheduleClaudeReset()
+        scheduleClaudeRefresh()
     }
 
-    private func scheduleClaudeReset() {
+    private func scheduleClaudeRefresh() {
         claudeResetTask?.cancel()
-        // Keep a reset scheduled if a request returned just after the boundary.
-        let grace: TimeInterval = 2
-        guard !isEphemeralShotMode, settings.allowOfficialQuotaFetch,
-              let next = claudeCardQuota.nextWeeklyReset(after: Date().addingTimeInterval(-grace)) else { return }
+        guard !isEphemeralShotMode, usesClaudeCode else { return }
+        let next: Date
+        if let retry = claudeRetryAt {
+            next = retry
+        } else if let reset = claudeCardQuota.nextWeeklyReset(after: Date().addingTimeInterval(-2)) {
+            next = reset.addingTimeInterval(2)
+        } else {
+            return
+        }
         claudeResetTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow + grace))) }
+            do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow))) }
             catch { return }
-            guard let self, !Task.isCancelled, self.settings.allowOfficialQuotaFetch, self.claudeRunning() else { return }
-            await self.refreshClaudeQuota()
+            guard let self, !Task.isCancelled, self.usesClaudeCode, self.claudeRunning() else { return }
+            await self.refreshClaudeQuota(scheduled: true)
         }
     }
 
@@ -615,6 +719,7 @@ final class AppState: ObservableObject {
         claudeLastCheckedAt = Date()
         switch result {
         case .success(var snapshot):
+            saveBackoff(nil)
             claudeQuotaError = nil
             claudeCodeOrgId = codeOrgId
             snapshot.planLabel = "CLI · " + (snapshot.planLabel ?? "Claude Code")
@@ -622,7 +727,10 @@ final class AppState: ObservableObject {
         case .authExpired(let message):
             claudeQuotaError = message
             claudeOfficialQuota = nil
-        case .unavailable(let message):
+        case .unavailable(let message), .rateLimited(let message, _):
+            if case .rateLimited(_, let after) = result {
+                saveBackoff(.next(after: claudeBackoff, retryAfter: after))
+            }
             claudeQuotaError = message
             if var previous = claudeOfficialQuota, codeOrgId?.lowercased() == claudeCodeOrgId?.lowercased(),
                (previous.updatedAt ?? .distantPast) > (claudeQuota.updatedAt ?? .distantPast) {
@@ -748,7 +856,8 @@ final class AppState: ObservableObject {
     }
 
     private func nextDeepSeekSeq() -> UInt64 {
-        deepSeekSeqCounter.increment()
+        refreshingDeepSeekAccount = nil
+        return deepSeekSeqCounter.increment()
     }
 
     nonisolated private func currentDeepSeekSeq() -> UInt64 {
@@ -756,8 +865,11 @@ final class AppState: ObservableObject {
     }
 
     @discardableResult
-    func refreshDeepSeekOnly() async -> RefreshOutcome<DeepSeekSnapshot> {
+    func refreshDeepSeekOnly(interactive: Bool = false) async -> RefreshOutcome<DeepSeekSnapshot> {
         guard !isDemoDataMode else { return .superseded }
+        if let refreshingDeepSeekAccount, refreshingDeepSeekAccount == settings.activeDeepSeekAccount {
+            return .superseded
+        }
         let mySeq = nextDeepSeekSeq()
         guard let active = settings.activeDeepSeekAccount else {
             var empty = DeepSeekSnapshot()
@@ -766,7 +878,9 @@ final class AppState: ObservableObject {
             return .applied(empty)
         }
 
-        let fetched = await deepSeekService.fetchBalance(account: active) { [weak self] in
+        refreshingDeepSeekAccount = active
+        defer { if currentDeepSeekSeq() == mySeq { refreshingDeepSeekAccount = nil } }
+        let fetched = await deepSeekService.fetchBalance(account: active, interactive: interactive) { [weak self] in
             guard let self else { return false }
             return self.currentDeepSeekSeq() == mySeq
         }
@@ -777,6 +891,7 @@ final class AppState: ObservableObject {
             var prev = self.deepSeekSnapshot
             prev.accountName = active.name.isEmpty ? "DeepSeek" : active.name
             prev.lowBalanceThreshold = active.lowBalanceAlert
+            prev.needsKeychainAccess = fetched.needsKeychainAccess
             prev.isStale = true
             prev.errorMessage = fetched.errorMessage
             self.deepSeekSnapshot = prev
@@ -802,7 +917,7 @@ final class AppState: ObservableObject {
         var masked = existingAccount?.maskedKey ?? "sk-••••"
         var keyActuallyChanged = false
         if let raw = rawAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            let previousKey = existingAccount != nil ? DeepSeekService.readAPIKey(for: id) : nil
+            let previousKey = existingAccount != nil ? (try? DeepSeekService.readAPIKey(for: id)) : nil
             let status = DeepSeekService.saveAPIKeyWithStatus(raw, for: id)
             guard status == errSecSuccess else {
                 let err = NSError(
@@ -851,15 +966,17 @@ final class AppState: ObservableObject {
         return .success(cfg)
     }
 
-    func deleteDeepSeekAccount(id: UUID) {
+    func deleteDeepSeekAccount(id: UUID) -> Bool {
+        let status = DeepSeekService.deleteAPIKey(for: id)
+        guard status == errSecSuccess || status == errSecItemNotFound else { return false }
         _ = nextDeepSeekSeq()
-        DeepSeekService.deleteAPIKey(for: id)
         settings.deepSeekAccounts.removeAll { $0.id == id }
         if settings.selectedDeepSeekAccountId == id {
             settings.selectedDeepSeekAccountId = settings.deepSeekAccounts.first?.id
         }
         saveSettings()
         Task { await refreshDeepSeekOnly() }
+        return true
     }
 
     private func rebuildUsage() async {

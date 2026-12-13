@@ -4,7 +4,7 @@ import Security
 final class DeepSeekService: Sendable {
     private static let keychainService = "com.local.aiquota.deepseek"
     private let session: URLSession
-    private let readKey: @Sendable (UUID) -> String?
+    private let readKey: @Sendable (UUID, Bool) throws -> String?
     private let isEphemeral: Bool
     private let customLedgerURL: URL?
     private let ledgerLock = NSLock()
@@ -38,7 +38,7 @@ final class DeepSeekService: Sendable {
     }
 
     init(ephemeral: Bool = false, ledgerURL: URL? = nil, configuration: URLSessionConfiguration = .ephemeral,
-         readKey: @escaping @Sendable (UUID) -> String? = { DeepSeekService.readAPIKey(for: $0) }) {
+         readKey: @escaping @Sendable (UUID, Bool) throws -> String? = { try DeepSeekService.readAPIKey(for: $0, interactive: $1) }) {
         self.readKey = readKey
         self.isEphemeral = ephemeral
         self.customLedgerURL = ledgerURL
@@ -70,49 +70,32 @@ final class DeepSeekService: Sendable {
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
-        let updateStatus = SecItemUpdate(searchQuery as CFDictionary, updateAttrs as CFDictionary)
-        if updateStatus == errSecSuccess {
-            return errSecSuccess
+        return QuotaKeychain.write {
+            let status = SecItemUpdate(searchQuery as CFDictionary, updateAttrs as CFDictionary)
+            guard status == errSecItemNotFound else { return status }
+            return SecItemAdd(searchQuery.merging(updateAttrs) { _, new in new } as CFDictionary, nil)
         }
-        if updateStatus == errSecItemNotFound {
-            var addQuery = searchQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            return SecItemAdd(addQuery as CFDictionary, nil)
-        }
-        return updateStatus
     }
 
-    static func readAPIKey(for accountId: UUID) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: accountId.uuidString,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data,
-              let str = String(data: data, encoding: .utf8), !str.isEmpty else {
-            return nil
-        }
-        return str
+    static func readAPIKey(for accountId: UUID, interactive: Bool = false) throws -> String? {
+        let data = try QuotaKeychain.read(service: keychainService, account: accountId.uuidString, interactive: interactive)
+        return String(data: data, encoding: .utf8)
     }
 
-    static func deleteAPIKey(for accountId: UUID) {
+    static func deleteAPIKey(for accountId: UUID) -> OSStatus {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
             kSecAttrAccount as String: accountId.uuidString
         ]
-        SecItemDelete(query as CFDictionary)
+        return QuotaKeychain.write { SecItemDelete(query as CFDictionary) }
     }
 
     // MARK: - Official Balance API + Local Daily Spend Ledger
 
     func fetchBalance(
         account: DeepSeekAccountConfig,
+        interactive: Bool = false,
         shouldCommitLedger: @escaping @Sendable () -> Bool = { true }
     ) async -> DeepSeekSnapshot {
         var snap = DeepSeekSnapshot()
@@ -121,7 +104,20 @@ final class DeepSeekService: Sendable {
         snap.isConfigured = true
         snap.lowBalanceThreshold = account.lowBalanceAlert
 
-        guard let apiKey = readKey(account.id), !apiKey.isEmpty else {
+        let key: String?
+        do {
+            key = try readKey(account.id, interactive)
+        } catch QuotaKeychain.ReadError.missing {
+            key = nil
+        } catch QuotaKeychain.ReadError.needsPermission {
+            snap.needsKeychainAccess = true
+            snap.errorMessage = L("點 ↻ 授權讀取鑰匙圈。選「永遠允許」可記住授權。", "点 ↻ 授权读取钥匙串。选「始终允许」可记住授权。", "Click ↻ for Keychain access. Choose Always Allow to remember.")
+            return snap
+        } catch {
+            snap.errorMessage = L("無法讀取 DeepSeek 鑰匙圈項目", "无法读取 DeepSeek 钥匙串项目", "Cannot read the DeepSeek Keychain item.")
+            return snap
+        }
+        guard let apiKey = key, !apiKey.isEmpty else {
             snap.errorMessage = L("在系統鑰匙圈找不到此帳號的 API Key，請重新貼上儲存", "在系统钥匙串找不到此账号的 API Key，请重新粘贴保存", "API Key not found in Keychain. Please paste and save again.")
             return snap
         }

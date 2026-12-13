@@ -271,10 +271,12 @@ struct DeepSeekSnapshot: Codable, Equatable {
     var errorMessage: String?
 
     var otherWallets: [DeepSeekWallet]? = nil
+    var needsKeychainAccess: Bool?
 
     var hasBalanceReading: Bool { isConfigured && updatedAt != nil }
     var pendingBalanceLabel: String {
-        errorMessage == nil ? L("正在查詢餘額…", "正在查询余额…", "Fetching balance…") : L("查詢失敗", "查询失败", "Balance unavailable")
+        if needsKeychainAccess == true { return L("等待授權", "等待授权", "Access needed") }
+        return errorMessage == nil ? L("正在查詢餘額…", "正在查询余额…", "Fetching balance…") : L("查詢失敗", "查询失败", "Balance unavailable")
     }
 
     var currencySymbol: String {

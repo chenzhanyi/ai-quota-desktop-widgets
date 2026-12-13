@@ -173,7 +173,7 @@ struct WidgetCardView: View {
                         .foregroundColor(HUDTheme.textMuted)
                 } else {
                     let isClaude = instance.provider == .claude
-                    let refreshing = isClaude && state.isRefreshingClaudeQuota
+                    let refreshing = state.isRefreshingWidget(instance.provider)
                     Button {
                         Task { await state.refreshWidget(for: instance.provider) }
                     } label: {
@@ -203,7 +203,7 @@ struct WidgetCardView: View {
         if isClaudePaused {
             return L("開啟 Claude 桌面版後自動恢復", "打开 Claude 桌面版后自动恢复", "Resumes when Claude Desktop opens")
         }
-        if instance.provider == .claude, let error = state.claudeQuotaError { return error }
+        if instance.provider == .claude, let error = state.claudeSyncNotice { return error }
         return L("立即重新整理", "立即刷新", "Refresh Now")
     }
 
@@ -524,6 +524,11 @@ struct WidgetCardView: View {
     private func quotaHeaderTime(_ quota: ProviderQuotaSnapshot) -> String {
         guard quota.provider == .claude else { return headerTimeString(quota.updatedAt) }
         if state.isRefreshingClaudeQuota { return L("更新中…", "更新中…", "Refreshing…") }
+        if quota.planLabel == "Desktop", let recorded = quota.updatedAt {
+            let prefix = quota.isStale ? L("舊紀錄 ", "旧记录 ", "Cached ") : L("紀錄 ", "记录 ", "Recorded ")
+            return prefix + Formatters.quotaTime(recorded)
+        }
+        if state.claudeRetryAt != nil { return L("查詢受限", "查询受限", "Rate limited") }
         if state.claudeQuotaError != nil {
             let time = quota.updatedAt.map { " · " + Formatters.timeOnlyFormatter.string(from: $0) } ?? ""
             return L("同步失敗", "同步失败", "Sync failed") + time
@@ -531,7 +536,7 @@ struct WidgetCardView: View {
         if state.claudeShowsSeparateCLI {
             return L("CLI 額度見詳情", "CLI 额度见详情", "CLI in details")
         }
-        if !state.settings.allowOfficialQuotaFetch, let check = state.claudeLastCheckedAt {
+        if !state.usesClaudeCode, let check = state.claudeLastCheckedAt {
             return L("已檢查 ", "已检查 ", "Checked ") + Formatters.quotaTime(check)
         }
         return quota.updatedAt.map(Formatters.quotaTime) ?? ""
@@ -541,6 +546,12 @@ struct WidgetCardView: View {
         guard instance.provider == .claude else { return nil }
         if isClaudePaused { return L("已凍結", "已冻结", "Frozen") }
         if state.isRefreshingClaudeQuota { return L("更新中…", "更新中…", "Refreshing…") }
+        if let retry = state.claudeRetryAt {
+            return L("重試 ", "重试 ", "Retry ") + Formatters.timeOnlyFormatter.string(from: retry)
+        }
+        if state.claudeDesktopOutdated {
+            return L("舊紀錄", "旧记录", "Cached")
+        }
         if state.claudeQuotaError != nil { return L("同步失敗", "同步失败", "Sync failed") }
         if state.claudeShowsSeparateCLI { return L("CLI 見詳情", "CLI 见详情", "CLI in details") }
         return nil
@@ -584,7 +595,7 @@ struct WidgetCardView: View {
         pausedMessage: String?
     ) -> some View {
         let brand = kind.brandColor
-        let statusMessage = pausedMessage ?? (kind == .claude ? state.claudeQuotaError : nil)
+        let statusMessage = pausedMessage ?? (kind == .claude ? state.claudeSyncNotice : nil)
         let inc = state.settings.includeCacheReads
         let pts = state.usage.weekPoints(for: kind)
         let tok7d = state.usage.week.tokens(for: kind, includeCacheRead: inc)
@@ -597,7 +608,7 @@ struct WidgetCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 cardHeader(title: title, badge: badge, badgeColor: badgeColor, showRefresh: kind == .claude && !isClaudePaused)
                 if let first = quota.windows.first {
-                    let firstExpired = first.isExpired()
+                    let firstExpired = first.isExpired() || (kind == .claude && state.claudeDesktopOutdated)
                     Spacer(minLength: 5)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.localizedWindowLabel(first.label))
@@ -624,7 +635,7 @@ struct WidgetCardView: View {
                     .opacity(firstExpired ? 0.55 : 1.0)
                     Spacer(minLength: 6)
                     if let second = quota.windows.dropFirst().first {
-                        let secondExpired = second.isExpired()
+                        let secondExpired = second.isExpired() || (kind == .claude && state.claudeDesktopOutdated)
                         HStack(spacing: 4) {
                             Text(L10n.localizedWindowLabel(second.label))
                                 .font(.system(size: 10))
@@ -775,6 +786,9 @@ struct WidgetCardView: View {
                 }
 
                 if !quota.windows.isEmpty {
+                    if kind == .claude, pausedMessage == nil, let notice = state.claudeSyncNotice {
+                        Text(notice).font(.caption).foregroundColor(HUDTheme.textSecondary).lineLimit(2)
+                    }
                     VStack(spacing: 9) {
                         ForEach(quota.windows.prefix(4)) { win in
                             quotaWindowRow(win, brand: brand, compact: false)
@@ -820,6 +834,7 @@ struct WidgetCardView: View {
     }
 
     private func deepSeekStatusText(_ ds: DeepSeekSnapshot, compact: Bool) -> String {
+        if ds.needsKeychainAccess == true { return L("點 ↻ 授權", "点 ↻ 授权", "Click ↻ to allow") }
         if ds.isStale, let updated = ds.updatedAt {
             let time = Formatters.dateTimeFormatter.string(from: updated)
             return L("上次成功 \(time)", "上次成功 \(time)", "Last fetched \(time)")
@@ -849,7 +864,7 @@ struct WidgetCardView: View {
             VStack(alignment: .leading, spacing: 8) {
                 cardHeader(title: ds.accountName, showRefresh: true)
                 Spacer(minLength: 4)
-                Text(ds.pendingBalanceLabel).font(.headline)
+                Text(ds.pendingBalanceLabel).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
                 if let message = ds.errorMessage {
                     Text(message).font(.caption).foregroundColor(HUDTheme.textSecondary).lineLimit(3)
                 }
@@ -2042,14 +2057,17 @@ struct WidgetCardView: View {
     // MARK: - Subcomponents
 
     private func quotaWindowRow(_ win: QuotaWindow, brand: Color, compact: Bool) -> some View {
-        let expired = win.isExpired()
+        let oldDesktop = instance.provider == .claude && state.claudeDesktopOutdated
+        let expired = win.isExpired() || oldDesktop
         return VStack(alignment: .leading, spacing: compact ? 4.5 : 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(L10n.localizedWindowLabel(win.label))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(expired ? HUDTheme.textSecondary : HUDTheme.textPrimary)
                     .lineLimit(1)
-                let resetStr = Formatters.quotaResetPhrase(win.resetsAt)
+                let resetStr = oldDesktop
+                    ? L("上次 ", "上次 ", "Previous ") + Formatters.percent(win.usedPercent)
+                    : Formatters.quotaResetPhrase(win.resetsAt)
                 let secondaryHint = !resetStr.isEmpty ? resetStr : (win.usedPercent < 0.05 ? L("未計時", "未计时", "Idle") : "")
                 if !secondaryHint.isEmpty {
                     Text(secondaryHint)

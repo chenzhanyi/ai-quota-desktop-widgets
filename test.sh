@@ -64,6 +64,7 @@ echo "==> [5/5] CodeReviewRegressionTests..."
 CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -swift-version 5 -strict-concurrency=complete -warnings-as-errors \
   -parse-as-library \
+  -import-objc-header "$ROOT_DIR/Sources/Support/KeychainInteraction.h" \
   -module-cache-path "$MOD_CACHE" \
   -target arm64-apple-macosx14.0 \
   -framework AppKit \

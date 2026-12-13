@@ -8,7 +8,15 @@ private final class TrafficFixture: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let url = request.url!
         let body: String
+        var status = 200
+        var headers: [String: String] = [:]
         switch url.host {
+        case "api.anthropic.com":
+            precondition(url.path == "/api/oauth/usage")
+            precondition(request.cachePolicy == .reloadIgnoringLocalCacheData)
+            status = 429
+            headers["Retry-After"] = "120"
+            body = "{}"
         case "api.deepseek.com":
             body = #"{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"100","topped_up_balance":"90","granted_balance":"10"},{"currency":"CNY","total_balance":"4.83","topped_up_balance":"4.83","granted_balance":"0"}]}"#
         case "zero.billionconnect.com":
@@ -18,7 +26,7 @@ private final class TrafficFixture: URLProtocol, @unchecked Sendable {
         case "empty.billionconnect.com": body = #"{"tradeCode":1000,"tradeData":{}}"#
         default: body = "<script>used 99 GB</script><p>方案 50 GB</p><b>已用流量</b> 2&nbsp;GB"
         }
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -59,6 +67,7 @@ enum AuditRepairTests {
         try ranges(in: tmp)
         await httpResponses()
         try await claudeRefresh(in: tmp.appendingPathComponent("claude-quota"))
+        try await quotaAccess(in: tmp.appendingPathComponent("quota-access"))
         try await refreshes(in: tmp)
     }
 
@@ -214,7 +223,7 @@ enum AuditRepairTests {
     private static func httpResponses() async {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [TrafficFixture.self]
-        let balance = DeepSeekService(ephemeral: true, configuration: config, readKey: { _ in "fixture" })
+        let balance = DeepSeekService(ephemeral: true, configuration: config, readKey: { _, _ in "fixture" })
         let result = await balance.fetchBalance(account: DeepSeekAccountConfig(name: "Test", maskedKey: "fixture"))
         precondition(result.hasBalanceReading && result.currency == "CNY" && result.totalBalance == 4.83)
         precondition(result.otherWallets?.first?.currency == "USD" && result.otherWallets?.first?.total == 100)
@@ -247,8 +256,8 @@ enum AuditRepairTests {
         precondition(scanner.claudeQuotaContext(includeCode: false, shouldContinue: { true }).codeOrgId == nil)
         let gate = ProbeGate<QuotaFetchResult>()
         let state = AppState(ephemeralShotMode: true, scanner: scanner, claudeRunning: { true },
-                             requestClaude: { check in
-                                 precondition(check())
+                             requestClaude: { interactive, check in
+                                 precondition(interactive && check())
                                  return await gate.probe()
                              })
         state.settings.allowOfficialQuotaFetch = true
@@ -303,10 +312,79 @@ enum AuditRepairTests {
         precondition(state.claudeCardQuota.windows.last?.usedPercent == 100 && state.claudeLastCheckedAt != nil)
 
         let closed = AppState(ephemeralShotMode: true, scanner: scanner, claudeRunning: { false },
-                              requestClaude: { _ in preconditionFailure("Queried quota while Desktop was closed") })
+                              requestClaude: { _, _ in preconditionFailure("Queried quota while Desktop was closed") })
         closed.settings.allowOfficialQuotaFetch = true
         await closed.refreshWidget(for: .claude)
         precondition(closed.claudeLastCheckedAt == nil && closed.claudeCardQuota.windows.isEmpty)
+    }
+
+    @MainActor private static func quotaAccess(in home: URL) async throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        precondition(ClaudeQuotaBackoff.retryDate(" 60 ", now: now) == now.addingTimeInterval(60))
+        precondition(ClaudeQuotaBackoff.retryDate("Tue, 14 Nov 2023 22:13:20 GMT") == now)
+        precondition(ClaudeQuotaBackoff.retryDate("broken") == nil)
+        let first = ClaudeQuotaBackoff.next(after: nil, retryAfter: nil, now: now)
+        let next = ClaudeQuotaBackoff.next(after: first, retryAfter: nil, now: first.until)
+        precondition(first.until.timeIntervalSince(now) == 300 && next.until.timeIntervalSince(first.until) == 600)
+        let later = now.addingTimeInterval(7200)
+        precondition(ClaudeQuotaBackoff.next(after: next, retryAfter: later, now: next.until).until == later)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [TrafficFixture.self]
+        let fetcher = QuotaFetcher(configuration: config) { interactive in
+            guard interactive else { throw QuotaKeychain.ReadError.needsPermission }
+            return Data(#"{"accessToken":"fixture"}"#.utf8)
+        }
+        let balance = DeepSeekService(ephemeral: true, configuration: config) { _, interactive in
+            guard interactive else { throw QuotaKeychain.ReadError.needsPermission }
+            return "fixture"
+        }
+        let directory = home.appendingPathComponent("Library/Application Support/Claude")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let history = directory.appendingPathComponent("plan-usage-history.json")
+        func record(_ weekly: Int) throws {
+            let text = #"{"samples":[{"org":"a","t":1700000000000,"u":{"fh":9,"sd":\#(weekly)}}]}"#
+            try Data(text.utf8).write(to: history, options: .atomic)
+        }
+        try record(100)
+        let suite = "test-quota-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(ephemeralShotMode: true, scanner: LocalLogScanner(home: home),
+                             claudeRunning: { true }, requestClaude: { interactive, check in
+                                 await fetcher.fetchClaudeQuota(interactive: interactive, shouldContinue: check)
+                             }, retryDefaults: defaults, deepSeekService: balance)
+        state.settings.allowOfficialQuotaFetch = true
+        state.settings.deepSeekAccounts = [DeepSeekAccountConfig(name: "Test", maskedKey: "fixture")]
+        await state.refreshClaudeOnly()
+        await state.refreshDeepSeekOnly()
+        precondition(state.claudeQuotaError != nil && state.claudeRetryAt == nil)
+        precondition(state.deepSeekSnapshot.needsKeychainAccess == true && !state.deepSeekSnapshot.hasBalanceReading)
+        await state.refreshWidget(for: .deepseek)
+        precondition(state.deepSeekSnapshot.hasBalanceReading && state.claudeRetryAt == nil && state.lastRefreshAt == nil)
+        let start = Date()
+        await state.refreshWidget(for: .claude)
+        guard let deadline = state.claudeRetryAt else { preconditionFailure("429 must defer further queries") }
+        precondition(deadline.timeIntervalSince(start) >= 120 && deadline.timeIntervalSinceNow <= 120)
+        precondition(state.claudeCardQuota.windows.last?.usedPercent == 100)
+
+        let relaunched = AppState(ephemeralShotMode: true, scanner: LocalLogScanner(home: home),
+                                  claudeRunning: { true }, requestClaude: { _, _ in
+                                      preconditionFailure("Keychain/OAuth must not run in cooldown or Desktop-only mode")
+                                  }, retryDefaults: defaults)
+        relaunched.settings.allowOfficialQuotaFetch = true
+        try record(7)
+        await relaunched.refreshWidget(for: .claude)
+        precondition(relaunched.claudeRetryAt == deadline && relaunched.claudeCardQuota.windows.last?.usedPercent == 7)
+        relaunched.settings.claudeDesktopOnly = true
+        relaunched.invalidateClaudeWork()
+        try record(11)
+        await relaunched.refreshWidget(for: .claude)
+        precondition(relaunched.claudeRetryAt == nil && relaunched.claudeCardQuota.windows.last?.usedPercent == 11)
+        state.applyClaudeQuotaResult(.success(ProviderQuotaSnapshot(provider: .claude, organizationId: "a")))
+        precondition(state.claudeRetryAt == nil && state.claudeSyncNotice == nil)
+        await relaunched.refreshWidget(for: .claude)
+        precondition(relaunched.claudeOfficialQuota == nil)
     }
 
     @MainActor private static func refreshes(in tmp: URL) async throws {

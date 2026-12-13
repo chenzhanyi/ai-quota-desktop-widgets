@@ -32,7 +32,7 @@ struct ProviderDetailPopover: View {
                         .foregroundColor(HUDTheme.textSecondary)
                 }
                 Spacer()
-                let refreshing = provider == .claude && state.isRefreshingClaudeQuota
+                let refreshing = state.isRefreshingWidget(provider)
                 Button {
                     Task { await state.refreshWidget(for: provider) }
                 } label: {
@@ -61,11 +61,15 @@ struct ProviderDetailPopover: View {
             case .antigravity:
                 aiDetailContent(for: .antigravity, quota: nil)
             case .claude:
-                if state.isClaudeDesktopRunning, let error = state.claudeQuotaError {
+                if state.isClaudeDesktopRunning, let error = state.claudeSyncNotice {
                     Text(error)
                         .font(.caption)
-                        .foregroundColor(HUDTheme.dangerRed)
+                        .foregroundColor(state.claudeRetryAt == nil ? HUDTheme.textSecondary : Color.orange)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if state.isClaudeDesktopRunning, state.claudeDesktopOutdated {
+                    Text(L("這是桌面版先前寫入的紀錄。最新額度請看 Claude 的「設定 → 使用量」。", "这是桌面版之前写入的记录。最新额度请看 Claude 的「设置 → 使用量」。", "Desktop history is out of date. Check Settings → Usage in Claude for current values."))
+                        .font(.caption).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
                 }
                 aiDetailContent(for: .claude, quota: state.claudeCardQuota)
                 if state.claudeShowsSeparateCLI, let cli = state.claudeOfficialQuota {

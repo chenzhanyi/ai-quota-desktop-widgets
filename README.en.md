@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-No%20Xcode%20Required-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.4-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.5.5-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -129,8 +129,9 @@ chmod +x build.sh
 
 - **Desktop Controls**: Drag any widget directly without entering Edit Mode; widgets snap magnetically to screen edges and neighbors (hold `⌥ Option` to temporarily unsnap). Right-click any card to resize, move to another display, or switch between **Segmented / Solid Bar** and **Glass / Solid**.
 - **Official Quota Sync (Optional)**: Enable under **Menu Bar → Settings → General** (off by default; strictly read-only, never stores or refreshes credentials).
-  - **Claude** — Keep Claude Desktop open and click `↻` on its card to refresh Claude independently. Sign in to Claude Code and enable official sync for reset countdowns and per-model limits. When a weekly reset time is available, the widget checks again just after the reset. An expired reading shows “—” until new data arrives. Click the Claude icon for sync errors.
+  - **Claude** In Official Quota Sync, Auto checks Claude Code usage alongside matching Desktop history. If the server limits requests, the card shows a retry time and `↻` still reloads the local file. Desktop only skips the Claude Code Keychain item. Desktop readings older than 20 minutes are marked as cached. Check Settings → Usage in Claude for current values.
   - **Antigravity**: Install and sign in to the official CLI (`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`) to display all four model remaining quotas.
+- **Keychain access** Startup and background checks are silent. Click `↻` on the relevant card if it requests access. Check the app and item names and choose Always Allow to remember authorization for that build. Claude Code and DeepSeek have separate items. An ad hoc signed update may need new approval.
 - **DeepSeek API Key**: **Menu Bar → Set DeepSeek API Key…** and paste `sk-...` (stored encrypted in macOS Keychain) with optional full-bar reference and low-balance alert threshold.
 - **Traffic Link**: **Menu Bar → Configure Traffic Link…** and paste your eSIM / roaming usage URL with optional plan cap (GB).
 - **Language Switching**: Choose **Auto / 简体中文 / 繁體中文 / English** in **Settings → General → Language** — takes effect instantly with no restart.
@@ -143,7 +144,7 @@ chmod +x build.sh
 Every source and network behavior is transparently documented inside **Settings → Sources**:
 
 - **Antigravity**: Read-only `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` & `conversation_summaries.db`; runs `agy usage --json` only when enabled and installed.
-- **Claude** reads `~/.claude/projects/**/*.jsonl` and checks the active organization in Claude Desktop’s `config.json` to select records from `plan-usage-history.json`. Only while Desktop is running and official sync is enabled does the app query OAuth usage and read the organization ID from `~/.claude.json`. The local ID helps match the CLI reading to Desktop if the response omits it. Closing Desktop stops these reads.
+- **Claude** reads `~/.claude/projects/**/*.jsonl` and checks the active organization in Claude Desktop’s `config.json` to select records from `plan-usage-history.json`. Only while Desktop is running with official sync enabled in Auto mode does the app query OAuth usage and read the organization ID from `~/.claude.json`. The local ID helps match the CLI reading to Desktop if the response omits it. Closing Desktop stops these reads.
 - **Claude Ready**: Inspects local IPv6, DNS, proxy/TUN, shell env & timezone on-device with baseline history stored at `~/Library/Application Support/AIQuota/claude-ready-history.json`; zero third-party aggregator websites — probes only `claude.ai`, `api.anthropic.com`, `1.1.1.1`, `status.anthropic.com`, plus standard DNS & RIR RDAP.
 - **Codex**: Read-only `~/.codex/sessions/**/*.jsonl` (tokens & `rate_limits`); optional read-only official sync.
 - **DeepSeek**: Harness sessions & tokens read-only from `~/.dsh/sessions/` (supports `DSH_HOME`); API key stored in macOS Keychain (`com.local.aiquota.deepseek`) for read-only `GET https://api.deepseek.com/user/balance`; daily delta ledger stored locally at `~/Library/Application Support/AIQuota/deepseek-ledger.json`.

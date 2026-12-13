@@ -5,13 +5,49 @@ enum QuotaFetchResult: Sendable {
     case success(ProviderQuotaSnapshot)
     case authExpired(String)
     case unavailable(String)
+    case rateLimited(String, retryAfter: Date?)
+}
+
+/// The only persisted state is a retry deadline and backoff level, never account or token data.
+struct ClaudeQuotaBackoff: Codable, Equatable, Sendable {
+    var until: Date
+    var level: Int
+
+    static func retryDate(_ header: String?, now: Date = Date()) -> Date? {
+        guard let value = header?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        if let seconds = Int(value), seconds >= 0, seconds <= 31_536_000 {
+            return now.addingTimeInterval(TimeInterval(seconds))
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE',' dd MMM yyyy HH':'mm':'ss 'GMT'"
+        return formatter.date(from: value)
+    }
+
+    static func next(after previous: Self?, retryAfter: Date?, now: Date = Date()) -> Self {
+        let delays: [TimeInterval] = [300, 600, 1200, 1800]
+        let level: Int
+        if let previous, now.timeIntervalSince(previous.until) < 3600, delays.indices.contains(previous.level) {
+            level = min(previous.level + 1, delays.count - 1)
+        } else {
+            level = 0
+        }
+        let fallback = now.addingTimeInterval(delays[level])
+        return Self(until: max(now.addingTimeInterval(30), retryAfter ?? fallback), level: level)
+    }
 }
 
 final class QuotaFetcher: Sendable {
     private let session: URLSession
+    private let claudeKeychainData: @Sendable (Bool) throws -> Data
 
-    init() {
-        let cfg = URLSessionConfiguration.ephemeral
+    init(configuration: URLSessionConfiguration = .ephemeral,
+         claudeKeychainData: @escaping @Sendable (Bool) throws -> Data = {
+             try QuotaKeychain.read(service: "Claude Code-credentials", interactive: $0)
+         }) {
+        self.claudeKeychainData = claudeKeychainData
+        let cfg = configuration
         cfg.timeoutIntervalForRequest = 12
         cfg.timeoutIntervalForResource = 20
         self.session = URLSession(configuration: cfg)
@@ -19,12 +55,21 @@ final class QuotaFetcher: Sendable {
 
     // MARK: - Claude Official OAuth Quota (唯讀，僅在使用者同意且 Claude 桌面版執行中才呼叫)
 
-    func fetchClaudeQuota(shouldContinue: @escaping @Sendable () -> Bool = { true }) async -> QuotaFetchResult {
+    func fetchClaudeQuota(interactive: Bool = false, shouldContinue: @escaping @Sendable () -> Bool = { true }) async -> QuotaFetchResult {
         guard shouldContinue() else {
             return .unavailable(L("Claude 桌面版已關閉", "Claude 桌面版已关闭", "Claude Desktop closed"))
         }
-        guard let cred = readClaudeKeychainCredential() else {
-            return .unavailable(L("無法讀取 Claude Code 的鑰匙圈項目，請確認登入與存取權限", "无法读取 Claude Code 的钥匙串项目，请确认登录与访问权限", "Check your Claude Code sign-in and Keychain access."))
+        let cred: ClaudeKeychainCred
+        do {
+            let data = try claudeKeychainData(interactive)
+            guard let parsed = Self.claudeCredential(data) else { throw QuotaKeychain.ReadError.missing }
+            cred = parsed
+        } catch QuotaKeychain.ReadError.needsPermission {
+            return .unavailable(L("點 ↻ 授權 Claude Code 鑰匙圈存取", "点 ↻ 授权访问 Claude Code 钥匙串", "Click ↻ to allow Claude Code Keychain access."))
+        } catch QuotaKeychain.ReadError.missing {
+            return .authExpired(L("尚未登入 Claude Code，可使用 Desktop 紀錄", "尚未登录 Claude Code，可使用 Desktop 记录", "Sign in to Claude Code or use Desktop history."))
+        } catch {
+            return .unavailable(L("無法讀取 Claude Code 鑰匙圈項目", "无法读取 Claude Code 钥匙串项目", "Cannot read Claude Code Keychain item."))
         }
         guard shouldContinue() else {
             return .unavailable(L("Claude 桌面版已關閉", "Claude 桌面版已关闭", "Claude Desktop closed"))
@@ -49,7 +94,8 @@ final class QuotaFetcher: Sendable {
                 return .authExpired(L("Claude Code 授權失效，請在 Claude Code 重新登入", "Claude Code 授权失效，请在 Claude Code 重新登录", "Claude Code authorization failed. Sign in to Claude Code again."))
             }
             if http.statusCode == 429 {
-                return .unavailable(L("Claude 查詢過於頻繁，請稍後再試", "Claude 查询过于频繁，请稍后再试", "Too many Claude requests. Try again later."))
+                let after = ClaudeQuotaBackoff.retryDate(http.value(forHTTPHeaderField: "Retry-After"))
+                return .rateLimited(L("Claude Code 查詢受限", "Claude Code 查询受限", "Claude Code rate limit"), retryAfter: after)
             }
             guard (200..<300).contains(http.statusCode),
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -118,18 +164,8 @@ final class QuotaFetcher: Sendable {
         var planLabel: String?
     }
 
-    private func readClaudeKeychainCredential() -> ClaudeKeychainCred? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "Claude Code-credentials",
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+    private static func claudeCredential(_ data: Data) -> ClaudeKeychainCred? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return nil
         }
         if let oauth = json["claudeAiOauth"] as? [String: Any],
