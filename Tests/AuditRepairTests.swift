@@ -69,6 +69,7 @@ enum AuditRepairTests {
         try await claudeRefresh(in: tmp.appendingPathComponent("claude-quota"))
         try await claudeDesktopFirst(in: tmp.appendingPathComponent("desktop-first"))
         try await quotaAccess(in: tmp.appendingPathComponent("quota-access"))
+        try await claudeCadence(in: tmp.appendingPathComponent("claude-cadence"))
         try await refreshes(in: tmp)
     }
 
@@ -486,6 +487,96 @@ enum AuditRepairTests {
         precondition(state.claudeRetryAt == nil && state.claudeSyncNotice == nil)
         await relaunched.refreshWidget(for: .claude)
         precondition(relaunched.claudeOfficialQuota == nil)
+    }
+
+    /// Old Desktop history must not turn every timer tick into an OAuth request, a confirmed
+    /// weekly reset must survive relaunch, and repeated 429s must escalate.
+    @MainActor private static func claudeCadence(in home: URL) async throws {
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let desktop = home.appendingPathComponent("Library/Application Support/Claude")
+        try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
+        let config = desktop.appendingPathComponent("config.json")
+        let history = desktop.appendingPathComponent("plan-usage-history.json")
+        try Data(#"{"oauthAccount":{"organizationUuid":"a"}}"#.utf8).write(to: home.appendingPathComponent(".claude.json"))
+        func record(org: String, age: Int, weekly: Int = 100) throws {
+            try Data(#"{"lastActiveOrgUuid":"\#(org)"}"#.utf8).write(to: config, options: .atomic)
+            let t = Int(now.timeIntervalSince1970 - Double(age)) * 1000
+            let raw = #"{"samples":[{"org":"\#(org)","t":\#(t),"u":{"fh":0,"sd":\#(weekly)}}]}"#
+            try Data(raw.utf8).write(to: history, options: .atomic)
+        }
+        func official(age: TimeInterval, weeklyReset: Date?) -> ProviderQuotaSnapshot {
+            ProviderQuotaSnapshot(provider: .claude, organizationId: "a",
+                                  windows: [QuotaWindow(label: "5 小時限額", usedPercent: 13, windowMinutes: 300),
+                                            QuotaWindow(label: "每週限額", usedPercent: 3, windowMinutes: 10080, resetsAt: weeklyReset)],
+                                  updatedAt: now.addingTimeInterval(-age))
+        }
+        let requests = AtomicUInt64(0)
+        func makeState(_ defaults: UserDefaults? = nil) -> AppState {
+            let state = AppState(ephemeralShotMode: true, scanner: LocalLogScanner(home: home), claudeRunning: { true },
+                                 requestClaude: { interactive, check in
+                precondition(!interactive && check())
+                requests.increment()
+                return .rateLimited("limited", retryAfter: Date().addingTimeInterval(600))
+            }, retryDefaults: defaults)
+            state.settings.allowOfficialQuotaFetch = true
+            return state
+        }
+
+        // Desktop is older than 20 minutes (its own sampling paused) but the CLI reading is recent.
+        try record(org: "a", age: 1300)
+        let nextWeek = now.addingTimeInterval(6 * 86400)
+        let recent = makeState()
+        recent.applyClaudeQuotaResult(.success(official(age: 60, weeklyReset: nextWeek)), activeOrgId: "a", codeOrgId: "a")
+        await recent.refreshClaudeOnly()
+        await recent.refreshClaudeOnly()
+        precondition(requests.get() == 0, "A recent CLI reading must suppress periodic OAuth")
+        precondition(recent.claudeCardQuota.windows.map(\.usedPercent) == [13, 3])
+
+        let expired = makeState()
+        expired.applyClaudeQuotaResult(.success(official(age: ProviderQuotaSnapshot.claudeOfficialMaxAge + 1, weeklyReset: nextWeek)),
+                                       activeOrgId: "a", codeOrgId: "a")
+        await expired.refreshClaudeOnly()
+        precondition(requests.get() == 1, "An aged CLI reading must allow one request")
+
+        let rolled = makeState()
+        rolled.applyClaudeQuotaResult(.success(official(age: 60, weeklyReset: now.addingTimeInterval(-5))), activeOrgId: "a", codeOrgId: "a")
+        await rolled.refreshClaudeOnly()
+        precondition(requests.get() == 2, "A window that reset after the CLI reading must be re-read")
+        let sample = official(age: 60, weeklyReset: nil)
+        precondition(sample.coversClaudeOfficialRequest(at: now))
+        var stale = sample
+        stale.isStale = true
+        precondition(!stale.coversClaudeOfficialRequest(at: now))
+
+        // A reset confirmed before relaunch still marks a pre-reset Desktop sample as old.
+        let suite = "test-cadence-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let boundary = now.addingTimeInterval(-10)
+        try record(org: "a", age: 12)
+        makeState(defaults).applyClaudeQuotaResult(.success(official(age: 600, weeklyReset: boundary)), activeOrgId: "A", codeOrgId: "a")
+        let stored = defaults.data(forKey: "ClaudeWeeklyReset.v1").flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        precondition(!stored.isEmpty && !stored.contains("\"a\""), "Only a digest of the organization may be stored")
+        precondition(stored.contains(AppState.weeklyResetDigest(" A ")))
+        let relaunched = makeState(defaults)
+        await relaunched.refreshClaudeOnly()
+        precondition(relaunched.claudeDesktopOutdated, "A persisted reset must apply after relaunch")
+        try record(org: "b", age: 12)
+        let otherOrg = makeState(defaults)
+        await otherOrg.refreshClaudeOnly()
+        precondition(!otherOrg.claudeDesktopOutdated, "A reset for another organization must not apply")
+
+        // Retry-After is honoured once, then repeated 429s escalate.
+        let first = ClaudeQuotaBackoff.next(after: nil, retryAfter: now.addingTimeInterval(60), now: now)
+        precondition(first.until == now.addingTimeInterval(60) && first.level == 0)
+        let second = ClaudeQuotaBackoff.next(after: first, retryAfter: first.until.addingTimeInterval(60), now: first.until)
+        precondition(second.level == 1 && second.until == first.until.addingTimeInterval(600))
+
+        let calendar = Calendar(identifier: .gregorian)
+        let today = calendar.date(bySettingHour: 11, minute: 59, second: 58, of: now)!
+        precondition(Formatters.quotaStamp(today, now: today, calendar: calendar) == Formatters.quotaTime(today))
+        let yesterday = today.addingTimeInterval(-86400)
+        precondition(Formatters.quotaStamp(yesterday, now: today, calendar: calendar).hasPrefix(Formatters.shortDateFormatter.string(from: yesterday) + " "))
     }
 
     @MainActor private static func refreshes(in tmp: URL) async throws {

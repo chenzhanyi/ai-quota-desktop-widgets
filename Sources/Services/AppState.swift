@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import Foundation
 
 enum RefreshOutcome<Snapshot: Sendable>: Sendable {
@@ -55,6 +56,33 @@ final class AppState: ObservableObject {
     private var claudeRefreshTask: Task<Void, Never>?
     private var claudeHistoryWatch: AnyCancellable?
     private static let backoffKey = "ClaudeQuotaRetry.v1"
+    private static let weeklyResetKey = "ClaudeWeeklyReset.v1"
+
+    /// A confirmed weekly reset survives relaunch. Only a one-way digest of the organization
+    /// is stored, so the boundary can be matched without keeping the account identifier.
+    private struct StoredWeeklyReset: Codable {
+        var orgDigest: String
+        var resetsAt: Date
+    }
+
+    nonisolated static func weeklyResetDigest(_ org: String) -> String {
+        let digest = SHA256.hash(data: Data(org.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().utf8))
+        return digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func rememberWeeklyReset(_ reset: Date, org: String) {
+        let stored = StoredWeeklyReset(orgDigest: Self.weeklyResetDigest(org), resetsAt: reset)
+        if let data = try? JSONEncoder().encode(stored) {
+            retryDefaults?.set(data, forKey: Self.weeklyResetKey)
+        }
+    }
+
+    private func storedWeeklyReset(for org: String?) -> Date? {
+        guard let org, let data = retryDefaults?.data(forKey: Self.weeklyResetKey),
+              let stored = try? JSONDecoder().decode(StoredWeeklyReset.self, from: data),
+              stored.orgDigest == Self.weeklyResetDigest(org) else { return nil }
+        return stored.resetsAt
+    }
     private let retryDefaults: UserDefaults?
     @Published private var claudeBackoff: ClaudeQuotaBackoff?
     private var lastClaudeRequestAt: Date?
@@ -660,6 +688,9 @@ final class AppState: ObservableObject {
         guard sync, usesClaudeCode, claudeRetryAt == nil else { return }
         if !claudeManualRefreshPending {
             guard !claudeQuota.coversClaudeUsage(at: Date()) else { return }
+            // Desktop pauses its own sampling, so an old Desktop sample alone must not
+            // turn every timer tick into an OAuth request.
+            if let official = claudeOfficialQuota, official.coversClaudeOfficialRequest(at: Date()) { return }
             if !scheduled, let last = lastClaudeRequestAt, Date().timeIntervalSince(last) < 60 { return }
         }
         if !checkProfile {
@@ -729,6 +760,9 @@ final class AppState: ObservableObject {
             claudeDesktopWeeklyReset = nil
             claudeQuotaError = nil
         }
+        if claudeDesktopWeeklyReset == nil {
+            claudeDesktopWeeklyReset = storedWeeklyReset(for: activeOrgId)
+        }
         if var localQuota, let activeOrgId,
            localQuota.organizationId?.caseInsensitiveCompare(activeOrgId) == .orderedSame {
             if let reset = claudeDesktopWeeklyReset, let sample = localQuota.updatedAt,
@@ -763,6 +797,7 @@ final class AppState: ObservableObject {
             if let org = claudeQuota.organizationId,
                (snapshot.organizationId ?? codeOrgId)?.caseInsensitiveCompare(org) == .orderedSame {
                 claudeDesktopWeeklyReset = snapshot.windows.first { $0.label == "每週限額" }?.resetsAt
+                if let reset = claudeDesktopWeeklyReset { rememberWeeklyReset(reset, org: org) }
             } else {
                 claudeDesktopWeeklyReset = nil
             }

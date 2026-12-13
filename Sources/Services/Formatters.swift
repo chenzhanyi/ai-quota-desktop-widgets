@@ -34,6 +34,12 @@ enum Formatters {
         date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
     }
 
+    /// Time of a cached reading, with the date when it is not from today.
+    static func quotaStamp(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard !calendar.isDate(date, inSameDayAs: now) else { return quotaTime(date) }
+        return shortDateFormatter.string(from: date) + " " + quotaTime(date)
+    }
+
     static let chinaDateTimeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"

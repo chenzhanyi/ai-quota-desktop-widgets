@@ -526,7 +526,7 @@ struct WidgetCardView: View {
         if state.isRefreshingClaudeQuota { return L("更新中…", "更新中…", "Refreshing…") }
         if quota.planLabel == "Desktop", let recorded = quota.updatedAt {
             let prefix = quota.isStale ? L("舊紀錄 ", "旧记录 ", "Cached ") : L("紀錄 ", "记录 ", "Recorded ")
-            return prefix + Formatters.quotaTime(recorded)
+            return prefix + Formatters.quotaStamp(recorded)
         }
         if state.claudeRetryAt != nil { return L("查詢受限", "查询受限", "Rate limited") }
         if state.claudeQuotaError != nil {

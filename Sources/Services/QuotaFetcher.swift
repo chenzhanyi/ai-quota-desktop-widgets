@@ -34,7 +34,10 @@ struct ClaudeQuotaBackoff: Codable, Equatable, Sendable {
             level = 0
         }
         let fallback = now.addingTimeInterval(delays[level])
-        return Self(until: max(now.addingTimeInterval(30), retryAfter ?? fallback), level: level)
+        // Honour the server's first Retry-After. Repeated 429s still escalate, even if the
+        // server keeps sending a short delay.
+        let wait = retryAfter.map { level > 0 ? max($0, fallback) : $0 } ?? fallback
+        return Self(until: max(now.addingTimeInterval(30), wait), level: level)
     }
 }
 

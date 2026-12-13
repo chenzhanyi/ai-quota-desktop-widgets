@@ -188,6 +188,20 @@ struct ProviderQuotaSnapshot: Codable, Equatable {
         return windows.contains { $0.windowMinutes == 300 } && windows.contains { $0.windowMinutes == 10080 }
     }
 
+    /// How long a successful Claude Code reading suppresses periodic OAuth requests.
+    static let claudeOfficialMaxAge: TimeInterval = 15 * 60
+
+    /// True while this successful CLI reading is recent and no window has reset since it was taken.
+    /// Periodic refreshes must not repeat the OAuth request in that time, even when Desktop is old.
+    func coversClaudeOfficialRequest(at now: Date) -> Bool {
+        guard provider == .claude, !isStale, let updatedAt, updatedAt <= now,
+              now.timeIntervalSince(updatedAt) < Self.claudeOfficialMaxAge else { return false }
+        return !windows.contains { window in
+            guard let reset = window.resetsAt else { return false }
+            return reset > updatedAt && reset <= now
+        }
+    }
+
     func nextWeeklyReset(after now: Date = Date()) -> Date? {
         windows.compactMap { window in
             guard window.windowMinutes == 10080, let date = window.resetsAt, date > now else { return nil }
