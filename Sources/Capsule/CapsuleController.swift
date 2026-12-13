@@ -617,10 +617,12 @@ final class CapsuleController: NSObject {
         deadline = nil
         let form = NativeForm(app:app,provider:event.provider,key:call,token:token)
         codexQueue.async { [weak self] in
+            var confirmed = false
             let result = Result<Void,Error> {
                 try form.focus()
                 try form.verify(answers.map(\.question))
                 try form.apply(answers)
+                confirmed = form.closed()
             }
             DispatchQueue.main.async { [weak self,weak card] in
                 guard let self, let card, self.codexAction?.token === token else { return }
@@ -628,6 +630,9 @@ final class CapsuleController: NSObject {
                     self.complete(event.id,"uncertain"); return
                 }
                 switch result {
+                case .success where confirmed:
+                    // The native card closed right after the final submit.
+                    self.complete(event.id,"accepted")
                 case .success:
                     // The tool result in the session log closes the card. A click is not a receipt.
                     DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in

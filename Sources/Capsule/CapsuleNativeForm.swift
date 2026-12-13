@@ -99,6 +99,12 @@ final class NativeForm {
 
     /// The card element and the window that holds it.
     private func card() throws -> (Element,Element) {
+        let hits = try cards()
+        guard hits.count == 1, let result = hits.first else { throw bad }
+        return result
+    }
+
+    private func cards() throws -> [(Element,Element)] {
         var hits = [(Element,Element)]()
         for w in try windows() {
             switch provider {
@@ -126,8 +132,7 @@ final class NativeForm {
             default: throw bad
             }
         }
-        guard hits.count == 1, let result = hits.first else { throw bad }
-        return result
+        return hits
     }
 
     private struct Option { let element: Element; let label: String; let checked: Bool }
@@ -331,5 +336,15 @@ final class NativeForm {
             try press(ready.primary)
             if !last { _ = try wait { $0.index == i+1 } }
         }
+    }
+
+    /// After the final submit the native card must leave the screen. This reads the UI only.
+    func closed() -> Bool {
+        let end = DispatchTime.now() + .seconds(5)
+        repeat {
+            if (try? cards())?.isEmpty == true { return true }
+            Thread.sleep(forTimeInterval:0.1)
+        } while DispatchTime.now() < end && !token.isCancelled
+        return false
     }
 }
