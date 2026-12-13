@@ -321,6 +321,79 @@ private final class Child {
         let resolved = reader.poll()
         check(resolved.contains { if case .close(_, "resolved") = $0 { return true }; return false }, "原程式作答後提醒自動關閉")
         check(reader.poll().isEmpty, "重複輪詢沒有重播")
+        func shown(_ items: [Delivery]) -> [IslandEvent] {
+            items.compactMap { if case .show(let e) = $0 { return e }; return nil }
+        }
+        func closed(_ items: [Delivery], _ id: String?) -> Bool {
+            items.contains { if case .close(let key,"resolved") = $0 { return key == id }; return false }
+        }
+        // Arbitrary existing and newly created sessions are eligible without an allow-list.
+        let newID = UUID().uuidString.lowercased()
+        let newSession = codexDir.appendingPathComponent("rollout-test-"+newID+".jsonl")
+        let event = line(["type":"event_msg","payload":["type":"task_complete","turn_id":"same-turn"]])
+        append(newSession,event)
+        append(codex,event)
+        let firstUpdate = shown(reader.poll(changedPaths:[newSession.path]))
+        check(firstUpdate.count == 1 && firstUpdate.first?.codexURL?.absoluteString == "codex://threads/"+newID,
+              "全新任意 Codex 會話可監聽，精準路徑只讀指定增量並提供無提示詞的原會話入口")
+        let recovery = shown(reader.poll())
+        check(recovery.count == 1 && recovery.first?.id != firstUpdate.first?.id && reader.poll().isEmpty,
+              "既有會話同名回合獨立，完整掃描能補上遺漏事件並去重")
+        let redacted = try! JSONEncoder().encode(firstUpdate[0])
+        check(!String(decoding:redacted,as:UTF8.self).contains(newID) &&
+              (try? JSONDecoder().decode(IslandEvent.self,from:redacted))?.codexURL == nil,
+              "本機執行緒跳轉不進入序列化或外部輸入")
+        let outside = root.appendingPathComponent("not-a-session")
+        try! fm.createDirectory(at:outside,withIntermediateDirectories:true)
+        let symlink = claudeDir.deletingLastPathComponent().appendingPathComponent("link")
+        try! fm.createSymbolicLink(at:symlink,withDestinationURL:outside)
+        append(outside.appendingPathComponent("unrelated.jsonl"),line(["type":"assistant","message":["stop_reason":"end_turn","id":"no"]]))
+        check(reader.poll(changedPaths:[symlink.appendingPathComponent("unrelated.jsonl").path]).isEmpty &&
+              reader.poll(changedPaths:[outside.appendingPathComponent("unrelated.jsonl").path]).isEmpty,
+              "來源外或符號連結事件不能繞過全量掃描的路徑限制")
+
+        let syncQ = #"{"questions":[{"id":"lang","question":"Language","options":[{"label":"A"},{"label":"B"}]}]}"#
+        append(codex,line(["type":"response_item","payload":["type":"function_call","call_id":"same","name":"request_user_input","arguments":syncQ]]))
+        let pending = shown(reader.poll(changedPaths:[codex.path]))
+        append(codex,line(["type":"response_item","payload":["type":"function_call_output","call_id":"same","output":"ok"]]))
+        check(pending.first?.questions.count == 1 && closed(reader.poll(changedPaths:[codex.path]),pending.first?.id),
+              "Codex 同步問卷在相符工具回覆後關閉")
+        let asyncQ = #"{"questions":[{"title":"Question","options":["A","B"]}]}"#
+        append(codex,line(["type":"response_item","payload":["type":"function_call","call_id":"async","name":"functions.request_user_input_async","arguments":asyncQ]]))
+        append(codex,line(["type":"response_item","payload":["type":"function_call_output","call_id":"async","output":"waiting"]]))
+        let interactive = shown(reader.poll(changedPaths:[codex.path]))
+        check(interactive.count == 1 && interactive[0].kind == .notice,"Codex 非同步工具立即返回時仍保留待答")
+        append(codex,line(["type":"event_msg","payload":["type":"turn_aborted"]]))
+        _ = reader.poll()
+        let approval = line(["type":"approval/asked","data":["id":"id1","toolName":"local","reason":"test-secret"]])
+        append(dsh,rawBlock(approval))
+        let permission = shown(reader.poll(changedPaths:[dsh.path]))
+        check(permission.count == 1 && permission[0].kind == .notice && permission[0].questions.isEmpty &&
+              !permission[0].detail.contains("test-secret") && !permission[0].isInteractive,
+              "DeepSeek 原生審批唯讀提醒，不展示參數或代按")
+        append(dsh,rawBlock(line(["type":"approval/decided","data":["id":"unrelated","outcome":"rejected"]])))
+        check(reader.poll(changedPaths:[dsh.path]).isEmpty,"其他審批結果不關閉當前請求")
+        let decision = line(["type":"approval/decided","data":["id":"id1","outcome":"rejected"]])
+        append(dsh,rawBlock(decision))
+        check(closed(reader.poll(changedPaths:[dsh.path]),permission.first?.id),"DeepSeek 相符審批決定會關閉提醒")
+        append(dsh,rawBlock(approval+decision))
+        check(shown(reader.poll()).isEmpty,"同批已處理的請求不閃現")
+        func agStep(_ sql:String) -> [Delivery] {
+            precondition(sqlite3_exec(db,sql,nil,nil,nil) == SQLITE_OK)
+            let wait = reader.poll(changedPaths:[ag.path+"-wal"])
+            return wait + reader.poll(changedPaths:[])
+        }
+        let ask = shown(agStep(#"INSERT INTO steps VALUES(3,132,9,'ask_question {"questions":[{"question":"Parts","is_multi_select":true,"options":["A","B"]}]}');"#))
+        check(ask.first?.questions.first?.mode == "multiple" && ask.first?.kind == .notice,
+              "Antigravity WAL 的多選問卷在穩定快照後出現")
+        check(closed(agStep("UPDATE steps SET status=3 WHERE idx=3;"),ask.first?.id),
+              "Antigravity 問卷已處理不再誤報取消")
+        let waiting = shown(agStep("INSERT INTO steps VALUES(4,55,9,NULL);"))
+        check(waiting.count == 1 && waiting.first?.kind == .notice && waiting.first?.questions.isEmpty == true,
+              "Antigravity 非問卷的等待步驟也會提醒")
+        let finish = agStep("INSERT INTO steps VALUES(5,15,3,NULL);")
+        check(closed(finish,waiting.first?.id) && shown(finish).map(\.kind) == [.done] && reader.poll().isEmpty,
+              "Antigravity 完成時清理等待牌，同一完成只顯示一次")
         sqlite3_close(db)
         let names = Set((try? fm.contentsOfDirectory(atPath: agDir.path)) ?? [])
         let base = ag.lastPathComponent

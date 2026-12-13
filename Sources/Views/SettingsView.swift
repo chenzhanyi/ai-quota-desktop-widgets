@@ -4,6 +4,7 @@ import SwiftUI
 
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general
+    case access
     case deepseek
     case traffic
     case capsule
@@ -12,18 +13,12 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var index: Int {
-        switch self {
-        case .general: return 0
-        case .deepseek: return 1
-        case .traffic: return 2
-        case .capsule: return 3
-        case .update: return 4
-        case .sources: return 5
-        }
+        Self.allCases.firstIndex(of:self) ?? 0
     }
     var label: String {
         switch self {
-        case .general: return L("一般與授權", "常规与授权", "General")
+        case .general: return L("一般", "常规", "General")
+        case .access: return L("授權中心", "授权中心", "Access")
         case .deepseek: return "DeepSeek"
         case .traffic: return L("流量連結", "流量链接", "Traffic")
         case .capsule: return L("任務膠囊", "任务胶囊", "Task Capsule")
@@ -111,7 +106,7 @@ struct SettingsView: View {
                             .foregroundColor(active ? .white : HUDTheme.textSecondary)
                             .lineLimit(1)
                             .fixedSize()
-                            .padding(.horizontal, 11)
+                            .padding(.horizontal, 8)
                             .padding(.vertical, 7)
                             .background {
                                 if active {
@@ -188,6 +183,8 @@ struct SettingsView: View {
             switch tab {
             case .general:
                 generalTab
+            case .access:
+                AccessSettingsTab(state:state,model:state.capsuleSettings,go:switchTab,hostWindow:hostWindow)
             case .deepseek:
                 deepSeekTab
             case .traffic:
@@ -267,71 +264,14 @@ struct SettingsView: View {
 
     private var generalTab: some View {
         VStack(alignment: .leading, spacing: 16) {
-            settingsCard(title: L("官方額度查詢授權", "官方额度查询授权", "Official Quota Sync")) {
-                Toggle(isOn: Binding(
-                    get: { state.settings.allowOfficialQuotaFetch },
-                    set: { newVal in
-                        state.settings.allowOfficialQuotaFetch = newVal
-                        if !newVal {
-                            state.invalidateClaudeWork()
-                        }
-                        state.saveSettings()
-                        Task { await state.refreshAll() }
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L("允許連線官方伺服器查詢 Claude / Codex 額度", "允许连接官方服务器查询 Claude / Codex 额度", "Allow official server sync for Claude / Codex quotas"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(HUDTheme.textPrimary)
-                        Text(L("本軟體嚴格唯讀不改，不保存也不外傳你的登入憑證，也不自動續登。關閉時僅讀取本機日誌（Codex 仍可從本機日誌顯示上次會話額度）。", "本软件严格只读不改，不保存也不外传你的登录凭证，也不自动续登。关闭时仅读取本地日志（Codex 仍可从本地日志显示上次会话额度）。", "Strictly read-only. Credentials are never stored, sent externally, or refreshed. When off, only local logs are read."))
-                            .font(.system(size: 11))
-                            .foregroundColor(HUDTheme.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, 12)
-                }
-                .toggleStyle(.switch)
-
-                if state.settings.allowOfficialQuotaFetch {
-                    HStack {
-                        Text(L("Claude 額度來源", "Claude 额度来源", "Claude quota source"))
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { state.settings.claudeDesktopOnly },
-                            set: { desktopOnly in
-                                state.settings.claudeDesktopOnly = desktopOnly
-                                state.invalidateClaudeWork()
-                                state.saveSettings()
-                                Task { await state.refreshClaudeOnly() }
-                            }
-                        )) {
-                            Text(L("自動", "自动", "Auto")).tag(false)
-                            Text(L("僅 Desktop", "仅 Desktop", "Desktop only")).tag(true)
-                        }
-                        .labelsHidden().pickerStyle(.segmented).frame(width: 206)
-                    }
-                    Text(state.settings.claudeDesktopOnly
-                         ? L("僅讀取 Desktop 寫入的歷史紀錄，可能落後於使用量頁面。", "仅读取 Desktop 写入的历史记录，可能落后于使用量页面。", "Reads only Desktop history. It may lag behind the Usage page.")
-                         : L("背景優先讀取 Desktop。紀錄滿 20 分鐘、已跨週重置或缺少額度時，才查 Claude Code。按卡片 ↻ 可手動查詢，限流期間只讀本機。", "后台优先读取 Desktop。记录满 20 分钟、已过每周重置时间或缺少额度时，才查 Claude Code。点击卡片 ↻ 可手动查询，限流期间只读本地。", "Auto checks Claude Code only when Desktop readings are missing, 20 minutes old or from before a known weekly reset. Click ↻ on the card to check manually. During rate limits, only local data is read."))
-                        .font(.caption).foregroundColor(HUDTheme.textSecondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Text(L("啟動與背景刷新不會彈出鑰匙圈視窗。如需授權，請點該卡片的 ↻。", "启动与后台刷新不会弹出钥匙串窗口。如需授权，请点对应卡片的 ↻。", "Startup and background refresh are silent. Click ↻ on a card to authorize Keychain access."))
-                    .font(.caption).foregroundColor(HUDTheme.textSecondary).fixedSize(horizontal: false, vertical: true)
-
-                Divider().background(HUDTheme.subtleDivider)
-
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(state.isClaudeDesktopRunning ? Color(hex: 0x22C55E) : Color.white.opacity(0.35))
-                        .frame(width: 8, height: 8)
-                    Text(state.isClaudeDesktopRunning
-                         ? L("Claude 桌面版執行中：正常讀取 Claude 資料", "Claude 桌面版运行中：正常读取 Claude 数据", "Claude Desktop running: reading Claude data normally")
-                         : L("Claude 桌面版未執行：已依規矩停止一切 Claude 讀取並凍結數值", "Claude 桌面版未运行：已按规则停止一切 Claude 读取并冻结数值", "Claude Desktop closed: all reads paused & values frozen"))
-                        .font(.system(size: 11.5))
-                        .foregroundColor(HUDTheme.textSecondary)
-                }
+            HStack(spacing:10) {
+                Image(systemName:"lock.shield").foregroundStyle(ProviderKind.overview.brandColor)
+                Text(L("需要啟用監聽、通知或額度同步？", "需要启用监听、通知或额度同步？", "Set up monitoring, notifications and quota sync"))
+                    .font(.system(size:12)).foregroundStyle(HUDTheme.textSecondary)
+                Spacer()
+                Button(SettingsTab.access.label) { switchTab(to:.access) }.controlSize(.small)
             }
+            .padding(.horizontal,4)
 
             settingsCard(title: L("顯示與更新", "显示与更新", "Display & Refresh")) {
                 HStack {
@@ -447,53 +387,6 @@ struct SettingsView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-            }
-
-            settingsCard(title: L("Claude Ready 安全哨兵", "Claude Ready 安全哨兵", "Claude Ready Guard")) {
-                Toggle(isOn: Binding(
-                    get: { state.settings.claudeReadyAutoCheckOnNetworkChange },
-                    set: { newVal in
-                        state.settings.claudeReadyAutoCheckOnNetworkChange = newVal
-                        state.saveSettings()
-                        state.updateClaudeReadyNetworkMonitor()
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("切換網路或代理節點時自動重新檢測", "切换网络或代理节点时自动重新检测", "Auto-check when network or proxy changes"))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundColor(HUDTheme.textPrimary)
-                        Text(L("透過系統 NWPathMonitor 監聽網路異動，僅於切網時輕量自檢，平時不額外發送請求。", "通过系统 NWPathMonitor 监听网络变动，仅在切网时轻量自检，平时不额外发送请求。", "Uses native NWPathMonitor to run a lightweight check only after network switches."))
-                            .font(.system(size: 11))
-                            .foregroundColor(HUDTheme.textMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, 12)
-                }
-                .toggleStyle(.switch)
-
-                Divider().background(HUDTheme.subtleDivider)
-
-                Toggle(isOn: Binding(
-                    get: { state.settings.claudeReadyNotifyOnRisk },
-                    set: { newVal in
-                        state.settings.claudeReadyNotifyOnRisk = newVal
-                        state.saveSettings()
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("出口漂移或落入受限地區時發送系統通知", "出口漂移或落入受限地区时发送系统通知", "Notify on restricted egress or country drift"))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundColor(HUDTheme.textPrimary)
-                        Text(L("偵測到受限國家、Cloudflare 攔截或跨國出口漂移時，第一時間透過 macOS 通知提醒。", "检测到受限国家、Cloudflare 拦截或跨国出口漂移时，第一时间通过 macOS 通知提醒。", "Sends a macOS alert when egress hits a blocked region, CF shield, or country drift."))
-                            .font(.system(size: 11))
-                            .foregroundColor(HUDTheme.textMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, 12)
-                }
-                .toggleStyle(.switch)
             }
 
             settingsCard(title: L("桌面互動說明", "桌面交互说明", "Desktop Tips")) {

@@ -6,6 +6,15 @@ enum QuotaKeychain {
     enum ReadError: Error { case missing, needsPermission, failure(OSStatus) }
     private static let access = NSLock()
 
+    // The caller owning the button may restore its original window immediately
+    // after the system dialog. No credentials, results or account IDs cross to UI.
+    @TaskLocal static var didFinishInteraction: (@MainActor @Sendable () -> Void)?
+
+    static func withInteraction<T>(_ read: () throws -> T) rethrows -> T {
+        defer { if let resume = didFinishInteraction { DispatchQueue.main.async(execute:resume) } }
+        return try read()
+    }
+
     // All keychain operations in this app share the same short critical section.
     // A user-initiated save must not wait on the main thread for another prompt.
     static func write(_ operation: () -> OSStatus) -> OSStatus {
@@ -36,7 +45,7 @@ enum QuotaKeychain {
         var result: AnyObject?
         let status: OSStatus
         if interactive {
-            status = SecItemCopyMatching(query as CFDictionary, &result)
+            status = withInteraction { SecItemCopyMatching(query as CFDictionary, &result) }
         } else {
             var raw: Unmanaged<CFTypeRef>?
             status = AQCopyWithoutInteraction(query as CFDictionary, &raw)

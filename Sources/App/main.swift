@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         capsule.openSettings = { [weak coord] in MainActor.assumeIsolated { coord?.openSettings(tab: .capsule) } }
         if CommandLine.arguments.contains("--demo") { capsule.showDemoOnLaunch() }
         coord.startLiveDesktop()
+        if CommandLine.arguments.contains("--access") { coord.openSettings(tab:.access) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

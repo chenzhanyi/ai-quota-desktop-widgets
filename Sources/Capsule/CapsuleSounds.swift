@@ -92,7 +92,8 @@ final class IslandSounds: NSObject {
 
     func arrived(_ e:IslandEvent) {
         guard e.acceptable else { return }
-        enqueue(e.grokRoute?.isForm == true ? .question : .arrival(e.kind),e)
+        let review = e.kind == .notice && !e.demo && e.questions.isEmpty && e.grokRoute?.isForm != true
+        enqueue(review ? .review : .arrival(e.kind),e)
     }
     func closed(_ card:TaskCard, state:String) {
         if let job=pending,job.id==card.event.id,job.cue != .submitted { cancelPending() }

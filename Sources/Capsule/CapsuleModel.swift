@@ -84,6 +84,11 @@ struct IslandEvent: Codable {
     // A route cannot enter through a JSON file, Hook or local socket.
     private enum CodingKeys:String,CodingKey { case id,provider,kind,source,session,questions,detail,expires }
     var grokRoute: GrokRoute? = nil
+    var codexThread: UUID? = nil
+    var codexURL: URL? {
+        guard provider == .codex, source == "唯讀", let codexThread else { return nil }
+        return URL(string:"codex://threads/"+codexThread.uuidString.lowercased())
+    }
     var completionText: String { provider == .grok && source == "唯讀" && detail == "回合已結束" ? detail : "任務已完成" }
     var demo: Bool { source == "示範" }
     var isInteractive: Bool { kind == .ask || kind == .approval }
@@ -129,6 +134,7 @@ final class TaskCard: ObservableObject {
     @Published var count = 0
     @Published var recent: IslandEvent?
     var recentUntil: Date?
+    var announced = false
     init(_ e: IslandEvent) {
         event = e
         drafts = Array(repeating: Draft(), count: e.questions.count)
@@ -175,8 +181,13 @@ final class TaskCard: ObservableObject {
 final class Inbox {
     private(set) var cards = [TaskCard]()
     var first: TaskCard? { cards.first }
+    var didChange: () -> Void = {}
     @discardableResult func add(_ e: IslandEvent) -> Bool {
-        guard e.acceptable, cards.count < 96, !cards.contains(where: { $0.event.id == e.id }) else { return false }
+        guard e.acceptable, !cards.contains(where: { $0.event.id == e.id }) else { return false }
+        if cards.count >= 96 {
+            guard e.kind != .done, let last = cards.last, last.event.kind == .done else { return false }
+            cards.removeLast()
+        }
         let card = TaskCard(e)
         if e.kind == .done { cards.append(card) }
         else { cards.insert(card, at: cards.firstIndex(where: { $0.event.kind == .done }) ?? cards.count) }
@@ -186,6 +197,7 @@ final class Inbox {
     @discardableResult func replaceFirst(_ current:TaskCard, with event:IslandEvent) -> Bool {
         guard first === current, current.event.id == event.id, event.acceptable else { return false }
         let next = TaskCard(event)
+        next.announced = current.announced
         next.recent = current.recent
         next.recentUntil = current.recentUntil
         cards[0] = next
@@ -216,8 +228,22 @@ final class Inbox {
         cards.insert(current, at: cards.firstIndex(where: { $0.event.kind == .done }) ?? cards.count)
         updateCount()
     }
+    // Surface every arrival, even when the user keeps the first form open.
+    // A preview must never move, answer or replace the card being edited.
+    func previewNext(at now: Date) {
+        guard let head = first, head.event.kind != .done else { return }
+        if let until = head.recentUntil, until > now, let recent = head.recent,
+           recent.kind == .done || cards.contains(where: { $0.event.id == recent.id }) { return }
+        if head.recent != nil { head.recent = nil; head.recentUntil = nil }
+        guard cards.count > 1, let next = cards.dropFirst().first(where: { !$0.announced }) else { return }
+        next.announced = true
+        head.recent = next.event
+        head.recentUntil = now.addingTimeInterval(2.6)
+        if next.event.kind == .done { remove(next.event.id) }
+    }
     private func updateCount() {
         let n = cards.filter { $0.event.kind != .done }.count
         for c in cards where c.count != n { c.count = n }
+        didChange()
     }
 }

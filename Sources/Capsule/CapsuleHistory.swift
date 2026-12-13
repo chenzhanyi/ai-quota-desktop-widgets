@@ -107,6 +107,8 @@ final class HistoryReader {
 
     private func emit(_ row: HistoryRecord, _ provider: Service, _ sid: String, _ path: String, into out: inout [Delivery]) {
         let key: String, questions: [Question]
+        let done: Bool
+        if case .done = row { done = true } else { done = false }
         switch row {
         case .clear: clear(path,into:&out); return
         case .resolved(let id): clear(path,key:id,state:"resolved",into:&out); return
@@ -115,18 +117,23 @@ final class HistoryReader {
             key = id
             questions = []
         case .ask(let id,let qs): key = id; questions = qs
+        case .attention(let id): key = id; questions = []
         }
         guard Self.valid(key) else { return }
-        let done = questions.isEmpty
         let uid = Wire.digest(provider.rawValue,sid,done ? "done" : "ask",key)
         guard remember(uid) else { return }
         if !done {
             if pending.count == 128 { out.append(.close(pending.removeFirst().id,"cancelled")) }
             pending.append((uid,path,key))
         }
-        let event = IslandEvent(id:uid,provider:provider,kind:done ? .done : .notice,source:"唯讀",
+        let detail = questions.isEmpty
+            ? "原程式有待處理的請求。請核對原會話與操作內容，再決定如何處理。"
+            : "原程式持有這份問卷。請核對會話後，在原程式作答。"
+        var event = IslandEvent(id:uid,provider:provider,kind:done ? .done : .notice,source:"唯讀",
                                 session:String(Wire.digest(provider.rawValue,sid).prefix(8)),questions:questions,
-                                detail:done ? "" : "原程式持有這份問卷。請核對會話後，在原程式作答。")
+                                detail:done ? "" : detail)
+        // A locally discovered UUID can only be used for navigation. No prompt or action URL.
+        if provider == .codex { event.codexThread = UUID(uuidString:sid) }
         out.append(.show(event))
     }
 
@@ -149,7 +156,16 @@ final class HistoryReader {
             let fingerprint = Wire.sha(try JSONEncoder().encode(row))
             index[path] = Cursor(stamp:sig,fingerprint:fingerprint)
             if !first, let row, fingerprint != prev?.fingerprint {
-                if case .ask = row { clear(path,into:&out) }
+                // A new tail supersedes a previous WAITING step. A payload refinement on the
+                // same step must never close its own reminder or duplicate it.
+                switch row {
+                case .ask(let id,_), .attention(let id):
+                    if pending.contains(where: { $0.path == path && $0.key == id }) { return }
+                    clear(path,state:"cleared",into:&out)
+                case .resolved:
+                    clear(path,state:"resolved",into:&out)
+                default: break
+                }
                 emit(row,provider,sid,path,into:&out)
             }
             return
@@ -181,7 +197,43 @@ final class HistoryReader {
         for row in result.1 { emit(row,provider,sid,path,into:&out) }
     }
 
-    func poll() -> [Delivery] {
+    // Hints never authorize a read. Match the same roots, depth, session names,
+    // type and non-symlink ancestors as the full walk, even for newly created files.
+    private func incremental(_ paths: Set<String>) -> [Delivery]? {
+        var batch = [String:(HistorySource,String,Snapshot)]()
+        for hint in paths.union(waiting.keys) {
+            // Foundation abbreviates /private/tmp and /private/var when resolving URLs.
+            // FSEvents supplies physical paths. Limit the alias to these system roots.
+            var path = hint.hasSuffix(".db-wal") ? String(hint.dropLast(4)) : hint
+            if (home.hasPrefix("/tmp/") || home.hasPrefix("/var/")) && path.hasPrefix("/private"+home+"/") {
+                path = String(path.dropFirst(8))
+            }
+            guard let source = histories.first(where: { path.hasPrefix(home+"/"+$0.root+"/") }) else { return nil }
+            let parts = path.dropFirst(home.count+1).split(separator:"/",omittingEmptySubsequences:false)
+            guard parts.count == source.root.split(separator:"/").count + source.depth + 1,
+                  parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+                  let leaf = parts.last else { return nil }
+            var dir = home
+            for part in parts.dropLast() {
+                dir += "/" + part
+                var st = stat()
+                guard lstat(dir,&st) == 0, st.st_mode & S_IFMT == S_IFDIR else { return nil }
+            }
+            guard let sid = source.session(dir,name:String(leaf)), Self.valid(sid) else { continue }
+            guard let snap = Snapshot(path,database:source.service == .antigravity) else { return nil }
+            batch[path] = (source,sid,snap)
+        }
+        var events = [Delivery]()
+        for (path,(source,sid,snap)) in batch {
+            if cancelled { return [] }
+            try? update(path,snap,source.service,sid,into:&events)
+        }
+        return Self.visible(events)
+    }
+
+    func poll(changedPaths: Set<String>? = nil) -> [Delivery] {
+        if started, let paths = changedPaths, paths.count <= 256,
+           let events = incremental(paths) { return events }
         var out = [Delivery]()
         var existing = Set<String>()
         existing.reserveCapacity(index.count)
@@ -235,6 +287,10 @@ final class HistoryReader {
         }
         for path in waiting.keys where !existing.contains(path) { waiting.removeValue(forKey:path) }
         started = true
+        return Self.visible(out)
+    }
+
+    private static func visible(_ out: [Delivery]) -> [Delivery] {
         // A question already resolved in the same batch should never flash on screen.
         let closed = Set(out.compactMap { item -> String? in
             if case .close(let id,_) = item { return id }
@@ -249,18 +305,21 @@ final class HistoryMonitor {
     private var reader: HistoryReader?
     private var timer: DispatchSourceTimer?
     private var deliver: ([Delivery])->Void = { _ in }
-    private var signals = false
+    private var settlement: DispatchWorkItem?
     private var busy = false
-    private var dirty = false
+    private var fullScanDue = false
+    private var queued = Set<String>()
 
     func start(home: URL, signals: Bool, deliver: @escaping ([Delivery])->Void) {
-        self.signals = signals
         self.deliver = deliver
         guard reader == nil else { return }
         reader = HistoryReader(home:home)
         let timer = DispatchSource.makeTimerSource(queue:.main)
         self.timer = timer
         timer.setEventHandler { [weak self] in self?.changed() }
+        // New events must never postpone the periodic lost-event recovery.
+        let interval: DispatchTimeInterval = signals ? .seconds(30) : .seconds(2)
+        timer.schedule(deadline:.now()+interval,repeating:interval,leeway:.milliseconds(100))
         timer.resume()
         changed()
     }
@@ -270,27 +329,48 @@ final class HistoryMonitor {
         reader = nil
         timer?.cancel()
         timer = nil
-        dirty = false
+        settlement?.cancel()
+        settlement = nil
+        fullScanDue = false
+        queued.removeAll()
         busy = false
     }
 
-    func changed() {
+    func changed(paths: Set<String>? = nil) {
         guard let reader else { return }
-        if busy { dirty = true; return }
+        if busy {
+            if let paths, !fullScanDue, queued.count + paths.count <= 256 { queued.formUnion(paths) }
+            else { fullScanDue = true; queued.removeAll() }
+            return
+        }
         busy = true
         queue.async { [weak self] in
-            let rows = reader.poll()
+            let rows = reader.poll(changedPaths:paths)
             let settling = reader.settling
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.reader === reader else { return }
-                self.busy = false
                 self.deliver(rows)
-                if self.dirty {
-                    self.dirty = false
-                    self.changed()
-                } else {
-                    let delay: Double = self.signals && !settling ? 30 : 2
-                    self.timer?.schedule(deadline:.now()+delay,leeway:.milliseconds(100))
+                guard self.reader === reader else { return }
+                self.busy = false
+                if settling && self.settlement == nil {
+                    let check = DispatchWorkItem { [weak self, weak reader] in
+                        guard let self, let reader, self.reader === reader else { return }
+                        self.settlement = nil
+                        // Even an empty hint set visits pending WAL snapshots.
+                        if !self.busy { self.changed(paths:[]) }
+                        else { self.fullScanDue = true }
+                    }
+                    self.settlement = check
+                    DispatchQueue.main.asyncAfter(deadline:.now()+2,execute:check)
+                } else if !settling {
+                    self.settlement?.cancel()
+                    self.settlement = nil
+                }
+                if self.fullScanDue || !self.queued.isEmpty {
+                    let next = self.fullScanDue ? nil : self.queued
+                    self.fullScanDue = false
+                    self.queued.removeAll()
+                    self.changed(paths:next)
                 }
             }
         }

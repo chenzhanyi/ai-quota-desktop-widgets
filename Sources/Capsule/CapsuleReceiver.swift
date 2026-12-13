@@ -59,7 +59,7 @@ final class LocalService {
         }
     }
 
-    func changed() { monitor.changed() }
+    func changed(paths: Set<String>? = nil) { monitor.changed(paths:paths) }
 
     func stop() {
         online = false

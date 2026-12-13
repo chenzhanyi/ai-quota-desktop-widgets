@@ -41,6 +41,11 @@ struct CapsuleSettingsTab: View {
                     }
                 )
             )
+            Button {
+                state.requestedSettingsTab = .access
+            } label: {
+                Label(L("開啟授權中心", "打开授权中心", "Open Access Settings"),systemImage:"lock.shield")
+            }.controlSize(.small)
             if enabled {
                 Divider().background(HUDTheme.subtleDivider)
                 HStack(spacing: 8) {
@@ -68,13 +73,14 @@ struct CapsuleSettingsTab: View {
     }
 
     private var sourcesCard: some View {
-        SettingsCard(title: L("唯讀監看", "只读监看", "Read-only Watching")) {
+        SettingsCard(title: L("全平台監聽", "全平台监听", "Watch All Platforms")) {
             row(
-                L("監看四個平台的新事件", "监看四个平台的新事件", "Watch four platforms for new events"),
-                L("唯讀解析 Codex、Claude Code、DeepSeek Harness 與 Antigravity 的本機紀錄，只提醒並提供回原程式入口。每次啟動預設關閉。", "只读解析 Codex、Claude Code、DeepSeek Harness 与 Antigravity 的本地记录，只提醒并提供回原程序入口。每次启动默认关闭。", "Reads local Codex, Claude Code, DeepSeek Harness and Antigravity history read-only; it only reminds you and offers a way back. Off on every launch."),
+                L("監聽所有對話", "监听所有对话", "Watch all conversations"),
+                L("一次開啟五個平台。監聽所有新舊對話接下來的完成、問卷與待處理事件，包含 Grok Bot 提醒與原生問卷。開啟後會記住選擇。", "一次开启五个平台。监听所有新旧对话接下来的完成、问卷与待处理事件，包括 Grok Bot 提醒与原生问卷。开启后会记住选择。", "Watch new events across existing and new conversations on all five platforms. Includes Grok Bot reminders and native forms. Your choice is saved."),
                 isOn: Binding(get: { model.monitoring }, set: { model.setMonitoring($0) })
             )
             .disabled(model.receiver != .ready)
+            caption(L("綠點表示正在監看本機紀錄。Grok 和原生視窗提示需要輔助使用。未提供回寫通道的項目可從膠囊回原程式處理。", "绿点表示正在监看本地记录。Grok 和原生窗口提示需要辅助功能。未提供回写通道的项目可从胶囊回原程序处理。", "Green means local history watching is active. Grok and native window alerts need Accessibility. For events without a reply channel, open the app from the capsule."))
             if !model.sources.isEmpty {
                 Divider().background(HUDTheme.subtleDivider)
                 VStack(alignment: .leading, spacing: 6) {
@@ -110,7 +116,7 @@ struct CapsuleSettingsTab: View {
             )
             caption(
                 L("輔助使用：", "辅助功能：", "Accessibility: ")
-                + (model.accessibilityGranted ? L("已授權", "已授权", "granted") : L("未授權（開啟上方選項時才會請求）", "未授权（开启上方选项时才会请求）", "not granted (asked only when you turn on an option above)"))
+                + (model.accessibilityGranted ? L("已授權", "已授权", "granted") : L("未授權，請到授權中心", "未授权，请前往授权中心", "not granted · open Access"))
                 + (model.grokReminders && !model.grokStatus.isEmpty ? " · " + model.grokStatus : "")
             )
         }
@@ -213,6 +219,7 @@ struct CapsuleSettingsTab: View {
                     .controlSize(.small)
                 Spacer()
             }
+            caption(L("Claude 可用問卷 Hook。Claude 和 Codex 可用審批 Hook 拒絕本次操作。Codex 需先由你檢閱並信任 Hook。其他工具可用 aq_ask 發起可提交的問卷。", "Claude 可用问卷 Hook。Claude 和 Codex 可用审批 Hook 拒绝本次操作。Codex 需先由你审阅并信任 Hook。其他工具可用 aq_ask 发起可提交的问卷。", "Claude supports questionnaire hooks. Claude and Codex can deny a request via hooks. Review and trust hooks in Codex first. Compatible tools can request answers with aq_ask."))
             caption(model.configMessage ?? L("依目前安裝路徑產生九份 MCP／Hook 範本並唯讀檢查舊路徑，不會修改任何客戶端設定。", "依当前安装路径生成九份 MCP／Hook 模板并只读检查旧路径，不会修改任何客户端设置。", "Writes nine MCP/Hook templates for the current install path and checks old paths read-only. No client settings are changed."))
             Divider().background(HUDTheme.subtleDivider)
             HStack(spacing: 6) {

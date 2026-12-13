@@ -10,6 +10,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
     private let service = LocalService()
     private let signals = HistorySignals()
     private let grok = GrokMonitor()
+    private let nativeAttention = NativeAttentionMonitor()
     private var grokPages = [String:GrokForm.Page]()
     private var grokAction: Progress?
     private let grokQueue = DispatchQueue(label:"local.aiquota.grok.form",qos:.userInitiated)
@@ -25,6 +26,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
     private var pendingItem: NSMenuItem!
     private var settingsItem: NSMenuItem!
     private let model: CapsuleSettingsModel
+    private let desktopAccess: Bool
     /// 開啟偏好設定的「任務膠囊」分頁，由 AppDelegate 接上。
     var openSettings: () -> Void = {}
     private var grokStatus = ""
@@ -40,8 +42,10 @@ final class CapsuleController: NSObject, NSMenuDelegate {
 
     @MainActor init(state: AppState?) {
         self.state = state
+        self.desktopAccess = state?.isEphemeralShotMode != true
         self.model = state?.capsuleSettings ?? CapsuleSettingsModel()
         super.init()
+        inbox.didChange = { [weak self] in self?.syncPending() }
         bindModel()
         buildMenu()
         presenter.intent = { [weak self] in self?.act($0) }
@@ -52,6 +56,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
             case .close(let id,let state): self?.complete(id,state)
             }
         }
+        nativeAttention.message = { [weak self] in self?.service.message($0) }
         grok.message = { [weak self] delivery in
             guard let self else { return }
             // The final native receipt can appear before the worker returns.
@@ -60,14 +65,19 @@ final class CapsuleController: NSObject, NSMenuDelegate {
                self.inbox.first?.busy == true, self.grokAction != nil { return }
             self.service.message(delivery)
         }
-        grok.status = { [weak self] in
-            self?.grokStatus = $0
-            self?.model.grokStatus = $0
+        grok.status = { [weak self] text in
+            guard let self else { return }
+            if self.grokStatus != text {
+                self.grokStatus = text
+                self.model.grokStatus = text
+            }
+            let trusted = AXIsProcessTrusted()
+            if self.model.accessibilityGranted != trusted { self.model.accessibilityGranted = trusted }
         }
         service.status = { [weak self] in self?.serviceChanged($0) }
-        signals.changed = { [weak self] in
+        signals.changed = { [weak self] paths in
             guard let self, self.active, self.monitoring, self.online, self.awake else { return }
-            if consoleUnlocked() { self.service.changed() }
+            if consoleUnlocked() { self.service.changed(paths:paths) }
             else { self.sleepNow() }
         }
         state?.$settings.map(\.taskCapsuleEnabled).removeDuplicates()
@@ -99,6 +109,12 @@ final class CapsuleController: NSObject, NSMenuDelegate {
     }
 
     private func startCapsule() {
+        if desktopAccess {
+            let saved = CapsuleWatchOptions.load(from:.standard)
+            monitoring = saved.history
+            grokEnabled = saved.grok
+            grok.native = saved.forms
+        }
         awake = consoleUnlocked()
         hidden = false
         observe(true)
@@ -114,6 +130,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         timer?.invalidate(); timer = nil
         cancelGrokAction()
         grok.stop()
+        nativeAttention.stop()
         grokEnabled = false; grok.native = false
         monitoring = false
         signals.stop()
@@ -188,15 +205,20 @@ final class CapsuleController: NSObject, NSMenuDelegate {
     private func refreshMenu() {
         syncModel()
         statusItem.title = statusText
-        let pending = inbox.cards.filter { $0.event.kind != .done }.count
+        let pending = model.pending.count
         pendingItem.title = L("待處理（\(pending)）", "待处理（\(pending)）", "Pending (\(pending))")
         pendingItem.isHidden = !active || pending == 0
     }
 
     private var statusText: String {
         guard active else { return L("未啟用", "未启用", "Off") }
-        if online { return monitoring ? L("接收器就緒 · 監看中", "接收器就绪 · 监看中", "Receiver ready · Watching")
-                                      : L("接收器就緒", "接收器就绪", "Receiver ready") }
+        if online {
+            if monitoring && grokEnabled && !AXIsProcessTrusted() {
+                return L("監聽中 · 需要輔助使用", "监听中 · 需要辅助功能", "Watching · Accessibility needed")
+            }
+            return monitoring ? L("接收器就緒 · 監聽中", "接收器就绪 · 监听中", "Receiver ready · Watching")
+                              : L("接收器就緒", "接收器就绪", "Receiver ready")
+        }
         if service.occupied { return L("通道正由另一個膠囊使用", "通道正由另一个胶囊使用", "Channel used by another capsule") }
         return L("接收器離線", "接收器离线", "Receiver offline")
     }
@@ -233,6 +255,11 @@ final class CapsuleController: NSObject, NSMenuDelegate {
     private func bindModel() {
         let m = model
         m.refresh = { [weak self] in self?.refreshAll() }
+        m.requestAccessibility = { [weak self] in
+            guard self?.desktopAccess == true, consoleUnlocked(), !AXIsProcessTrusted() else { return }
+            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+            _ = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
+        }
         m.reconnect = { [weak self] in self?.reconnect() }
         m.checkReceiver = { [weak self] in self?.checkReceiver() }
         m.setMonitoring = { [weak self] in self?.setMonitoring($0) }
@@ -290,7 +317,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
             let watch = !present ? L("未找到本機紀錄", "未找到本地记录", "No local history")
                 : (monitoring && online ? L("唯讀監看中", "只读监看中", "Watching read-only") : L("監看未啟用", "监看未启用", "Not watching"))
             let app = running ? L("程式執行中", "程序运行中", "App running") : L("程式未執行", "程序未运行", "App not running")
-            return .init(id:service.rawValue,title:service.title,detail:"\(watch) · \(app)",ok:present)
+            return .init(id:service.rawValue,title:service.title,detail:"\(watch) · \(app)",ok:present && monitoring && online && awake)
         }
         syncModel()
     }
@@ -305,7 +332,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         m.accessibilityGranted = AXIsProcessTrusted()
         m.remoteCapture = presenter.remoteDesktop
         m.pinnedDisplay = presenter.pinnedDisplay?.uint32Value
-        m.pending = pendingItems()
+        syncPending()
     }
 
     private func syncSounds() {
@@ -323,8 +350,13 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         }
     }
 
+    private func syncPending() {
+        let items = pendingItems()
+        if model.pending != items { model.pending = items }
+    }
+
     private func pendingItems() -> [CapsuleSettingsModel.Pending] {
-        inbox.cards.filter { $0.event.kind != .done }.map { card in
+        inbox.cards.filter { $0.event.kind != .done && !(inbox.first === $0 && mode.isResult) }.map { card in
             let e = card.event
             let kind: String
             switch e.kind {
@@ -333,7 +365,8 @@ final class CapsuleController: NSObject, NSMenuDelegate {
             case .notice: kind = L("請回原程式", "请回原程序", "Return to the app")
             case .done: kind = L("完成", "完成", "Done")
             }
-            let where_ = e.demo ? L("本機示範", "本地示范", "Local demo") : L("會話", "会话", "Session")+" "+e.session
+            let label = e.source == "原生視窗" ? L("視窗", "窗口", "Window") : L("會話", "会话", "Session")
+            let where_ = e.demo ? L("本機示範", "本地示范", "Local demo") : label+" "+e.session
             let busy = card.busy ? " · "+L("等待確認", "等待确认", "Confirming") : ""
             return .init(id:e.id,title:"\(e.provider.title) · \(kind) · \(where_)\(busy)",front:inbox.first === card)
         }
@@ -389,9 +422,21 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         }
     }
     private func reconnect() { if active && !online { service.start() } }
+    private func saveWatchOptions() {
+        guard desktopAccess else { return }
+        CapsuleWatchOptions(history:monitoring,grok:grokEnabled,forms:grok.native).save(to:.standard)
+    }
     private func setMonitoring(_ on:Bool) {
         guard active, online, on != monitoring else { syncModel(); return }
+        // One explicit opt-in covers all sessions, including Grok's local task list.
+        // Native forms are still read or written only on an explicit card action.
         monitoring = on
+        cancelGrokAction()
+        grok.stop()
+        grokEnabled = on
+        grok.native = on
+        grokStatus = ""
+        saveWatchOptions()
         syncMonitoring()
         refreshAll()
     }
@@ -403,8 +448,8 @@ final class CapsuleController: NSObject, NSMenuDelegate {
             grok.stop()
         }
         grokEnabled = on
-        if !on { grokStatus = "" }
-        if on && awake && consoleUnlocked() { GrokMonitor.requestAccess() }
+        if !on { grokStatus = ""; nativeAttention.stop() }
+        saveWatchOptions()
         syncMonitoring()
         syncModel()
     }
@@ -413,24 +458,23 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         cancelGrokAction()
         grok.stop()
         grok.native = on
-        if on && !grokEnabled {
-            grokEnabled = true
-            if awake && consoleUnlocked() { GrokMonitor.requestAccess() }
-        }
+        if on { grokEnabled = true }
+        saveWatchOptions()
         syncMonitoring()
         syncModel()
     }
     private func syncMonitoring() {
         guard active else { return }
-        if grokEnabled && awake { grok.poll() } else { grok.stop() }
+        if desktopAccess && grokEnabled && awake { grok.poll() } else { grok.stop() }
         let enabled = monitoring && awake && online
-        if !enabled { signals.stop() }
+        if !enabled { signals.stop(); nativeAttention.stop() }
         service.configure(enabled:enabled,unlocked:awake,signals:enabled && signals.start())
         updateTimer()
     }
     private func serviceChanged(_ up: Bool) {
         online=up
         refreshMenu()
+        if !model.sources.isEmpty { refreshAll() }
         guard active else { return }
         syncMonitoring()
         if !up {
@@ -475,12 +519,12 @@ final class CapsuleController: NSObject, NSMenuDelegate {
     @objc private func reshow() {
         guard active, awake, !withdrawing, consoleUnlocked() else { return }
         if let card=inbox.first { presenter.present(card,mode,animate:false,relocate:true) }
-        else if grokEnabled { grok.revisit() }
+        else if desktopAccess && grokEnabled { grok.revisit() }
     }
     // The app receives space, lock and sleep notifications independently of the timer.
     // No background UI polling when both monitoring and the panel are inactive.
     private func updateTimer() {
-        let interval:TimeInterval = !active || hidden ? 0 : (inbox.first != nil ? 0.25 : (grokEnabled ? 1 : monitoring || !awake ? 2 : 0))
+        let interval:TimeInterval = !active || hidden ? 0 : (inbox.first != nil ? 0.25 : (desktopAccess && grokEnabled ? 1 : monitoring || !awake ? 2 : 0))
         if timer?.timeInterval == interval { return }
         timer?.invalidate()
         timer=nil
@@ -497,12 +541,13 @@ final class CapsuleController: NSObject, NSMenuDelegate {
             awake=true; syncMonitoring(); showNext()
             if pendingDemo { showDemoOnLaunch() }
         }
-        if grokEnabled { grok.poll() }
+        if desktopAccess && grokEnabled { grok.poll() }
+        if desktopAccess && monitoring && online { nativeAttention.poll(includeGrok:grokEnabled) }
         let now=Date()
         for card in inbox.cards {
-            if let until = card.recentUntil, now >= until { card.recent=nil; card.recentUntil=nil }
             if card.event.expired && !card.busy { complete(card.event.id,"expired") }
         }
+        if !withdrawing && !mode.isResult { inbox.previewNext(at:now) }
         if let end=deadline,now>=end { dismiss() }
     }
     private func add(_ e:IslandEvent) {
@@ -511,12 +556,6 @@ final class CapsuleController: NSObject, NSMenuDelegate {
             return
         }
         let old = inbox.first
-        if let old, old.event.kind != .done, !withdrawing, !mode.isResult, e.kind == .done {
-            old.recent=e
-            old.recentUntil=Date(timeIntervalSinceNow:2.6)
-            sounds.arrived(e)
-            return
-        }
         if old?.event.kind == .done && e.kind != .done && !withdrawing,let id=old?.event.id {
             inbox.remove(id)
         }
@@ -526,17 +565,21 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         }
         sounds.arrived(e)
         if inbox.first !== old && !withdrawing { showNext() }
+        else if !withdrawing && !mode.isResult { inbox.previewNext(at:Date()) }
     }
     private func showNext() {
-        defer { model.pending = pendingItems() }
+        defer { syncPending() }
         updateTimer()
         deadline=nil; mode = .pill
         guard active, awake, let card=inbox.first else { presenter.hide(); return }
+        card.announced = true
         if card.event.kind == .done { deadline=Date(timeIntervalSinceNow:3.5) }
+        else { inbox.previewNext(at:Date()) }
         presenter.present(card,.pill)
     }
     private func act(_ intent:Intent) {
         guard active,awake,consoleUnlocked(),let card=inbox.first,!card.busy,!mode.isResult,!withdrawing else { return }
+        defer { syncPending() }
         switch intent {
         case .expand: mode = .expanded
         case .fold: mode = .pill
@@ -546,14 +589,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
             return
         case .handoff:
             if card.event.grokRoute != nil { runGrok(card,open:true); return }
-            if card.event.kind == .notice {
-                let apps = NSRunningApplication.runningApplications(withBundleIdentifier:card.event.provider.bundleID)
-                guard apps.count==1,let app=apps.first,app.activate() else {
-                    card.handoffFailed=true
-                    return
-                }
-                dismiss(); return
-            }
+            if card.event.kind == .notice || card.event.kind == .done { openOriginal(card); return }
             send("defer",card); return
         case .submit:
             if card.event.grokRoute != nil { runGrok(card,open:false) }
@@ -562,6 +598,33 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         case .decline: send("decline",card); return
         }
         presenter.present(card,mode)
+    }
+    private func openOriginal(_ card:TaskCard) {
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier:card.event.provider.bundleID)
+        guard apps.count == 1, let app = apps.first else { card.handoffFailed = true; return }
+        if card.event.source == "原生視窗" {
+            guard nativeAttention.raise(card.event.id,app:app) else { card.handoffFailed = true; return }
+            dismiss()
+            return
+        }
+        if let url = card.event.codexURL, let bundle = app.bundleURL {
+            card.busy = true
+            let options = NSWorkspace.OpenConfiguration()
+            options.createsNewApplicationInstance = false
+            NSWorkspace.shared.open([url],withApplicationAt:bundle,configuration:options) { [weak self,weak card] target,error in
+                DispatchQueue.main.async {
+                    guard let self, let card, self.inbox.first === card, !self.mode.isResult else { return }
+                    card.busy = false
+                    card.handoffFailed = error != nil || target?.processIdentifier != app.processIdentifier
+                    self.syncPending()
+                    if !card.handoffFailed, self.awake { self.dismiss() }
+                }
+            }
+            return
+        }
+        // Bringing an app to the front is not proof that the right session was opened.
+        guard app.activate() else { card.handoffFailed = true; return }
+        dismiss()
     }
     private func cancelGrokAction() {
         grokAction?.cancel()
@@ -599,6 +662,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.grokAction === token else { return }
                 self.grokAction = nil
+                defer { self.syncPending() }
                 guard self.active, self.awake, consoleUnlocked(), self.inbox.first === card, self.grok.pid == pid else {
                     self.complete(event.id,"uncertain"); return
                 }
@@ -629,7 +693,7 @@ final class CapsuleController: NSObject, NSMenuDelegate {
         else if !service.send(payload) { complete(card.event.id,"uncertain") }
     }
     private func complete(_ id:String,_ state:String) {
-        defer { model.pending = pendingItems() }
+        defer { syncPending() }
         grokPages[id] = nil
         guard let card=inbox.first else { return }
         guard !withdrawing, id==card.event.id else {

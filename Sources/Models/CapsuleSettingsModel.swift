@@ -1,6 +1,28 @@
 import Foundation
 import Combine
 
+/// Only explicit monitoring choices persist. System grants, screen capture, routes,
+/// drafts and task contents are deliberately absent from this record.
+struct CapsuleWatchOptions: Codable, Equatable {
+    let history: Bool
+    let grok: Bool
+    let forms: Bool
+
+    private static let key = "capsule.monitoring.v1"
+    static let off = Self(history:false,grok:false,forms:false)
+
+    static func load(from defaults:UserDefaults) -> Self {
+        guard let data = defaults.data(forKey:key),
+              let value = try? JSONDecoder().decode(Self.self,from:data),
+              !value.forms || value.grok else { return .off }
+        return value
+    }
+
+    func save(to defaults:UserDefaults) {
+        if let encoded = try? JSONEncoder().encode(self) { defaults.set(encoded,forKey:Self.key) }
+    }
+}
+
 /// 任務膠囊在偏好設定頁的狀態與動作。
 /// 偏好設定（Views）不直接依賴膠囊模組，由 CapsuleController 填入狀態並接上動作。
 final class CapsuleSettingsModel: ObservableObject {
@@ -52,6 +74,7 @@ final class CapsuleSettingsModel: ObservableObject {
     @Published var configMessage: String? = nil
 
     var refresh: () -> Void = {}
+    var requestAccessibility: () -> Void = {}
     var reconnect: () -> Void = {}
     var checkReceiver: () -> Void = {}
     var setMonitoring: (Bool) -> Void = { _ in }

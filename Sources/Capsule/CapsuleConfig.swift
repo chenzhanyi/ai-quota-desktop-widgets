@@ -102,6 +102,15 @@ enum IslandConfig {
             ## 產生的檔案（\(files.count) 份）
             \(files.map { "- " + $0 }.joined(separator: "\n"))
 
+            ## 所有對話的提醒與回覆
+
+            在「偏好設定 → 任務膠囊」開啟「監聽所有對話」，新事件不依對話名稱篩選。
+            本機紀錄和輔助使用只提供可辨識的提醒。要直接提交問卷，需由工具呼叫 aq_ask、
+            Claude 的 AskUserQuestion Hook 或可核對的 Grok Bot 原生問卷發起。
+            Claude 和 Codex 的 PermissionRequest 只支援拒絕本次操作或交還原程式。
+            Codex 可能將新增的 Hook 標為未信任。請自行核對程式、完整路徑和參數後，
+            在 Codex 檢閱信任狀態。接收器自檢不會啟用 Hook，也無法證明客戶端已接通。
+
             ## 從獨立版 AIQuota Island 遷移（預覽）
             \(legacy)
 

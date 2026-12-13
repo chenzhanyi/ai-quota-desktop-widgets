@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="AI 額度"
 EXEC_NAME="AIQuota"
 BUNDLE_ID="com.local.aiquota"
-APP_VERSION="1.6.0"
+APP_VERSION="1.6.1"
 # AIQUOTA_VARIANT=dev 產生可與正式版並存的開發驗收版：獨立 Bundle ID、設定資料夾與任務膠囊通道，
 # 不執行線上更新，也不支援 --install（避免替換 /Applications 內使用中的正式版）。
 VARIANT="${AIQUOTA_VARIANT:-}"
@@ -109,7 +109,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>15</string>
+    <string>17</string>
     <key>GitCommitSHA</key>
     <string>${GIT_SHA_FULL}</string>
     <key>GitRepoURL</key>
@@ -245,15 +245,26 @@ if [[ "$INSTALL" -eq 1 ]]; then
     echo "❌ 新版執行檔或簽章驗證失敗，已保留現有版本：$TARGET" >&2
     exit 1
   fi
-  pkill -x "$EXEC_NAME" 2>/dev/null || true
+  # The menu application, Dev, Hook and MCP clients share an executable name.
+  # Ask only the running GUI at the exact installation path to quit gracefully.
   EXITED=0
-  for _ in $(seq 1 30); do
-    if ! pgrep -x "$EXEC_NAME" >/dev/null 2>&1; then
-      EXITED=1
-      break
-    fi
-    sleep 0.15
-  done
+  if /usr/bin/swift - "$TARGET" "$BUNDLE_ID" <<'SWIFT_QUIT'
+import AppKit
+let expected = URL(fileURLWithPath:CommandLine.arguments[1]).resolvingSymlinksInPath().path
+let candidates = NSRunningApplication.runningApplications(withBundleIdentifier:CommandLine.arguments[2]).filter {
+    $0.activationPolicy != .prohibited && $0.bundleURL?.resolvingSymlinksInPath().path == expected
+}
+guard candidates.count <= 1 else { exit(1) }
+if let app = candidates.first {
+    guard app.terminate() || app.isTerminated else { exit(1) }
+    let end = Date().addingTimeInterval(6)
+    while !app.isTerminated && Date() < end { RunLoop.main.run(until:Date().addingTimeInterval(0.1)) }
+    guard app.isTerminated else { exit(1) }
+}
+SWIFT_QUIT
+  then
+    EXITED=1
+  fi
   if [[ "$EXITED" -ne 1 ]]; then
     rm -rf "$STAGING"
     echo "❌ 等待舊版程序結束逾時，已中止安裝並保留現有版本：$TARGET" >&2

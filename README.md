@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20編譯-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.7-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.6.1-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -103,12 +103,12 @@
 
 ---
 
-## 任務膠囊（v1.6.0）
+## 任務膠囊（v1.6.1）
 
-所有設定集中在「偏好設定 → **任務膠囊**」分頁；選單列只保留狀態、待處理項目與設定入口。黑色膠囊會在目前螢幕上緣中央彈出、不搶焦點：任務完成約 3.5 秒後收起，待作答或待裁定保持置頂，直到處理、取消或過期。支援單題、多題、單選、複選、自由輸入與「其他」，推薦選項不預選；收合保留草稿，多個任務可在「待處理清單」切換。
+從選單列 **AI 額度 → 授權中心** 開啟監聽、檢查輔助使用與系統通知，或管理各平台額度查詢和鑰匙圈。顯示、提示音與示範在「偏好設定 → 任務膠囊」。黑色膠囊會在目前螢幕上緣中央彈出、不搶焦點：任務完成約 3.5 秒後收起，待作答或待裁定保持置頂，直到處理、取消或過期。支援單題、多題、單選、複選、自由輸入與「其他」，推薦選項不預選；收合保留草稿，多個任務可在「待處理清單」切換。
 
-- **來源**：唯讀監看 Codex、Claude Code、DeepSeek Harness（v4 壓縮紀錄）與 Antigravity（私有暫存副本）的本機紀錄，以及 Grok Bot 任務列表（需輔助使用授權）。監看、Grok 與遠端桌面擷取每次啟動預設關閉。
-- **可提交的路徑**：本機 MCP 工具 `aq_ask`／`aq_done`、相容的 Claude `PreToolUse` 問卷 Hook、`PermissionRequest` 單次拒絕，以及 Grok Bot 原生問卷。只讀到歷史時只提醒並提供回原程式入口。一般權限永遠不會被自動核准。
+- 開啟 **全平台監聽 → 監聽所有對話** 即涵蓋 Codex、Claude Code、DeepSeek Harness、Antigravity 和 Grok Bot 的新事件，不用指定對話。初次啟動時監聽預設關閉。開啟後會記住監聽、Grok 任務提醒與原生問卷選擇。遠端桌面擷取只限本次啟動。Grok 及原生權限視窗提示需要輔助使用，依程式暴露的控制項判斷。
+- 本機工具 `aq_ask`、Claude 問卷 Hook 及 Grok Bot 原生問卷可提交答案。Claude 和 Codex 的審批 Hook 可拒絕本次操作，Codex 需要先檢閱信任狀態。其他提示提供開啟原程式或對應視窗的入口。膠囊不核准任何操作。詳見[使用說明](Resources/Capsule/CapsuleGuide.md)。
 - **接入**：選「產生接入設定片段…」或執行 `"/Applications/AI 額度.app/Contents/MacOS/AIQuota" --config`，在 `~/Library/Application Support/AIQuota/capsule-config` 產生九份範本與遷移、回退說明。程式不會修改任何客戶端設定。
 - **安全**：本機 Unix socket 限同一使用者（資料夾 0700、socket 0600），請求綁定裝置、平台、會話、回合、請求與有效期；鎖屏、重放、逾時或桌面已處理都會停止提交。不使用官方 Remote Control 或雲端硬碟，不讀取憑據、不上傳對話。
 - **提示音**：任務完成、需要審核、等待作答、已提交四種音效，可個別開關、調整音量與試聽，不改系統音量。
@@ -147,13 +147,13 @@ chmod +x build.sh
 ## 常用設定與操作
 
 - **桌面互動**：無須進入編輯模式即可直接拖曳小工具；靠近其他小工具或螢幕邊緣會自動磁吸（按住 `⌥` 暫時取消）；在任意卡片按右鍵可切換尺寸、移至另一螢幕、切換「分段方格／連續條」或「液態玻璃／純黑深色」。
-- **官方額度授權（可選）**：點選單列 → **「偏好設定 → 一般與授權」** 開啟官方額度查詢（預設關閉，嚴格唯讀不保存憑證、不自動續登）。
-  - **Claude** 在「官方額度查詢授權」選擇「自動」後，背景優先讀取目前組織的 Desktop 紀錄。5 小時與每週額度都齊全且未滿 20 分鐘時，會略過 Claude Code 查詢。紀錄過期、缺值或早於已確認的週重置時間時，才會自動補查。Claude Code 查詢成功後 15 分鐘內，定時刷新不會重複查詢。點 Claude 卡片的 `↻` 可手動查詢。限流期間只重讀本機，詳情會顯示限制到何時。「僅 Desktop」不讀 Claude Code 鑰匙圈，也不查詢線上額度。Desktop 寫入可能延遲，可在 Claude「設定 → 使用量」核對。
+- **官方額度授權（可選）**：點選單列 → **「偏好設定 → 授權中心」** 開啟官方額度查詢（預設關閉，嚴格唯讀不保存憑證、不自動續登）。
+  - **Claude** 在「官方額度與鑰匙圈」選擇「自動」後，背景優先讀取目前組織的 Desktop 紀錄。5 小時與每週額度都齊全且未滿 20 分鐘時，會略過 Claude Code 查詢。紀錄過期、缺值或早於已確認的週重置時間時，才會自動補查。Claude Code 查詢成功後 15 分鐘內，定時刷新不會重複查詢。點 Claude 卡片的 `↻` 可手動查詢。限流期間只重讀本機，詳情會顯示限制到何時。「僅 Desktop」不讀 Claude Code 鑰匙圈，也不查詢線上額度。Desktop 寫入可能延遲，可在 Claude「設定 → 使用量」核對。
   - **Antigravity**：安裝並登入官方 CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`）即可自動顯示四項模型剩餘額度。
-- **鑰匙圈授權** 啟動和背景查詢不彈出驗證框。若卡片提示授權，點該卡片的 `↻`，確認 App 和項目名稱。若想讓同一版本在重啟後繼續使用，請針對該項目選「永遠允許」（Always Allow）。Claude Code 和 DeepSeek 分開授權。臨時簽章的新版可能需要重新授權。
+- **鑰匙圈授權** 啟動和背景查詢不彈出驗證框。若卡片提示授權，到授權中心點「授權並查詢」或點該卡片的 `↻`，確認 App 和項目名稱。若想讓同一版本在重啟後繼續使用，請針對該項目選「永遠允許」（Always Allow）。Claude Code 和 DeepSeek 分開授權。臨時簽章的新版可能需要重新授權。
 - **DeepSeek 金鑰**：選單列 → **「設定 DeepSeek 餘額金鑰…」** 貼上 `sk-...`（安全存於 macOS 鑰匙圈），可選填滿格基準金額與低餘額警示門檻。
 - **流量連結**：選單列 → **「設定流量查詢連結…」** 貼上 eSIM／漫遊查詢網址，並可選填套餐總量（GB）。
-- **語言切換**：於「偏好設定 → 一般與授權 → 介面語言」選擇 **跟隨系統 / 简体中文 / 繁體中文 / English**，立即生效免重啟。
+- **語言切換**：於「偏好設定 → 一般 → 介面語言」選擇 **跟隨系統 / 简体中文 / 繁體中文 / English**，立即生效免重啟。
 - **線上自動更新**：選單列 → **「檢查線上更新…」**，自動比對 GitHub `main` 最新 Commit，有新版時一鍵背景編譯並重啟（亦支援自訂 Fork 倉庫網址）。
 
 ---

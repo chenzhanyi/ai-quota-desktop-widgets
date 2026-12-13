@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-No%20Xcode%20Required-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.7-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.6.1-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -127,11 +127,13 @@ chmod +x build.sh
 
 ## Usage & Settings
 
+- **Task Capsule**　Open **Access** in the menu bar and turn on the capsule and **Watch all conversations** for events exposed by Claude Code, Codex, DeepSeek Harness, Antigravity and Grok Bot. The app remembers these choices. Grok Bot and native approval window detection require Accessibility access. Direct replies depend on the integration. Some alerts open the original app. [Setup and platform details (Traditional Chinese)](Resources/Capsule/CapsuleGuide.md)
+
 - **Desktop Controls**: Drag any widget directly without entering Edit Mode; widgets snap magnetically to screen edges and neighbors (hold `⌥ Option` to temporarily unsnap). Right-click any card to resize, move to another display, or switch between **Segmented / Solid Bar** and **Glass / Solid**.
-- **Official Quota Sync (Optional)**: Enable under **Menu Bar → Settings → General** (off by default; strictly read-only, never stores or refreshes credentials).
+- **Official Quota Sync (Optional)**: Enable under **Menu Bar → Settings → Access** (off by default; strictly read-only, never stores or refreshes credentials).
   - **Claude** In Official Quota Sync, Auto reads Desktop history for your active organization first. Background checks skip Claude Code when both the 5-hour and weekly readings are under 20 minutes old. Missing readings, older samples or a confirmed weekly reset trigger a fallback check. After a successful Claude Code check, timed refreshes wait 15 minutes before checking again. Click `↻` on the Claude card to check manually. During a rate limit, the app only reloads local data and shows the deadline in details. Desktop only skips Claude Code Keychain access and online quota checks. If Desktop history lags, check Settings → Usage in Claude.
   - **Antigravity**: Install and sign in to the official CLI (`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`) to display all four model remaining quotas.
-- **Keychain access** Startup and background checks are silent. Click `↻` on the relevant card if it requests access. Check the app and item names and choose Always Allow to remember authorization for that build. Claude Code and DeepSeek have separate items. An ad hoc signed update may need new approval.
+- **Keychain access** Startup and background checks are silent. Choose **Authorize & check** under **Access** or click `↻` on the relevant card. Check the app and item names and choose Always Allow to remember authorization for that build. Claude Code and DeepSeek have separate items. An ad hoc signed update may need new approval.
 - **DeepSeek API Key**: **Menu Bar → Set DeepSeek API Key…** and paste `sk-...` (stored encrypted in macOS Keychain) with optional full-bar reference and low-balance alert threshold.
 - **Traffic Link**: **Menu Bar → Configure Traffic Link…** and paste your eSIM / roaming usage URL with optional plan cap (GB).
 - **Language Switching**: Choose **Auto / 简体中文 / 繁體中文 / English** in **Settings → General → Language** — takes effect instantly with no restart.

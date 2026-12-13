@@ -152,6 +152,11 @@ final class WindowCoordinator: NSObject {
         crCheckItem.target = self
         menu.addItem(crCheckItem)
 
+        let accessItem = NSMenuItem(title:SettingsTab.access.label+"…", action:#selector(menuOpenAccess), keyEquivalent:"")
+        accessItem.target = self
+        accessItem.image = NSImage(systemSymbolName:"lock.shield",accessibilityDescription:nil)
+        menu.addItem(accessItem)
+
         let settingsItem = NSMenuItem(title: L("偏好設定與資料來源…", "偏好设置与数据来源…", "Settings & Data Sources…"), action: #selector(menuOpenSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -177,6 +182,7 @@ final class WindowCoordinator: NSObject {
     @objc private func menuOpenTrafficSettings() { openSettings(tab: .traffic) }
     @objc private func menuRefreshAll() { Task { await state.refreshAll() } }
     @objc private func menuCheckClaudeReady() { Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) } }
+    @objc private func menuOpenAccess() { openSettings(tab: .access) }
     @objc private func menuOpenSettings() { openSettings(tab: .general) }
     @objc private func menuOpenUpdate() {
         openSettings(tab: .update)
@@ -471,6 +477,8 @@ final class WindowCoordinator: NSObject {
             backing: .buffered,
             defer: false
         )
+        // SecurityAgent may temporarily become the active application.
+        win.hidesOnDeactivate = false
         win.title = L("AI 額度 · 偏好設定", "AI 额度 · 偏好设置", "AI Quota · Settings")
         win.appearance = NSAppearance(named: .darkAqua)
         win.backgroundColor = NSColor(red: 0.063, green: 0.063, blue: 0.078, alpha: 1.0)

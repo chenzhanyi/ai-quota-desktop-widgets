@@ -17,9 +17,10 @@ import Foundation
         switch CommandLine.arguments.last {
         case "reader":
             let reader = HistoryReader(home:home)
-            while readLine() != nil {
+            while let command = readLine() {
                 try autoreleasepool {
-                    let events = try reader.poll().map(packet)
+                    let hint = command.hasPrefix("/") ? Set([command]) : nil
+                    let events = try reader.poll(changedPaths:hint).map(packet)
                     let summary: Packet = ["events":events,"decoders":reader.cursors,"settling":reader.unsettled,
                                            "pending":reader.pendingCount,"seen":reader.seenCount]
                     try FileHandle.standardOutput.write(contentsOf:Wire.json(summary)+Data([10]))

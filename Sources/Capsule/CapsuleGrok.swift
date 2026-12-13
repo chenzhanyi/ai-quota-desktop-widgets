@@ -191,11 +191,6 @@ final class GrokMonitor {
     private static func apps() -> [NSRunningApplication] {
         NSRunningApplication.runningApplications(withBundleIdentifier:Service.grok.bundleID)
     }
-    static func requestAccess() {
-        guard !AXIsProcessTrusted() else { return }
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        _ = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
-    }
     func stop() {
         job?.cancel()
         job = nil

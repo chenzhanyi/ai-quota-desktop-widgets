@@ -6,7 +6,7 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20编译-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.5.7-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.6.1-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
@@ -128,13 +128,14 @@ chmod +x build.sh
 ## 常用设置与操作
 
 - **桌面交互**：无需进入编辑模式即可直接拖拽小组件；靠近其他小组件或屏幕边缘会自动磁吸（按住 `⌥` 暂时取消）；在任意卡片按右键可切换尺寸、移至另一屏幕、切换「分段方格／连续条」或「液态玻璃／纯黑深色」。
-- **官方额度授权（可选）**：点菜单栏 → **「偏好设置 → 常规与授权」** 开启官方额度查询（默认关闭，严格只读不保存凭证、不自动续登）。
-  - **Claude** 在「官方额度查询授权」选择「自动」后，后台优先读取当前组织的 Desktop 记录。5 小时和每周额度都齐全且未满 20 分钟时，会跳过 Claude Code 查询。记录过期、缺少数据或早于已确认的每周重置时间时，才会自动补查。Claude Code 查询成功后 15 分钟内，定时刷新不会重复查询。点击 Claude 卡片的 `↻` 可手动查询。限流期间只重读本地记录，详情会显示限制结束时间。「仅 Desktop」不读 Claude Code 钥匙串，也不查询线上额度。Desktop 写入可能延迟，可在 Claude「设置 → 使用量」核对。
+- **任务胶囊**　从菜单栏进入「授权中心」，启用任务胶囊并打开「监听所有对话」，即可接收 Claude Code、Codex、DeepSeek Harness、Antigravity 和 Grok Bot 可提供的事件。重启后会保留选择。Grok Bot 和原生权限窗口识别需要辅助功能授权。能否直接回复取决于接入方式，部分提示会打开原程序。[接入说明与平台差异](Resources/Capsule/CapsuleGuide.md)
+- **官方额度授权（可选）**：点菜单栏 → **「偏好设置 → 授权中心」** 开启官方额度查询（默认关闭，严格只读不保存凭证、不自动续登）。
+  - **Claude** 在「官方额度与钥匙串」选择「自动」后，后台优先读取当前组织的 Desktop 记录。5 小时和每周额度都齐全且未满 20 分钟时，会跳过 Claude Code 查询。记录过期、缺少数据或早于已确认的每周重置时间时，才会自动补查。Claude Code 查询成功后 15 分钟内，定时刷新不会重复查询。点击 Claude 卡片的 `↻` 可手动查询。限流期间只重读本地记录，详情会显示限制结束时间。「仅 Desktop」不读 Claude Code 钥匙串，也不查询线上额度。Desktop 写入可能延迟，可在 Claude「设置 → 使用量」核对。
   - **Antigravity**：安装并登录官方 CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`）即可自动显示四项模型剩余额度。
-- **钥匙串授权** 启动和后台查询不会弹出验证框。若卡片提示授权，点该卡片的 `↻`，确认 App 和项目名称。若希望同一版本重启后继续使用，请为该项目选择「始终允许」（Always Allow）。Claude Code 和 DeepSeek 分开授权。临时签名的新版可能需要重新授权。
+- **钥匙串授权** 启动和后台查询不会弹出验证框。若卡片提示授权，到授权中心点「授权并查询」或点该卡片的 `↻`，确认 App 和项目名称。若希望同一版本重启后继续使用，请为该项目选择「始终允许」（Always Allow）。Claude Code 和 DeepSeek 分开授权。临时签名的新版可能需要重新授权。
 - **DeepSeek 密钥**：菜单栏 → **「设置 DeepSeek 余额密钥…」** 粘贴 `sk-...`（安全存于 macOS 钥匙串），可选填满格基准金额与低余额预警门槛。
 - **流量链接**：菜单栏 → **「设置流量查询链接…」** 粘贴 eSIM／漫游查询网址，并可选填套餐总量（GB）。
-- **语言切换**：在「偏好设置 → 常规与授权 → 界面语言」选择 **跟随系统 / 简体中文 / 繁體中文 / English**，立即生效免重启。
+- **语言切换**：在「偏好设置 → 常规 → 界面语言」选择 **跟随系统 / 简体中文 / 繁體中文 / English**，立即生效免重启。
 - **在线自动更新**：菜单栏 → **「检查在线更新…」**，自动比对 GitHub `main` 最新 Commit，有新版时一键后台编译并重启（亦支持自定义 Fork 仓库地址）。
 
 ---

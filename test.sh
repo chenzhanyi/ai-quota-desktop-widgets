@@ -88,13 +88,18 @@ echo "==> [6/6] 任務膠囊（介面、動畫、Grok、檔案通知、提示音
 # 指定 AIQUOTA_TEST_APP 可對已建置的 App 執行提示音與端對端檢查；未指定時自動找 build 內的 App。
 TEST_APP="${AIQUOTA_TEST_APP:-}"
 if [[ -z "$TEST_APP" ]]; then
-  for candidate in "$ROOT_DIR/build/AI 額度 Dev.app" "$ROOT_DIR/build/AI 額度.app"; do
-    if [[ -x "$candidate/Contents/MacOS/AIQuota" && -d "$candidate/Contents/Resources/Capsule" ]]; then TEST_APP="$candidate"; break; fi
-  done
+  target="AI 額度"
+  if [[ "${AIQUOTA_VARIANT:-}" == "dev" ]]; then target="AI 額度 Dev"; fi
+  TEST_APP="$ROOT_DIR/build/$target.app"
+  if [[ ! -x "$TEST_APP/Contents/MacOS/AIQuota" || ! -d "$TEST_APP/Contents/Resources/Capsule" ]]; then
+    bash "$ROOT_DIR/build.sh"
+  fi
 fi
-if [[ -z "$TEST_APP" ]]; then
-  echo "   （找不到含任務膠囊的已建置 App，略過提示音與端對端檢查；請先執行 AIQUOTA_VARIANT=dev ./build.sh）"
+if [[ ! -x "$TEST_APP/Contents/MacOS/AIQuota" || ! -d "$TEST_APP/Contents/Resources/Capsule" ]]; then
+  echo "❌ 找不到指定版本的 App。請先執行 ./build.sh 或設定 AIQUOTA_TEST_APP。" >&2
+  exit 1
 fi
+echo "   測試 App $TEST_APP"
 if ! "$ROOT_DIR/Tests/Capsule/run-capsule-tests.sh" "$OUT_DIR/capsule" "$TEST_APP" > "$OUT_DIR/capsule.log" 2>&1; then
   cat "$OUT_DIR/capsule.log"
   echo "❌ 任務膠囊檢查失敗" >&2

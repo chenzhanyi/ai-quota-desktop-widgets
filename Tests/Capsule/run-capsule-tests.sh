@@ -10,7 +10,7 @@ APP_PATH="${2:-}"
 MOD_CACHE="/tmp/aiquota-swift-module-cache"
 mkdir -p "$OUT_DIR" "$MOD_CACHE"
 C="Sources/Capsule"
-SHARED=(Sources/Models/*.swift Sources/Services/Localization.swift Sources/Services/Formatters.swift)
+SHARED=(Sources/Models/*.swift Sources/Services/Localization.swift Sources/Services/Formatters.swift Sources/Services/AppIconLoader.swift)
 
 ZSTD_SRC="$ROOT_DIR/ThirdParty/zstd/lib"
 ZSTD_LIB="$OUT_DIR/zstd/libzstd.a"
@@ -35,7 +35,7 @@ compile() {
 }
 
 echo "  -> 膠囊介面、草稿、佇列與離屏繪製"
-compile capsule-checks $C/Capsule{Model,Protocol,GrokTasks,Motion,Panel,Views}.swift Tests/Capsule/IslandChecks.swift
+compile capsule-checks $C/Capsule{Model,Protocol,GrokTasks,NativeAttention,Motion,Panel,Views}.swift Tests/Capsule/IslandChecks.swift
 "$OUT_DIR/capsule-checks" "$OUT_DIR"
 
 echo "  -> 動畫：神奇效果、整窗取消、無瀏海 16pt 漸隱"

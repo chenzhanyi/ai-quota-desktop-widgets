@@ -149,6 +149,8 @@ final class AppState: ObservableObject {
     }
 
     @Published var claudeReadySnapshot: ClaudeReadySnapshot = ClaudeReadySnapshot()
+    // A local quota snapshot cannot attest to a successful official sync.
+    @Published private(set) var codexOfficialSyncSucceeded: Bool?
     @Published var codexQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .codex)
     @Published private var refreshingDeepSeekAccount: DeepSeekAccountConfig?
     var isRefreshingDeepSeek: Bool { refreshingDeepSeekAccount != nil }
@@ -469,8 +471,10 @@ final class AppState: ObservableObject {
 
             switch cxRes {
             case .success(let snap):
+                codexOfficialSyncSucceeded = true
                 self.codexQuota = snap
             case .authExpired(let msg):
+                codexOfficialSyncSucceeded = false
                 if var fallback = localResult.codexLocalQuota ?? (codexQuota.windows.isEmpty ? nil : codexQuota) {
                     fallback.isStale = true
                     fallback.staleReason = msg
@@ -479,6 +483,7 @@ final class AppState: ObservableObject {
                     self.codexQuota = ProviderQuotaSnapshot(provider: .codex, isStale: true, staleReason: msg)
                 }
             case .unavailable(let msg), .rateLimited(let msg, _):
+                codexOfficialSyncSucceeded = false
                 if let fallback = localResult.codexLocalQuota {
                     self.codexQuota = fallback
                 } else if !codexQuota.windows.isEmpty {

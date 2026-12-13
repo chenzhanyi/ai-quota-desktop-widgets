@@ -111,7 +111,10 @@ struct GrokTasks {
             guard let row = unique[key] else { continue }
             let fresh = native && row.view == .questionnaire && row.message != nil &&
                 (row.message != previous[key]?.message || row.window != previous[key]?.window || previous[key]?.view != .questionnaire)
-            guard fresh || previous[key]?.window == row.window else { continue }
+            // A newly visible explicit attention badge is actionable even if the bot
+            // already needed attention before watching started. Never replay old completions.
+            let waiting = native && row.state == .attention && previous[key] == nil
+            guard fresh || waiting || previous[key]?.window == row.window else { continue }
             let old = previous[key] ?? row
             let attention = row.state == .attention
             let quiet = row.state == .idle || row.state == .unread
@@ -119,7 +122,7 @@ struct GrokTasks {
             // a brief gap before an approval. Unread by itself is never enough.
             if quiet && old.state == .working { nextSettling.insert(key); continue }
             let ended = quiet && settling.contains(key)
-            guard fresh || ended || (old.state != row.state && (attention || row.state == .done)) ||
+            guard fresh || waiting || ended || (old.state != row.state && (attention || row.state == .done)) ||
                     (native && attention && old.view == .questionnaire && row.view != .questionnaire) else { continue }
             let id = Wire.id()
             if attention { pending[key] = id }

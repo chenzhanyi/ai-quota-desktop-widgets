@@ -53,6 +53,10 @@ import Foundation
         check(a.key != GrokTask(button:"Open task A",window:1,salt:"new")!.key,"identity changes on restart")
         var tasks = GrokTasks()
         _ = tasks.update([a,b])
+        var all = GrokTasks()
+        check(shown(all.update([wait, row("Open done task idle")],native:true)).map(\.kind) == [.notice]
+              && all.update([wait],native:true).isEmpty,
+              "all-platform opt-in catches an existing attention badge once without replaying past completions")
         let first = shown(tasks.update([row("Open done task A-2"),wait]))
         guard let notice = first.first(where: { $0.kind == .notice }) else { fatalError() }
         check(first.count == 2 && Set(first.map(\.session)).count == 2 && notice.session == a.key.prefix(8),

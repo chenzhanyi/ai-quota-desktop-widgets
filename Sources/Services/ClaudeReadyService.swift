@@ -2,6 +2,7 @@ import CFNetwork
 import Darwin
 import Foundation
 import Network
+import UserNotifications
 
 // MARK: - Built-in Local Knowledge Base (Zero External Third-Party Aggregator Websites)
 
@@ -1205,16 +1206,17 @@ final class ClaudeReadyService: Sendable {
     // MARK: - Optional macOS Risk Notification
 
     static func sendRiskNotification(title: String, body: String) {
-        let escapedTitle = title.replacingOccurrences(of: "\"", with: "\\\"")
-        let escapedBody = body.replacingOccurrences(of: "\"", with: "\\\"")
-        let script = "display notification \"\(escapedBody)\" with title \"\(escapedTitle)\""
-        Task.detached(priority: .utility) {
-            _ = SubprocessRunner.run(
-                executable: "/usr/bin/osascript",
-                args: ["-e", script],
-                timeout: 4.0,
-                captureStderr: false
-            )
+        // The system grant belongs to this application. Background checks never request it.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            guard [.authorized,.provisional].contains(settings.authorizationStatus) else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            try? await center.add(UNNotificationRequest(identifier:UUID().uuidString,content:content,trigger:nil))
         }
     }
 }

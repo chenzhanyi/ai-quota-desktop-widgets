@@ -32,9 +32,9 @@ private final class Lines {
         }
         let candidate: Bool
         switch provider {
-        case .codex: candidate = contains("task_complete",at:4) || contains("turn_aborted",at:4) || contains("request_user_input",at:7)
+        case .codex: candidate = contains("task_complete",at:4) || contains("turn_aborted",at:4) || contains("request_user_input",at:7) || contains("function_call_output",at:13)
         case .claude: candidate = contains("end_turn",at:3) || contains("AskUserQuestion",at:7) || contains("tool_result",at:4)
-        case .deepseek: candidate = contains("turn/end",at:4) || contains("tool/call",at:4) || contains("tool/result",at:4)
+        case .deepseek: candidate = contains("turn/end",at:4) || contains("tool/call",at:4) || contains("tool/result",at:4) || contains("approval/",at:8)
         case .antigravity, .grok: return
         }
         guard candidate else { return }

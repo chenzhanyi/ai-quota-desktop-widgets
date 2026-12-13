@@ -16,13 +16,18 @@ private let divider = Color.white.opacity(0.105)
 private struct BrandMark: View {
     let service: Service
     var body: some View {
-        Image(systemName:service.symbol)
-            .scaleEffect(x:service == .grok ? -1 : 1,y:1)
-            .font(.system(size:15,weight:.semibold))
-            .foregroundStyle(service.tint).brightness(0.21)
-            .frame(width:31,height:31)
-            .background(service.tint.opacity(0.21),in:Circle())
-            .overlay(Circle().strokeBorder(service.tint.opacity(0.25)))
+        if let icon = AppIconLoader.shared.desktopIcon(bundleID:service.bundleID) {
+            Image(nsImage:icon).renderingMode(.original).resizable().interpolation(.high)
+                .scaledToFit().frame(width:32,height:32).accessibilityHidden(true)
+        } else {
+            Image(systemName:service.symbol)
+                .scaleEffect(x:service == .grok ? -1 : 1,y:1)
+                .font(.system(size:15,weight:.semibold))
+                .foregroundStyle(service.tint).brightness(0.21)
+                .frame(width:32,height:32)
+                .background(service.tint.opacity(0.21),in:Circle())
+                .overlay(Circle().strokeBorder(service.tint.opacity(0.25)))
+        }
     }
 }
 
@@ -56,6 +61,7 @@ struct IslandView: View {
     private var native: Bool { e.provider == .grok && e.grokRoute != nil }
     private var grokNotice: Bool { e.provider == .grok && e.kind == .notice }
     private var identifier: String {
+        if e.source == "原生視窗" { return "視窗 " + e.session }
         if e.provider == .grok && e.source == "唯讀" { return "任務 " + e.session }
         return (e.source == "MCP" ? "通道 " : "會話 ")+e.session
     }
@@ -63,16 +69,29 @@ struct IslandView: View {
     private var success: Bool { e.kind == .done }
     private var caption: String {
         if case let .result(s,_) = mode { return s }
-        if success { return e.completionText }
+        if success { return card.handoffFailed ? "請手動開啟" : e.completionText }
         if card.busy { return "等待確認" }
-        if native { return "等待作答" }
+        if native || e.kind == .ask || !e.questions.isEmpty { return "等待作答" }
         return grokNotice ? "需要處理" : "需要裁定"
     }
     private var heading: String {
         if native { return grokNotice ? "選擇作答方式" : "回覆問題" }
         if grokNotice { return "請核對原對話" }
         if e.kind == .approval { return "權限裁定" }
-        return e.kind == .notice ? "請回原會話裁定" : "回覆問題"
+        return e.kind == .notice ? (e.questions.isEmpty ? "請核對原會話" : "請在原會話作答") : "回覆問題"
+    }
+    private func updateLabel(_ event:IslandEvent) -> some View {
+        let finished = event.kind == .done
+        let text = finished ? event.completionText : (event.kind == .ask ? "等待作答" : "需要處理")
+        return HStack(spacing:4) {
+            if let icon = AppIconLoader.shared.desktopIcon(bundleID:event.provider.bundleID) {
+                Image(nsImage:icon).renderingMode(.original).resizable().scaledToFit()
+                    .frame(width:18,height:18).accessibilityLabel(event.provider.title)
+            } else {
+                Text(event.provider.title)
+            }
+            Text(text)
+        }.font(.system(size:12,weight:.medium)).foregroundStyle(finished ? green : amber)
     }
     private var status: (String,Color) {
         if case let .result(_,ok) = mode { return ok ? ("checkmark.circle.fill",green) : ("info.circle.fill",amber) }
@@ -94,7 +113,7 @@ struct IslandView: View {
     }
     private var pill: some View {
         Button {
-            if !mode.isResult { action(success ? (native ? .handoff : .dismiss(.normal)) : .expand) }
+            if !mode.isResult { action(success ? (e.demo ? .dismiss(.normal) : .handoff) : .expand) }
         } label: {
             HStack(spacing:9) {
                 BrandMark(service:e.provider)
@@ -105,12 +124,12 @@ struct IslandView: View {
                 }.lineLimit(1)
                 Spacer(minLength:2)
                 if let recent = card.recent, !mode.isResult {
-                    Text(recent.provider.title+" "+recent.completionText).font(.system(size:12,weight:.medium)).foregroundStyle(green)
+                    updateLabel(recent)
                 } else {
                     Image(systemName:status.0).font(.system(size:15,weight:.semibold)).foregroundStyle(status.1)
                     Text(caption).font(.system(size:14,weight:.semibold))
-                    if success && native && !mode.isResult {
-                        Image(systemName:"arrow.up.forward.app").accessibilityLabel("開啟原生對話")
+                    if success && !e.demo && !mode.isResult {
+                        Image(systemName:"arrow.up.forward.app").accessibilityLabel(native || e.codexURL != nil ? "開啟原生對話" : "開啟原程式")
                     }
                 }
                 if !success && !mode.isResult {
@@ -139,7 +158,7 @@ struct IslandView: View {
                 TinyButton(name:"chevron.up",label:"收回膠囊，保留作答",run:{action(.fold)})
             }.disabled(card.busy)
             if let recent = card.recent {
-                Text(recent.provider.title+" "+recent.completionText).font(.caption).foregroundStyle(green).padding(.top,6)
+                updateLabel(recent).padding(.top,6)
             }
             HStack(alignment:.lastTextBaseline) {
                 Text(heading)
@@ -229,7 +248,8 @@ struct IslandView: View {
             if e.kind == .notice { return "膠囊作答" }
             return route.step == route.total ? "提交至 Grok" : "下一題"
         }
-        if e.kind == .notice { return "在 "+e.provider.title+" 處理" }
+        if e.source == "原生視窗" { return "開啟原生視窗" }
+        if e.kind == .notice { return e.codexURL != nil ? "開啟 Codex 原對話" : "開啟 "+e.provider.title+" 處理" }
         if e.kind == .approval { return "拒絕本次操作" }
         return card.drafts.count > 1 ? "提交全部回答" : "提交回答"
     }

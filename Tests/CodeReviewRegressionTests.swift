@@ -5,11 +5,69 @@ import Foundation
 @main
 enum CodeReviewRegressionTests {
     @MainActor
+    private static func checkKeychainWindowReturn() async throws {
+        // No GUI is shown, no password is requested, and no Keychain entry is accessed.
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:720,height:500),
+                              styleMask:[.titled,.miniaturizable],backing:.buffered,defer:true)
+        window.isReleasedWhenClosed = false
+        var calls = 0
+        for shouldFail in [false,true] {
+            let owner = AccessWindowReturn(window:window) { restored in
+                precondition(restored === window)
+                calls += 1
+            }
+            let before = calls
+            await QuotaKeychain.$didFinishInteraction.withValue({ owner.resume() }) {
+                await Task {
+                    _ = try? QuotaKeychain.withInteraction {
+                        if shouldFail { throw CancellationError() }
+                    }
+                }.value
+            }
+            try await Task.sleep(nanoseconds:30_000_000)
+            precondition(calls == before+1)
+            owner.resume()
+            precondition(calls == before+1,"must return only once")
+        }
+        for name in [NSWindow.willCloseNotification,NSWindow.willMiniaturizeNotification,NSApplication.willHideNotification] {
+            let owner = AccessWindowReturn(window:window) { _ in calls += 1 }
+            NotificationCenter.default.post(name:name,object:window)
+            owner.resume()
+        }
+        let switched = AccessWindowReturn(window:window) { _ in calls += 1 }
+        switched.cancel()
+        switched.resume()
+        precondition(calls == 2,"do not reopen after a close, minimization, hide or tab change")
+        print("Keychain success, cancel, original settings window and no unsolicited reopen PASSED")
+    }
+
+    @MainActor
     static func main() async throws {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("aiquota-reg-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
+
+        // Restart with a fresh defaults instance. Never save grants, routes, or capture opt-in.
+        let suite = "org.aiquota.test.access." + UUID().uuidString
+        let defaults = UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        precondition(CapsuleWatchOptions.load(from:defaults) == .off)
+        for options in [CapsuleWatchOptions(history:true,grok:true,forms:true),
+                        CapsuleWatchOptions(history:true,grok:false,forms:false),
+                        CapsuleWatchOptions(history:false,grok:true,forms:false), .off] {
+            options.save(to:defaults)
+            precondition(CapsuleWatchOptions.load(from:UserDefaults(suiteName:suite)!) == options)
+        }
+        CapsuleWatchOptions(history:false,grok:false,forms:true).save(to:defaults)
+        precondition(CapsuleWatchOptions.load(from:defaults) == .off)
+        precondition(!CapsuleSettingsModel().remoteCapture)
+        precondition(SettingsTab.allCases.map(\.index) == Array(SettingsTab.allCases.indices))
+        precondition(SettingsTab(rawValue:"access") == .access)
+        print("Access settings, saved watch options and private launch defaults PASSED")
+
+        try await checkKeychainWindowReturn()
 
         // 1. Review #01: Safe swap script preserves previous app when copy fails + build.sh checks process exit timeout
         let oldApp = tmp.appendingPathComponent("AI 額度.app")

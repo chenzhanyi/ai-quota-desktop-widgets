@@ -279,7 +279,7 @@ enum ShotRunner {
             )
         } else if let setSpec = opts.settingsSpec {
             let tab = SettingsTab(rawValue: setSpec) ?? .general
-            if tab == .capsule { seedCapsuleSettings(state.capsuleSettings) }
+            if tab == .capsule || tab == .access { seedCapsuleSettings(state.capsuleSettings) }
             image = renderAutoSizedSwiftUIView(
                 FakeWallpaperFrame(padding: 24) {
                     SettingsView(state: state, onEnterEditMode: {}, onOpenGallery: {}, selectedTab: tab)

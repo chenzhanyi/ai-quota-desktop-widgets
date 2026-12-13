@@ -5,6 +5,19 @@ import SwiftUI
 final class AppIconLoader {
     static let shared = AppIconLoader()
     private var cache: [ProviderKind: NSImage] = [:]
+    private var desktopIcons: [String:NSImage] = [:]
+
+    /// Resolve the actual client, including ChatGPT.app hosting Codex and DeepSeek Harness.
+    /// Keep only one 64-pixel raster per client, never a full-size application icon.
+    func desktopIcon(bundleID:String) -> NSImage? {
+        if let icon = desktopIcons[bundleID] { return icon }
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier:bundleID)
+        guard let url = running.first(where:{ $0.bundleURL != nil })?.bundleURL
+                        ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundleID),
+              let icon = loadAppIcon(paths:[url.path]) else { return nil }
+        desktopIcons[bundleID] = icon
+        return icon
+    }
 
     func nsImage(for provider: ProviderKind) -> NSImage? {
         if let cached = cache[provider] {

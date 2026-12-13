@@ -4,6 +4,8 @@ import SQLite3
 enum HistoryRecord: Encodable {
     case done(String)
     case ask(String,[Question])
+    // A trusted event type can signal attention without exposing tool arguments.
+    case attention(String)
     case resolved(String)
     case clear
 
@@ -11,9 +13,11 @@ enum HistoryRecord: Encodable {
         guard let row = (try? JSONSerialization.jsonObject(with:data)) as? Packet,
               let kind = row["type"] as? String else { return [] }
         func question(_ call: Packet, _ field: String, _ format: Questionnaire.Format) -> [HistoryRecord] {
-            guard let key = call[field] as? String, let arguments = call["arguments"] as? String,
+            guard let original = call[field] as? String else { return [] }
+            let key = format == .codex ? "sync-"+original : original
+            guard let arguments = call["arguments"] as? String,
                   let payload = (try? JSONSerialization.jsonObject(with:Data(arguments.utf8))) as? Packet,
-                  let questions = try? Questionnaire.parse(payload["questions"],as:format) else { return [] }
+                  let questions = try? Questionnaire.parse(payload["questions"],as:format) else { return [.attention(key)] }
             return [.ask(key,questions)]
         }
         switch provider {
@@ -25,9 +29,14 @@ enum HistoryRecord: Encodable {
             }
             guard kind == "response_item" else { return [] }
             if type == "function_call", let name = p["name"] as? String {
-                if name == "request_user_input_async" { return question(p,"call_id",.desktop) }
-                if name == "request_user_input" { return question(p,"call_id",.codex) }
+                switch name {
+                case "request_user_input_async", "functions.request_user_input_async": return question(p,"call_id",.desktop)
+                case "request_user_input", "functions.request_user_input": return question(p,"call_id",.codex)
+                default: break
+                }
             }
+            // An async tool returns immediately. Only a matching user reply closes that form.
+            if type == "function_call_output", let id = p["call_id"] as? String { return [.resolved("sync-"+id)] }
             guard type == "message", p["role"] as? String == "user" else { return [] }
             let start = "<send_user_message_question_reply>", end = "</send_user_message_question_reply>"
             var results = [HistoryRecord]()
@@ -51,6 +60,13 @@ enum HistoryRecord: Encodable {
                 if let turn = Wire.integer(p["turn"]) { return [.done(String(turn))] }
                 if let turn = p["turn"] as? String { return [.done(turn)] }
             }
+            if kind == "approval/asked", let id = p["id"] as? String, p["toolName"] is String {
+                return [.attention("approval-"+id)]
+            }
+            if kind == "approval/decided", let id = p["id"] as? String,
+               let outcome = p["outcome"] as? String, ["allowed-once","rejected","cancelled","unavailable"].contains(outcome) {
+                return [.resolved("approval-"+id)]
+            }
             if kind == "tool/call", p["name"] as? String == "ask_user_question" {
                 return question(p,"callId",.deepseek)
             }
@@ -66,8 +82,11 @@ enum HistoryRecord: Encodable {
             }
             for item in message["content"] as? [Packet] ?? [] {
                 if kind == "assistant", item["type"] as? String == "tool_use", item["name"] as? String == "AskUserQuestion",
-                   let key = item["id"] as? String, let input = item["input"] as? Packet,
-                   let qs = try? Questionnaire.parse(input["questions"],as:.claude) { results.append(.ask(key,qs)) }
+                   let key = item["id"] as? String {
+                    let input = item["input"] as? Packet
+                    if let qs = try? Questionnaire.parse(input?["questions"],as:.claude) { results.append(.ask(key,qs)) }
+                    else { results.append(.attention(key)) }
+                }
                 if kind == "user", item["type"] as? String == "tool_result", let key = item["tool_use_id"] as? String {
                     results.append(.resolved(key))
                 }
@@ -126,13 +145,16 @@ enum Trajectory {
         let id = String(sqlite3_column_int64(stmt,0))
         switch (sqlite3_column_int(stmt,1),sqlite3_column_int(stmt,2)) {
         case (15,3): return .done(id)
+        case (_,3): return .resolved(id)
         case (132,9):
-            guard let ptr = sqlite3_column_blob(stmt,3) else { return .clear }
+            guard let ptr = sqlite3_column_blob(stmt,3) else { return .attention(id) }
             let payload = Data(bytes:ptr,count:Int(sqlite3_column_bytes(stmt,3)))
             if let form = extract(payload), let questions = try? Questionnaire.parse(form["questions"],as:.antigravity) {
                 return .ask(id,questions)
             }
-            return .clear
+            return .attention(id)
+        // WAITING also covers non-question operations. Do not infer permission or parse their payload.
+        case (_,9): return .attention(id)
         default: return .clear
         }
     }

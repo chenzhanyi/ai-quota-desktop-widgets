@@ -23,6 +23,47 @@ private func save(_ image:CGImage, _ file:URL) throws {
 @main struct IslandChecks {
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        let burst = Inbox()
+        var snapshots = [Int]()
+        burst.didChange = { [weak burst] in snapshots.append(burst?.cards.filter { $0.event.kind != .done }.count ?? -1) }
+        let first = IslandEvent.sample(.ask,.claude)
+        let second = IslandEvent.sample(.ask,.deepseek)
+        let third = IslandEvent.sample(.approval,.codex)
+        check(burst.add(first) && burst.add(second) && burst.add(third) && snapshots == [1,2,3],
+              "settings receive every queued item without a manual refresh")
+        let base = Date()
+        burst.first?.pick(0,0)
+        burst.previewNext(at:base)
+        check(burst.first?.recent?.id == second.id,"second question is announced without stealing editing")
+        burst.add(.sample(.done,.grok))
+        burst.add(.sample(.done,.antigravity))
+        burst.previewNext(at:base.addingTimeInterval(3))
+        check(burst.first?.recent?.id == third.id,"third arrival gets its own preview")
+        burst.previewNext(at:base.addingTimeInterval(6))
+        check(burst.first?.recent?.provider == .grok,"first completion survives a burst")
+        burst.previewNext(at:base.addingTimeInterval(9))
+        check(burst.first?.recent?.provider == .antigravity && burst.cards.count == 3 &&
+              burst.first?.event.id == first.id && burst.first?.drafts[0].selected == [0],
+              "all five providers surface in order without disturbing the draft")
+        check(burst.beginRetraction() && snapshots.last == 2,"retraction removes the pending row immediately")
+        let sampleTree:[(String,String?,[Int])] = [
+            ("AXWindow",nil,[1,2,3]), ("AXGroup","AXApplicationLog",[98]),
+            ("AXTextArea",nil,[99]), ("AXSheet",nil,[4,5]),
+            ("AXButton",nil,[]), ("AXButton",nil,[])
+        ]
+        var inspected = Set<Int>()
+        let group = NativeDecision.find(0,node:{ sampleTree[$0] },label:{ i in
+            inspected.insert(i); return i == 4 ? "拒絕" : "允許一次"
+        },cancelled:{ false })
+        check(group == 3 && inspected == [4,5],"native review matches sibling buttons only, skips the log and editor")
+        check(!NativeDecision.matches(["Cancel","OK"]) && !NativeDecision.matches(["Allow"]) &&
+              NativeDecision.matches(["Deny","Allow once"]) && NativeDecision.matches(["拒绝","允许一次"]),
+              "an isolated button or a generic dialog is never a permission signal")
+        check(NativeDecision.matches(["Allow once","Reject once"]) &&
+              NativeDecision.matches(["拒絕一次（Esc）","允許一次"]) && NativeDecision.matches(["Deny once (Esc)","Allow once"]),
+              "DeepSeek and Grok localized deny controls are recognized without pressing them")
+        check(NativeDecision.find(0,node:{ sampleTree[$0] },label:{ _ in nil },cancelled:{ true }) == nil,
+              "native attention scan honours cancellation")
         let inbox = Inbox()
         let done = IslandEvent.sample(.done,.codex)
         check(inbox.add(done) && !inbox.add(done),"one event per id")
@@ -63,6 +104,18 @@ private func save(_ image:CGImage, _ file:URL) throws {
         let args=CommandLine.arguments
         if args.count > 1 {
             let root = URL(fileURLWithPath:args[1],isDirectory:true)
+            for service in Service.allCases {
+                let icon = AppIconLoader.shared.desktopIcon(bundleID:service.bundleID)
+                if let icon {
+                    check(icon.size.width == 64 && icon.size.height == 64 &&
+                          icon === AppIconLoader.shared.desktopIcon(bundleID:service.bundleID),
+                          service.title+" native app icon cached at 64 px")
+                } else { print("Using system symbol for",service.title) }
+                let pill = render(TaskCard(.sample(.done,service)),.pill)
+                try save(pill,root.appendingPathComponent("icon-"+service.rawValue+".png"))
+            }
+            check(AppIconLoader.shared.desktopIcon(bundleID:"invalid.aiquota.uninstalled") == nil,
+                  "uninstalled application keeps the symbol fallback")
             let finished = TaskCard(done)
             let snapshots:[(TaskCard,Presentation,String)] = [
                 (finished,.pill,"done"), (card,.pill,"waiting"), (card,.expanded,"questions"),
