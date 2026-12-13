@@ -1,0 +1,212 @@
+import CryptoKit
+import Foundation
+
+// MARK: - Base64URL helpers
+
+enum Base64URL {
+    static func encode(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    static func decode(_ string: String) -> Data? {
+        var s = string
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let rem = s.count % 4
+        if rem > 0 {
+            s.append(String(repeating: "=", count: 4 - rem))
+        }
+        return Data(base64Encoded: s)
+    }
+}
+
+// MARK: - E2EE Crypto (X25519 + HKDF-SHA256 + AES-256-GCM)
+
+enum CapsuleRemoteCryptoError: Error {
+    case invalidKey
+    case invalidEnvelope
+    case authenticationFailed
+}
+
+struct CapsuleRemoteKeypair: Sendable {
+    let privateKeyRaw: Data
+    let publicKeyRaw: Data
+
+    static func generate() -> CapsuleRemoteKeypair {
+        let priv = Curve25519.KeyAgreement.PrivateKey()
+        return CapsuleRemoteKeypair(
+            privateKeyRaw: priv.rawRepresentation,
+            publicKeyRaw: priv.publicKey.rawRepresentation
+        )
+    }
+
+    var publicKeyBase64URL: String { Base64URL.encode(publicKeyRaw) }
+}
+
+enum CapsuleRemoteCrypto {
+    /// Byte-for-byte compatible with Remote/server/crypto-e2ee.mjs and Android Kotlin client.
+    static func deriveSharedKey(myPrivateRaw: Data, peerPublicRaw: Data, pairId: String) throws -> SymmetricKey {
+        guard myPrivateRaw.count == 32, peerPublicRaw.count == 32 else {
+            throw CapsuleRemoteCryptoError.invalidKey
+        }
+        let priv = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: myPrivateRaw)
+        let pub = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: peerPublicRaw)
+        let shared = try priv.sharedSecretFromKeyAgreement(with: pub)
+        let salt = Data("AIQuota-Remote-v1:\(pairId)".utf8)
+        let info = Data("capsule-e2ee-v1".utf8)
+        return shared.hkdfDerivedSymmetricKey(
+            using: SHA256.self,
+            salt: salt,
+            sharedInfo: info,
+            outputByteCount: 32
+        )
+    }
+
+    static func encryptEnvelope(
+        key: SymmetricKey,
+        pairId: String,
+        senderRole: String,
+        seq: Int,
+        payload: Data,
+        expires: Int? = nil
+    ) throws -> Data {
+        let nonce = AES.GCM.Nonce()
+        let aad = Data("\(pairId)|\(senderRole)|\(seq)".utf8)
+        let sealed = try AES.GCM.seal(payload, using: key, nonce: nonce, authenticating: aad)
+        let combined = sealed.ciphertext + sealed.tag
+        let env = RemoteWireEnvelope(
+            type: "envelope",
+            id: UUID().uuidString.lowercased(),
+            from: senderRole,
+            seq: seq,
+            expires: expires,
+            nonce: Base64URL.encode(Data(nonce)),
+            ct: Base64URL.encode(combined)
+        )
+        return try JSONEncoder().encode(env)
+    }
+
+    static func decryptEnvelope(
+        key: SymmetricKey,
+        pairId: String,
+        envelopeData: Data
+    ) throws -> (from: String, seq: Int, payload: Data) {
+        let env = try JSONDecoder().decode(RemoteWireEnvelope.self, from: envelopeData)
+        guard env.type == "envelope",
+              (env.from == "mac" || env.from == "phone"),
+              env.seq >= 0,
+              let nonceData = Base64URL.decode(env.nonce), nonceData.count == 12,
+              let combined = Base64URL.decode(env.ct), combined.count >= 16 else {
+            throw CapsuleRemoteCryptoError.invalidEnvelope
+        }
+        let nonce = try AES.GCM.Nonce(data: nonceData)
+        let ctCount = combined.count - 16
+        let ciphertext = combined.prefix(ctCount)
+        let tag = combined.suffix(16)
+        let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertext, tag: tag)
+        let aad = Data("\(pairId)|\(env.from)|\(env.seq)".utf8)
+        do {
+            let plaintext = try AES.GCM.open(box, using: key, authenticating: aad)
+            return (env.from, env.seq, plaintext)
+        } catch {
+            throw CapsuleRemoteCryptoError.authenticationFailed
+        }
+    }
+}
+
+// MARK: - Wire & Payload DTOs
+
+struct RemoteWireEnvelope: Codable, Sendable {
+    let type: String
+    let id: String
+    let from: String
+    let seq: Int
+    let expires: Int?
+    let nonce: String
+    let ct: String
+}
+
+struct RemoteChoiceDTO: Codable, Sendable {
+    let label: String
+    let description: String
+    let recommended: Bool
+}
+
+struct RemoteQuestionDTO: Codable, Sendable {
+    let id: String
+    let header: String
+    let question: String
+    let mode: String
+    let options: [RemoteChoiceDTO]
+    let allowOther: Bool
+}
+
+struct RemoteTaskDTO: Codable, Sendable {
+    let id: String
+    let provider: String
+    let providerTitle: String
+    let kind: String
+    let source: String
+    let session: String
+    let detail: String
+    let questions: [RemoteQuestionDTO]
+    let expires: Double?
+    let isNativeForm: Bool
+    let canReplyWhileLocked: Bool
+
+    init(event: IslandEvent) {
+        self.id = event.id
+        self.provider = event.provider.rawValue
+        self.providerTitle = event.provider.title
+        self.kind = event.kind.rawValue
+        self.source = event.source
+        self.session = event.session
+        self.detail = event.detail
+        self.questions = event.questions.map { q in
+            RemoteQuestionDTO(
+                id: q.id,
+                header: q.header,
+                question: q.question,
+                mode: q.mode,
+                options: q.options.map { RemoteChoiceDTO(label: $0.label, description: $0.description, recommended: $0.recommended) },
+                allowOther: q.allowOther
+            )
+        }
+        self.expires = event.expires
+        self.isNativeForm = event.nativeForm || event.grokRoute != nil
+        self.canReplyWhileLocked = (event.source == "MCP" || event.source == "Hook") && !event.nativeForm && event.grokRoute == nil
+    }
+}
+
+struct RemoteAnswerDTO: Codable, Sendable {
+    let id: String
+    let selected: [Int]
+    let other: String
+}
+
+struct RemoteOutboundMessage: Codable, Sendable {
+    let kind: String
+    var macName: String? = nil
+    var macLocked: Bool? = nil
+    var allowLockedReplies: Bool? = nil
+    var pending: [RemoteTaskDTO]? = nil
+    var task: RemoteTaskDTO? = nil
+    var taskId: String? = nil
+    var state: String? = nil
+}
+
+struct RemoteInboundMessage: Codable, Sendable {
+    let kind: String
+    let taskId: String?
+    let answers: [RemoteAnswerDTO]?
+}
+
+enum RemoteIncomingAction: Sendable {
+    case sync
+    case submit(taskId: String, answers: [RemoteAnswerDTO])
+    case decline(taskId: String)
+    case dismiss(taskId: String)
+}

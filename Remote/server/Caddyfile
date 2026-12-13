@@ -1,0 +1,6 @@
+# Replace relay.example.com with your domain pointed to your Ubuntu VPS IP.
+# If you only have an IP without a domain, replace the first line with `:80` or use TLS self-signed / Tailscale.
+relay.example.com {
+    encode gzip
+    reverse_proxy relay:8787
+}

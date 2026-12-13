@@ -1,0 +1,671 @@
+#!/usr/bin/env node
+/**
+ * AIQuota Remote Zero-Knowledge E2EE Relay Server (Zero external dependencies, Node.js 20+)
+ *
+ * Security model:
+ * - Routes opaque AES-256-GCM envelopes between a paired Mac and mobile clients.
+ * - Never inspects, logs, or persists plaintext questions, answers, or session details.
+ * - Pairing codes are single-use and expire after 120 seconds.
+ * - Optional short-lived offline buffer only holds encrypted envelopes up to their `expires` TTL (max 1800s).
+ */
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const MAX_HTTP_BODY = 32 * 1024;
+const MAX_WS_PAYLOAD = 128 * 1024;
+const PAIR_CODE_TTL_MS = 120 * 1000;
+const MAX_QUEUE_PER_PAIR = 32;
+const MAX_ENVELOPE_TTL_S = 1800;
+
+function randomToken(bytes = 32) {
+  return crypto.randomBytes(bytes).toString('base64url');
+}
+
+function randomPairCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const buf = crypto.randomBytes(8);
+  let out = '';
+  for (let i = 0; i < 8; i++) {
+    out += alphabet[buf[i] % alphabet.length];
+  }
+  return `${out.slice(0, 4)}-${out.slice(4)}`;
+}
+
+function tokenHash(raw) {
+  return crypto.createHash('sha256').update(String(raw)).digest('hex');
+}
+
+function isValidBase64Url32(str) {
+  if (typeof str !== 'string' || str.length < 40 || str.length > 50) return false;
+  try {
+    return Buffer.from(str, 'base64url').length === 32;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeLabel(str, max = 64) {
+  if (typeof str !== 'string') return '';
+  return str.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, max);
+}
+
+/**
+ * Minimal RFC 6455 WebSocket wrapper over raw net.Socket (zero external dependencies).
+ */
+class MinimalWebSocket {
+  constructor(socket) {
+    this.socket = socket;
+    this.closed = false;
+    this.buffer = Buffer.alloc(0);
+    this.fragments = [];
+    this.fragmentOpcode = 0;
+    this.onMessage = () => {};
+    this.onClose = () => {};
+    this.lastPong = Date.now();
+
+    socket.on('data', (chunk) => this._onData(chunk));
+    socket.on('error', () => this.close(1006));
+    socket.on('close', () => {
+      if (!this.closed) {
+        this.closed = true;
+        this.onClose();
+      }
+    });
+  }
+
+  _onData(chunk) {
+    if (this.closed) return;
+    if (this.buffer.length + chunk.length > MAX_WS_PAYLOAD * 2) {
+      this.close(1009);
+      return;
+    }
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+
+    while (this.buffer.length >= 2) {
+      const b0 = this.buffer[0];
+      const b1 = this.buffer[1];
+      const fin = (b0 & 0x80) !== 0;
+      const opcode = b0 & 0x0f;
+      const masked = (b1 & 0x80) !== 0;
+      let payloadLen = b1 & 0x7f;
+      let offset = 2;
+
+      if (!masked) {
+        // RFC 6455 section 5.1: client-to-server frames MUST be masked
+        this.close(1002);
+        return;
+      }
+
+      if (payloadLen === 126) {
+        if (this.buffer.length < 4) return;
+        payloadLen = this.buffer.readUInt16BE(2);
+        offset = 4;
+      } else if (payloadLen === 127) {
+        if (this.buffer.length < 10) return;
+        const hi = this.buffer.readUInt32BE(2);
+        const lo = this.buffer.readUInt32BE(6);
+        if (hi > 0 || lo > MAX_WS_PAYLOAD) {
+          this.close(1009);
+          return;
+        }
+        payloadLen = lo;
+        offset = 10;
+      }
+
+      if (payloadLen > MAX_WS_PAYLOAD) {
+        this.close(1009);
+        return;
+      }
+
+      const frameSize = offset + 4 + payloadLen;
+      if (this.buffer.length < frameSize) return;
+
+      const maskKey = this.buffer.subarray(offset, offset + 4);
+      const payload = Buffer.allocUnsafe(payloadLen);
+      for (let i = 0; i < payloadLen; i++) {
+        payload[i] = this.buffer[offset + 4 + i] ^ maskKey[i & 3];
+      }
+      this.buffer = this.buffer.subarray(frameSize);
+
+      if (opcode === 0x8) {
+        // Close
+        this.close(1000);
+        return;
+      } else if (opcode === 0x9) {
+        // Ping -> Pong
+        this._sendFrame(0xA, payload);
+      } else if (opcode === 0xA) {
+        // Pong
+        this.lastPong = Date.now();
+      } else if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
+        if (opcode !== 0x0) {
+          this.fragmentOpcode = opcode;
+          this.fragments = [payload];
+        } else {
+          this.fragments.push(payload);
+        }
+        const total = this.fragments.reduce((acc, b) => acc + b.length, 0);
+        if (total > MAX_WS_PAYLOAD) {
+          this.close(1009);
+          return;
+        }
+        if (fin) {
+          const full = Buffer.concat(this.fragments);
+          this.fragments = [];
+          if (this.fragmentOpcode === 0x1) {
+            this.onMessage(full.toString('utf8'));
+          }
+        }
+      } else {
+        this.close(1003);
+        return;
+      }
+    }
+  }
+
+  _sendFrame(opcode, payloadBuf) {
+    if (this.closed || this.socket.destroyed) return;
+    const len = payloadBuf.length;
+    let header;
+    if (len < 126) {
+      header = Buffer.allocUnsafe(2);
+      header[0] = 0x80 | opcode;
+      header[1] = len;
+    } else if (len < 65536) {
+      header = Buffer.allocUnsafe(4);
+      header[0] = 0x80 | opcode;
+      header[1] = 126;
+      header.writeUInt16BE(len, 2);
+    } else {
+      header = Buffer.allocUnsafe(10);
+      header[0] = 0x80 | opcode;
+      header[1] = 127;
+      header.writeUInt32BE(0, 2);
+      header.writeUInt32BE(len, 6);
+    }
+    try {
+      this.socket.write(Buffer.concat([header, payloadBuf]));
+    } catch {
+      this.close(1006);
+    }
+  }
+
+  sendJSON(obj) {
+    this._sendFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8'));
+  }
+
+  ping() {
+    this._sendFrame(0x9, Buffer.alloc(0));
+  }
+
+  close(code = 1000) {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      const buf = Buffer.allocUnsafe(2);
+      buf.writeUInt16BE(code, 0);
+      if (!this.socket.destroyed) {
+        this.socket.write(Buffer.concat([Buffer.from([0x88, 0x02]), buf]));
+        this.socket.end();
+      }
+    } catch {
+      // ignore
+    }
+    this.onClose();
+  }
+}
+
+export function createRelayServer(options = {}) {
+  const dataFile = options.dataFile || null;
+  const adminKey = options.adminKey || process.env.AIQUOTA_RELAY_SECRET || '';
+  const staticWebPath = path.join(__dirname, 'web', 'index.html');
+
+  /** @type {Map<string, {pairId:string, macPub:string, macName:string, macTokenHash:string, phonePub:string|null, phoneName:string|null, phoneTokenHash:string|null, createdAt:number}>} */
+  const pairs = new Map();
+  /** @type {Map<string, {pairId:string, role:'mac'|'phone'}>} */
+  const tokenIndex = new Map();
+  /** @type {Map<string, {pairId:string, expiresAt:number}>} */
+  const pendingCodes = new Map();
+  /** @type {Map<string, {mac: MinimalWebSocket|null, phone: MinimalWebSocket|null, queueForPhone: Array<{env:object, expiresAt:number}>, queueForMac: Array<{env:object, expiresAt:number}>}>} */
+  const sessions = new Map();
+
+  function getSession(pairId) {
+    let s = sessions.get(pairId);
+    if (!s) {
+      s = { mac: null, phone: null, queueForPhone: [], queueForMac: [] };
+      sessions.set(pairId, s);
+    }
+    return s;
+  }
+
+  function persistState() {
+    if (!dataFile) return;
+    try {
+      fs.mkdirSync(path.dirname(dataFile), { recursive: true });
+      const arr = Array.from(pairs.values());
+      const tmp = `${dataFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, pairs: arr }, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, dataFile);
+    } catch (err) {
+      console.error('[relay] persist error:', err.message);
+    }
+  }
+
+  function loadState() {
+    if (!dataFile || !fs.existsSync(dataFile)) return;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+      for (const p of parsed.pairs || []) {
+        if (!p.pairId || !p.macTokenHash) continue;
+        pairs.set(p.pairId, p);
+        tokenIndex.set(p.macTokenHash, { pairId: p.pairId, role: 'mac' });
+        if (p.phoneTokenHash) {
+          tokenIndex.set(p.phoneTokenHash, { pairId: p.pairId, role: 'phone' });
+        }
+      }
+    } catch (err) {
+      console.error('[relay] load error:', err.message);
+    }
+  }
+
+  loadState();
+
+  function sendJSON(res, status, body) {
+    const data = Buffer.from(JSON.stringify(body), 'utf8');
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': data.length,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(data);
+  }
+
+  function readBody(req) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      req.on('data', (c) => {
+        total += c.length;
+        if (total > MAX_HTTP_BODY) {
+          reject(new Error('Body too large'));
+          req.destroy();
+          return;
+        }
+        chunks.push(c);
+      });
+      req.on('end', () => {
+        try {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve(text ? JSON.parse(text) : {});
+        } catch {
+          reject(new Error('Invalid JSON'));
+        }
+      });
+      req.on('error', reject);
+    });
+  }
+
+  function authenticateHeader(req, urlObj) {
+    const auth = req.headers['authorization'] || '';
+    let token = '';
+    if (auth.startsWith('Bearer ')) {
+      token = auth.slice(7).trim();
+    } else if (urlObj && urlObj.searchParams.get('token')) {
+      token = urlObj.searchParams.get('token').trim();
+    }
+    if (!token) return null;
+    const entry = tokenIndex.get(tokenHash(token));
+    if (!entry) return null;
+    const pair = pairs.get(entry.pairId);
+    if (!pair) return null;
+    return { pair, role: entry.role };
+  }
+
+  function pruneExpiredQueues(session) {
+    const now = Date.now();
+    session.queueForPhone = session.queueForPhone.filter((q) => q.expiresAt > now);
+    session.queueForMac = session.queueForMac.filter((q) => q.expiresAt > now);
+  }
+
+  function notifyPeerPresence(pairId) {
+    const s = sessions.get(pairId);
+    const p = pairs.get(pairId);
+    if (!s || !p) return;
+    if (s.mac) {
+      s.mac.sendJSON({
+        type: 'presence',
+        peerOnline: Boolean(s.phone),
+        phonePaired: Boolean(p.phonePub),
+        phoneName: p.phoneName || '',
+        phonePub: p.phonePub || '',
+      });
+    }
+    if (s.phone) {
+      s.phone.sendJSON({
+        type: 'presence',
+        peerOnline: Boolean(s.mac),
+        macName: p.macName || 'Mac',
+      });
+    }
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const urlObj = new URL(req.url || '/', 'http://localhost');
+    const pathname = urlObj.pathname;
+
+    // Health check
+    if (req.method === 'GET' && pathname === '/healthz') {
+      return sendJSON(res, 200, {
+        ok: true,
+        service: 'aiquota-relay',
+        version: '1.0.0',
+        pairs: pairs.size,
+      });
+    }
+
+    // Embedded Zero-Install Mobile PWA
+    if (req.method === 'GET' && (pathname === '/' || pathname === '/app')) {
+      if (fs.existsSync(staticWebPath)) {
+        const html = fs.readFileSync(staticWebPath);
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': html.length,
+          'Cache-Control': 'no-cache',
+        });
+        return res.end(html);
+      }
+      return sendJSON(res, 200, { ok: true, message: 'AIQuota Remote Relay Ready' });
+    }
+
+    // 1. Mac creates a single-use pairing code
+    if (req.method === 'POST' && pathname === '/v1/pair/create') {
+      if (adminKey && req.headers['x-relay-secret'] !== adminKey) {
+        return sendJSON(res, 403, { error: 'invalid_relay_secret' });
+      }
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (e) {
+        return sendJSON(res, 400, { error: e.message });
+      }
+      const macPub = body.mac_pub;
+      const macName = sanitizeLabel(body.mac_name || 'Mac', 64) || 'Mac';
+      if (!isValidBase64Url32(macPub)) {
+        return sendJSON(res, 400, { error: 'invalid_mac_pub' });
+      }
+
+      const pairId = crypto.randomUUID();
+      const macToken = randomToken(32);
+      const pairCode = randomPairCode();
+      const expiresAt = Date.now() + PAIR_CODE_TTL_MS;
+
+      const record = {
+        pairId,
+        macPub,
+        macName,
+        macTokenHash: tokenHash(macToken),
+        phonePub: null,
+        phoneName: null,
+        phoneTokenHash: null,
+        createdAt: Date.now(),
+      };
+      pairs.set(pairId, record);
+      tokenIndex.set(record.macTokenHash, { pairId, role: 'mac' });
+      pendingCodes.set(pairCode, { pairId, expiresAt });
+      persistState();
+
+      return sendJSON(res, 200, {
+        pair_id: pairId,
+        pair_code: pairCode,
+        mac_token: macToken,
+        expires_at: Math.floor(expiresAt / 1000),
+      });
+    }
+
+    // 2. Phone claims pairing code with its X25519 public key
+    if (req.method === 'POST' && pathname === '/v1/pair/claim') {
+      let body;
+      try {
+        body = await readBody(req);
+      } catch (e) {
+        return sendJSON(res, 400, { error: e.message });
+      }
+      const rawCode = String(body.pair_code || '').trim().toUpperCase();
+      const phonePub = body.phone_pub;
+      const phoneName = sanitizeLabel(body.phone_name || 'Android', 64) || 'Android';
+
+      if (!isValidBase64Url32(phonePub)) {
+        return sendJSON(res, 400, { error: 'invalid_phone_pub' });
+      }
+      const pending = pendingCodes.get(rawCode);
+      if (!pending || pending.expiresAt < Date.now()) {
+        pendingCodes.delete(rawCode);
+        return sendJSON(res, 404, { error: 'pair_code_expired_or_invalid' });
+      }
+      const pair = pairs.get(pending.pairId);
+      if (!pair || pair.phonePub) {
+        pendingCodes.delete(rawCode);
+        return sendJSON(res, 409, { error: 'already_paired' });
+      }
+
+      pendingCodes.delete(rawCode);
+      const phoneToken = randomToken(32);
+      pair.phonePub = phonePub;
+      pair.phoneName = phoneName;
+      pair.phoneTokenHash = tokenHash(phoneToken);
+      tokenIndex.set(pair.phoneTokenHash, { pairId: pair.pairId, role: 'phone' });
+      persistState();
+
+      // Immediately notify connected Mac of the new paired phone public key
+      const s = sessions.get(pair.pairId);
+      if (s?.mac) {
+        s.mac.sendJSON({
+          type: 'paired',
+          pair_id: pair.pairId,
+          phone_pub: phonePub,
+          phone_name: phoneName,
+        });
+      }
+
+      return sendJSON(res, 200, {
+        pair_id: pair.pairId,
+        phone_token: phoneToken,
+        mac_pub: pair.macPub,
+        mac_name: pair.macName,
+      });
+    }
+
+    // 3. Authenticated status check (Mac polls if not yet connected over WS)
+    if (req.method === 'GET' && pathname === '/v1/pair/status') {
+      const auth = authenticateHeader(req, urlObj);
+      if (!auth) return sendJSON(res, 401, { error: 'unauthorized' });
+      const s = sessions.get(auth.pair.pairId);
+      return sendJSON(res, 200, {
+        pair_id: auth.pair.pairId,
+        mac_name: auth.pair.macName,
+        phone_paired: Boolean(auth.pair.phonePub),
+        phone_name: auth.pair.phoneName || '',
+        phone_pub: auth.pair.phonePub || '',
+        mac_online: Boolean(s?.mac),
+        phone_online: Boolean(s?.phone),
+      });
+    }
+
+    // 4. Revoke pairing (either Mac or Phone can revoke immediately)
+    if (req.method === 'POST' && pathname === '/v1/pair/revoke') {
+      const auth = authenticateHeader(req, urlObj);
+      if (!auth) return sendJSON(res, 401, { error: 'unauthorized' });
+      const pair = auth.pair;
+      tokenIndex.delete(pair.macTokenHash);
+      if (pair.phoneTokenHash) tokenIndex.delete(pair.phoneTokenHash);
+      pairs.delete(pair.pairId);
+      for (const [code, info] of pendingCodes.entries()) {
+        if (info.pairId === pair.pairId) pendingCodes.delete(code);
+      }
+      const s = sessions.get(pair.pairId);
+      if (s) {
+        s.mac?.sendJSON({ type: 'revoked' });
+        s.phone?.sendJSON({ type: 'revoked' });
+        s.mac?.close(4001);
+        s.phone?.close(4001);
+        sessions.delete(pair.pairId);
+      }
+      persistState();
+      return sendJSON(res, 200, { ok: true, revoked: true });
+    }
+
+    sendJSON(res, 404, { error: 'not_found' });
+  });
+
+  // WebSocket Upgrade for /v1/ws
+  server.on('upgrade', (req, socket) => {
+    const urlObj = new URL(req.url || '/', 'http://localhost');
+    if (urlObj.pathname !== '/v1/ws') {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const auth = authenticateHeader(req, urlObj);
+    if (!auth) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const wsKey = req.headers['sec-websocket-key'];
+    if (!wsKey || typeof wsKey !== 'string') {
+      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    const accept = crypto.createHash('sha1').update(wsKey + WS_GUID).digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+
+    const ws = new MinimalWebSocket(socket);
+    const { pair, role } = auth;
+    const session = getSession(pair.pairId);
+
+    // Replace stale connection of the same role cleanly
+    if (session[role] && session[role] !== ws) {
+      session[role].close(4000);
+    }
+    session[role] = ws;
+
+    ws.onMessage = (rawText) => {
+      let msg;
+      try {
+        msg = JSON.parse(rawText);
+      } catch {
+        return;
+      }
+      if (msg.type === 'ping') {
+        ws.sendJSON({ type: 'pong', ts: Date.now() });
+        return;
+      }
+      if (msg.type !== 'envelope') return;
+
+      // Enforce sender role and minimal envelope schema; never inspect ciphertext
+      if (typeof msg.nonce !== 'string' || typeof msg.ct !== 'string' || !Number.isInteger(msg.seq)) {
+        return;
+      }
+      const forward = {
+        type: 'envelope',
+        id: typeof msg.id === 'string' ? msg.id : crypto.randomUUID(),
+        from: role,
+        seq: msg.seq,
+        ...(typeof msg.expires === 'number' ? { expires: msg.expires } : {}),
+        nonce: msg.nonce,
+        ct: msg.ct,
+      };
+
+      const targetRole = role === 'mac' ? 'phone' : 'mac';
+      const targetWS = session[targetRole];
+      if (targetWS && !targetWS.closed) {
+        targetWS.sendJSON(forward);
+      } else {
+        // Buffer encrypted envelope briefly if it carries a valid future expiry
+        pruneExpiredQueues(session);
+        const nowS = Math.floor(Date.now() / 1000);
+        const expS =
+          typeof forward.expires === 'number'
+            ? Math.min(forward.expires, nowS + MAX_ENVELOPE_TTL_S)
+            : nowS + 120;
+        if (expS > nowS) {
+          const q = targetRole === 'phone' ? session.queueForPhone : session.queueForMac;
+          q.push({ env: forward, expiresAt: expS * 1000 });
+          if (q.length > MAX_QUEUE_PER_PAIR) q.shift();
+        }
+      }
+    };
+
+    ws.onClose = () => {
+      if (session[role] === ws) {
+        session[role] = null;
+        notifyPeerPresence(pair.pairId);
+      }
+    };
+
+    // Send initial presence + flush any buffered unexpired encrypted envelopes
+    notifyPeerPresence(pair.pairId);
+    pruneExpiredQueues(session);
+    const pendingQ = role === 'phone' ? session.queueForPhone : session.queueForMac;
+    while (pendingQ.length > 0 && !ws.closed) {
+      const next = pendingQ.shift();
+      ws.sendJSON(next.env);
+    }
+  });
+
+  // Periodic heartbeat & expired pairing code cleanup
+  const heartbeatTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [code, info] of pendingCodes.entries()) {
+      if (info.expiresAt < now) pendingCodes.delete(code);
+    }
+    for (const s of sessions.values()) {
+      for (const role of ['mac', 'phone']) {
+        const ws = s[role];
+        if (!ws) continue;
+        if (now - ws.lastPong > 75_000) {
+          ws.close(1001);
+        } else {
+          ws.ping();
+        }
+      }
+    }
+  }, 25_000);
+  heartbeatTimer.unref?.();
+
+  server.on('close', () => {
+    clearInterval(heartbeatTimer);
+    for (const s of sessions.values()) {
+      s.mac?.close(1001);
+      s.phone?.close(1001);
+    }
+  });
+
+  return server;
+}
+
+// Run standalone when invoked directly
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const host = process.env.HOST || '127.0.0.1';
+  const port = Number(process.env.PORT || 8787);
+  const dataFile = process.env.DATA_FILE || path.join(__dirname, 'data', 'relay-state.json');
+  const srv = createRelayServer({ dataFile });
+  srv.listen(port, host, () => {
+    console.log(`[aiquota-relay] listening on http://${host}:${port} (data: ${dataFile})`);
+  });
+}

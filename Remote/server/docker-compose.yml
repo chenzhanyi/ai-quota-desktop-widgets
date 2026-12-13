@@ -1,0 +1,33 @@
+services:
+  relay:
+    build: .
+    container_name: aiquota-relay
+    restart: unless-stopped
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      DATA_FILE: "/data/relay-state.json"
+      # Optional: uncomment to require a shared secret header when creating new Mac pairings
+      # AIQUOTA_RELAY_SECRET: "change-me-to-a-long-random-string"
+    volumes:
+      - ./data:/data
+    expose:
+      - "8787"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: aiquota-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - relay
+
+volumes:
+  caddy_data:
+  caddy_config:

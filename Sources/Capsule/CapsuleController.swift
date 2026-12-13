@@ -17,6 +17,7 @@ final class CapsuleController: NSObject {
     private var grokAction: Progress?
     private let grokQueue = DispatchQueue(label:"local.aiquota.grok.form",qos:.userInitiated)
     private let inbox = Inbox()
+    private let remoteBridge: CapsuleRemoteBridge
     private lazy var sounds = IslandSounds(legacy:UserDefaults(suiteName:"local.aiquota.island")) { [weak self] in
         self?.active == true && self?.awake == true && self?.hidden == false && consoleUnlocked()
     }
@@ -39,8 +40,10 @@ final class CapsuleController: NSObject {
         self.state = state
         self.desktopAccess = state?.isEphemeralShotMode != true
         self.model = state?.capsuleSettings ?? CapsuleSettingsModel()
+        self.remoteBridge = CapsuleRemoteBridge(ephemeral: state?.isEphemeralShotMode == true)
         super.init()
         inbox.didChange = { [weak self] in self?.syncPending() }
+        bindRemoteBridge()
         bindModel()
         presenter.intent = { [weak self] in self?.act($0) }
         service.available = { [weak self] in self?.active == true && self?.awake == true && consoleUnlocked() }
@@ -110,6 +113,7 @@ final class CapsuleController: NSObject {
         hidden = false
         observe(true)
         service.start()
+        remoteBridge.startIfEnabled()
         updateTimer()
         if pendingDemo { showDemoOnLaunch() }
     }
@@ -128,6 +132,7 @@ final class CapsuleController: NSObject {
         monitoring = false
         signals.stop()
         sounds.silence()
+        remoteBridge.stop()
         service.stop()
         observe(false)
         for card in inbox.cards { inbox.remove(card.event.id) }
@@ -218,6 +223,17 @@ final class CapsuleController: NSObject {
         m.showPending = { [weak self] in self?.reshow() }
         m.generateConfig = { [weak self] in self?.generateConfig() }
         m.openGuide = { [weak self] in self?.help() }
+        m.setRemoteEnabled = { [weak self] on in self?.remoteBridge.setEnabled(on) }
+        m.setRemoteAllowLockedReplies = { [weak self] on in self?.remoteBridge.setAllowLockedReplies(on) }
+        m.startRemotePairing = { [weak self] url, secret in
+            guard let self else { return }
+            self.model.remoteBusy = true
+            self.model.remoteError = nil
+            self.remoteBridge.startPairing(relayURL: url, relaySecret: secret) { [weak self] _ in
+                self?.model.remoteBusy = false
+            }
+        }
+        m.revokeRemotePairing = { [weak self] in self?.remoteBridge.revokePairing() }
         m.channelPath = "~/Library/Caches/\(CapsuleRuntime.channel)"
         m.volumeLevels = [L("輕柔", "轻柔", "Soft"), L("標準", "标准", "Normal"), L("清晰", "清晰", "Clear")]
         syncSounds()
@@ -425,6 +441,7 @@ final class CapsuleController: NSObject {
         }
         withdrawing=false; deadline=nil; mode = .pill
         presenter.hide()
+        remoteBridge.pushLockState(locked: true)
         syncMonitoring()
     }
     @objc private func reposition(_ note:Notification) {
@@ -437,7 +454,7 @@ final class CapsuleController: NSObject {
             hidden=false
         }
         guard !hidden, consoleUnlocked() else { sleepNow(); return }
-        if !awake { awake=true; syncMonitoring() }
+        if !awake { awake=true; remoteBridge.pushLockState(locked: false); syncMonitoring() }
         if !withdrawing,let card = inbox.first {
             presenter.present(card,mode,animate:false,relocate:true)
         }
@@ -464,7 +481,7 @@ final class CapsuleController: NSObject {
         guard active else { return }
         guard !hidden,consoleUnlocked() else { sleepNow(); return }
         if !awake {
-            awake=true; syncMonitoring(); showNext()
+            awake=true; remoteBridge.pushLockState(locked: false); syncMonitoring(); showNext()
             if pendingDemo { showDemoOnLaunch() }
         }
         // The current process, never a parent CLI or a saved preference, is authoritative.
@@ -494,6 +511,7 @@ final class CapsuleController: NSObject {
             return
         }
         sounds.arrived(e)
+        remoteBridge.pushEvent(e)
         if inbox.first !== old && !withdrawing { showNext() }
         else if !withdrawing && !mode.isResult { inbox.previewNext(at:Date()) }
     }
@@ -726,6 +744,7 @@ final class CapsuleController: NSObject {
             } else { state = outcome.hasPrefix("codex-reply-") ? "resolved" : outcome }
         } else { state = outcome.hasPrefix("codex-reply-") ? "resolved" : outcome }
         grokPages[id] = nil
+        remoteBridge.pushClose(taskId: id, state: state)
         guard let card=inbox.first else { return }
         guard !withdrawing, id==card.event.id else {
             if let queued=inbox.cards.first(where: { $0.event.id==id }) { sounds.closed(queued,state:state) }
@@ -754,11 +773,134 @@ final class CapsuleController: NSObject {
     private func dismiss(_ style:Retraction = .normal) {
         guard !withdrawing, let card = inbox.first, inbox.beginRetraction() else { return }
         grokPages[card.event.id] = nil
+        remoteBridge.pushClose(taskId: card.event.id, state: "dismissed")
         deadline=nil; withdrawing=true
         presenter.retract(style) { [weak self] in
             guard let self else { return }
             self.withdrawing=false
             self.showNext()
         }
+    }
+
+    // MARK: - Remote Phone Bridge
+
+    private func bindRemoteBridge() {
+        syncRemoteModel(
+            state: remoteBridge.state,
+            cfg: remoteBridge.currentConfig,
+            pairCode: remoteBridge.activePairCode,
+            error: remoteBridge.errorMessage
+        )
+        remoteBridge.onStateChanged = { [weak self] st, cfg, pairCode, err in
+            self?.syncRemoteModel(state: st, cfg: cfg, pairCode: pairCode, error: err)
+        }
+        remoteBridge.onRemoteAction = { [weak self] action in
+            self?.handleRemoteAction(action)
+        }
+    }
+
+    private func syncRemoteModel(
+        state: CapsuleRemoteBridge.ConnectionState,
+        cfg: CapsuleRemoteConfig,
+        pairCode: CapsuleRemotePairCode?,
+        error: String?
+    ) {
+        let m = model
+        m.remoteEnabled = cfg.enabled
+        if m.remoteRelayURL.isEmpty && !cfg.relayURL.isEmpty {
+            m.remoteRelayURL = cfg.relayURL
+        }
+        if m.remoteRelaySecret.isEmpty && !cfg.relaySecret.isEmpty {
+            m.remoteRelaySecret = cfg.relaySecret
+        }
+        m.remotePeerName = cfg.phoneName
+        m.remotePairCode = pairCode?.pairCode
+        m.remotePairURL = pairCode?.universalURL
+        m.remotePairExpiresAt = pairCode?.expiresAt
+        m.remoteError = error
+        m.remoteAllowLockedReplies = cfg.allowLockedReplies
+        switch state {
+        case .disabled: m.remoteStatus = .disabled
+        case .unconfigured: m.remoteStatus = .unconfigured
+        case .connecting: m.remoteStatus = .connecting
+        case .waitingForPair: m.remoteStatus = .waitingForPair
+        case .pairedOffline: m.remoteStatus = .pairedOffline
+        case .connected: m.remoteStatus = .connected
+        }
+    }
+
+    private func handleRemoteAction(_ action: RemoteIncomingAction) {
+        guard active else { return }
+        let unlocked = awake && consoleUnlocked()
+        switch action {
+        case .sync:
+            remoteBridge.pushSnapshot(cards: inbox.cards, macLocked: !unlocked)
+        case .dismiss(let taskId):
+            if inbox.first?.event.id == taskId {
+                dismiss(.normal)
+            } else if let card = inbox.cards.first(where: { $0.event.id == taskId }),
+                      card.event.demo || !card.event.isInteractive || card.event.grokRoute != nil || card.event.nativeForm {
+                inbox.remove(taskId)
+                remoteBridge.pushClose(taskId: taskId, state: "dismissed")
+                syncPending()
+            }
+        case .decline(let taskId):
+            guard let card = inbox.cards.first(where: { $0.event.id == taskId }),
+                  !card.busy, card.event.kind == .approval, !card.event.expired else {
+                remoteBridge.pushClose(taskId: taskId, state: "cancelled")
+                return
+            }
+            guard unlocked || remoteBridge.currentConfig.allowLockedReplies else {
+                remoteBridge.pushLockState(locked: true)
+                return
+            }
+            send("decline", card)
+        case .submit(let taskId, let answers):
+            guard let card = inbox.cards.first(where: { $0.event.id == taskId }),
+                  !card.busy, card.event.kind == .ask, !card.event.expired else {
+                remoteBridge.pushClose(taskId: taskId, state: "cancelled")
+                return
+            }
+            guard applyRemoteAnswers(answers, to: card) else { return }
+            if card.event.codexForm || card.event.clientForm || card.event.grokRoute != nil {
+                guard unlocked else {
+                    remoteBridge.pushLockState(locked: true)
+                    return
+                }
+                if inbox.first !== card {
+                    guard !withdrawing, inbox.first?.busy != true, !mode.isResult, inbox.bringToFront(taskId) else { return }
+                }
+                if card.event.codexForm { runCodex(card, submit: true) }
+                else if card.event.clientForm { runClientForm(card) }
+                else if card.event.grokRoute != nil { runGrok(card, open: false) }
+            } else {
+                guard unlocked || remoteBridge.currentConfig.allowLockedReplies else {
+                    remoteBridge.pushLockState(locked: true)
+                    return
+                }
+                send("answers", card)
+            }
+        }
+    }
+
+    private func applyRemoteAnswers(_ answers: [RemoteAnswerDTO], to card: TaskCard) -> Bool {
+        let questions = card.event.questions
+        guard answers.count == questions.count, card.drafts.count == questions.count else { return false }
+        var rebuilt: [Draft] = []
+        rebuilt.reserveCapacity(questions.count)
+        for (q, ans) in zip(questions, answers) {
+            guard ans.id == q.id else { return false }
+            var picks = Set<Int>()
+            for idx in ans.selected {
+                guard q.options.indices.contains(idx) else { return false }
+                picks.insert(idx)
+            }
+            let cleanOther = ans.other.trimmingCharacters(in: .whitespacesAndNewlines)
+            let draft = Draft(selected: picks, custom: !cleanOther.isEmpty, text: cleanOther)
+            guard draft.valid(q) else { return false }
+            rebuilt.append(draft)
+        }
+        card.drafts = rebuilt
+        return card.answered == questions.count
     }
 }

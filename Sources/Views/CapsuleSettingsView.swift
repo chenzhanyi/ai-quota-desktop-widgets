@@ -1,3 +1,4 @@
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 /// 偏好設定「任務膠囊」分頁：總開關、接收器、監看來源、Grok Bot、遠端桌面、提示音、待處理、接入與示範。
@@ -6,6 +7,9 @@ struct CapsuleSettingsTab: View {
     @ObservedObject var state: AppState
     @ObservedObject var model: CapsuleSettingsModel
     @State private var showPrivacyDetails = false
+    @State private var relayURLDraft = ""
+    @State private var relaySecretDraft = ""
+    @State private var copiedPairLink = false
 
     private var enabled: Bool { state.settings.taskCapsuleEnabled }
 
@@ -15,6 +19,7 @@ struct CapsuleSettingsTab: View {
             if enabled {
                 sourcesCard
                 grokCard
+                remotePhoneCard
                 remoteCard
                 soundCard
                 pendingCard
@@ -22,7 +27,11 @@ struct CapsuleSettingsTab: View {
             privacyCard
         }
         .padding(20)
-        .onAppear { model.refresh() }
+        .onAppear {
+            model.refresh()
+            if relayURLDraft.isEmpty && !model.remoteRelayURL.isEmpty { relayURLDraft = model.remoteRelayURL }
+            if relaySecretDraft.isEmpty && !model.remoteRelaySecret.isEmpty { relaySecretDraft = model.remoteRelaySecret }
+        }
         .onChange(of: enabled) { _, _ in model.refresh() }
     }
 
@@ -137,6 +146,145 @@ struct CapsuleSettingsTab: View {
                 caption(model.grokStatus)
             }
         }
+    }
+
+    private var remotePhoneCard: some View {
+        SettingsCard(title: L("手機遠程膠囊（OPPO / vivo）", "手机远程胶囊（OPPO / vivo）", "Phone Remote Capsule (OPPO / vivo)")) {
+            row(
+                L("啟用自建中繼遠程同步", "启用自建中继远程同步", "Enable self-hosted E2EE relay"),
+                L("透過你自己的 Ubuntu 伺服器轉發端對端加密信封（X25519 + AES-256-GCM），手機端與 Mac 膠囊同步提醒、作答與單次拒絕。中繼端不接觸任何明文。", "通过你自己的 Ubuntu 服务器转发端到端加密信封（X25519 + AES-256-GCM），手机端与 Mac 胶囊同步提醒、作答与单次拒绝。中继端不接触任何明文。", "Routes X25519 + AES-256-GCM encrypted envelopes via your Ubuntu relay. Syncs alerts, questionnaires and one-time denial with zero plaintext on the server."),
+                isOn: Binding(get: { model.remoteEnabled }, set: { model.setRemoteEnabled($0) })
+            )
+            if model.remoteEnabled {
+                Divider().background(HUDTheme.subtleDivider)
+                HStack(spacing: 8) {
+                    Circle().fill(remoteStatusColor).frame(width: 7, height: 7)
+                    Text(remoteStatusText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(HUDTheme.textPrimary)
+                    Spacer()
+                    if model.remoteStatus == .connected || model.remoteStatus == .pairedOffline || model.remoteStatus == .waitingForPair {
+                        Button(L("解除配對", "解除配对", "Unpair")) { model.revokeRemotePairing() }
+                            .controlSize(.small)
+                    }
+                }
+                if let err = model.remoteError, !err.isEmpty {
+                    Text(err)
+                        .font(.system(size: 11))
+                        .foregroundColor(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Text(L("中繼網址", "中继地址", "Relay URL"))
+                            .font(.system(size: 12))
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .frame(width: 72, alignment: .leading)
+                        TextField("https://relay.yourdomain.com", text: $relayURLDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                    }
+                    HStack(spacing: 10) {
+                        Text(L("存取密鑰", "访问密钥", "Secret"))
+                            .font(.system(size: 12))
+                            .foregroundColor(HUDTheme.textSecondary)
+                            .frame(width: 72, alignment: .leading)
+                        SecureField(L("選填（對應伺服器 AIQUOTA_RELAY_SECRET）", "选填（对应服务器 AIQUOTA_RELAY_SECRET）", "Optional (AIQUOTA_RELAY_SECRET)"), text: $relaySecretDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5, design: .monospaced))
+                    }
+                    HStack(spacing: 8) {
+                        Button(model.remoteBusy
+                               ? L("產生配對碼中…", "生成配对码中…", "Generating…")
+                               : L("產生配對 QR Code", "生成配对 QR Code", "Generate Pairing QR")) {
+                            model.startRemotePairing(relayURLDraft, relaySecretDraft)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(ProviderKind.overview.brandColor)
+                        .controlSize(.small)
+                        .disabled(model.remoteBusy || relayURLDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Spacer()
+                    }
+                    .padding(.top, 2)
+                }
+
+                if let code = model.remotePairCode, let pairURL = model.remotePairURL {
+                    Divider().background(HUDTheme.subtleDivider)
+                    HStack(alignment: .top, spacing: 14) {
+                        if let qrImg = Self.makeQRImage(pairURL) {
+                            Image(nsImage: qrImg)
+                                .interpolation(.none)
+                                .resizable()
+                                .frame(width: 116, height: 116)
+                                .padding(6)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(L("請在 2 分鐘內用手機掃碼或輸入配對碼", "请在 2 分钟内用手机扫码或输入配对码", "Scan on your phone or enter this code within 2 min"))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(HUDTheme.textPrimary)
+                            Text(code)
+                                .font(.system(size: 20, weight: .bold, design: .monospaced))
+                                .foregroundColor(Color(hex: 0x51D69B))
+                                .textSelection(.enabled)
+                            HStack(spacing: 8) {
+                                Button(copiedPairLink ? L("已複製連結", "已复制链接", "Link copied") : L("複製配對連結", "复制配对链接", "Copy pairing link")) {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(pairURL, forType: .string)
+                                    copiedPairLink = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copiedPairLink = false }
+                                }
+                                .controlSize(.small)
+                            }
+                            caption(L("Android App 與手機瀏覽器皆可直接開啟此連結完成加密配對。", "Android App 与手机浏览器均可直接打开此链接完成加密配对。", "Works with both the Android app and mobile web PWA."))
+                        }
+                    }
+                }
+
+                Divider().background(HUDTheme.subtleDivider)
+                row(
+                    L("Mac 鎖屏時允許回覆 MCP / Hook 任務", "Mac 锁屏时允许回复 MCP / Hook 任务", "Allow MCP / Hook replies while Mac is locked"),
+                    L("預設關閉。原生視窗問卷因受系統安全限制，仍須解鎖 Mac 後才能提交。", "默认关闭。原生窗口问卷因受系统安全限制，仍须解锁 Mac 后才能提交。", "Off by default. Native desktop forms always require an unlocked Mac."),
+                    isOn: Binding(get: { model.remoteAllowLockedReplies }, set: { model.setRemoteAllowLockedReplies($0) })
+                )
+            }
+        }
+    }
+
+    private var remoteStatusText: String {
+        switch model.remoteStatus {
+        case .disabled: return L("未啟用", "未启用", "Off")
+        case .unconfigured: return L("尚未配對手機", "尚未配对手机", "Not paired yet")
+        case .connecting: return L("正在連線至中繼伺服器…", "正在连接至中继服务器…", "Connecting to relay…")
+        case .waitingForPair: return L("等待手機掃碼確認配對…", "等待手机扫码确认配对…", "Waiting for phone to claim code…")
+        case .pairedOffline:
+            let name = model.remotePeerName.isEmpty ? "Android" : model.remotePeerName
+            return L("已配對 \(name) · 目前離線", "已配对 \(name) · 当前离线", "Paired with \(name) · Offline")
+        case .connected:
+            let name = model.remotePeerName.isEmpty ? "Android" : model.remotePeerName
+            return L("已加密連線 · \(name)", "已加密连接 · \(name)", "Encrypted · \(name)")
+        }
+    }
+
+    private var remoteStatusColor: Color {
+        switch model.remoteStatus {
+        case .connected: return Color(hex: 0x51D69B)
+        case .waitingForPair, .connecting, .pairedOffline: return .orange
+        case .disabled, .unconfigured: return HUDTheme.textMuted
+        }
+    }
+
+    private static func makeQRImage(_ text: String) -> NSImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.setValue(Data(text.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 6, y: 6))
+        let rep = NSCIImageRep(ciImage: scaled)
+        let img = NSImage(size: rep.size)
+        img.addRepresentation(rep)
+        return img
     }
 
     private var remoteCard: some View {

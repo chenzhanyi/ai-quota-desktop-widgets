@@ -1,0 +1,118 @@
+import Foundation
+
+/// Cross-language live E2EE test harness driven by Tests/Capsule/run-remote-e2e.mjs.
+/// Usage: capsule-remote-e2e <relayURL>
+@main
+enum CapsuleRemoteE2E {
+    static func main() {
+        guard CommandLine.arguments.count >= 2 else {
+            fputs("Usage: capsule-remote-e2e <relayURL>\n", stderr)
+            exit(2)
+        }
+        let relayURL = CommandLine.arguments[1]
+        let bridge = CapsuleRemoteBridge(ephemeral: true)
+        var sentAsk = false
+        var gotSubmit = false
+        var gotDecline = false
+
+        let askEvent = IslandEvent(
+            id: "task-ask-1",
+            provider: .claude,
+            kind: .ask,
+            source: "MCP",
+            session: "abcd1234",
+            questions: [
+                Question(
+                    id: "q1",
+                    header: "Target",
+                    question: "Which phone?",
+                    mode: "single",
+                    options: [
+                        Choice(label: "OPPO ColorOS 17"),
+                        Choice(label: "vivo OriginOS 6", description: "Atomic Island", recommended: true),
+                    ],
+                    allowOther: true
+                ),
+            ],
+            detail: "",
+            expires: Date().timeIntervalSince1970 + 300
+        )
+
+        let approvalEvent = IslandEvent(
+            id: "task-deny-1",
+            provider: .codex,
+            kind: .approval,
+            source: "Hook",
+            session: "ef567890",
+            questions: [],
+            detail: "Bash · test123456",
+            expires: Date().timeIntervalSince1970 + 55
+        )
+
+        bridge.onStateChanged = { st, cfg, _, _ in
+            if st == .connected && !sentAsk {
+                sentAsk = true
+                bridge.pushEvent(askEvent)
+                bridge.pushEvent(approvalEvent)
+                let msg = "{\"event\":\"pushed\",\"phoneName\":\"\(cfg.phoneName)\"}\n"
+                FileHandle.standardOutput.write(Data(msg.utf8))
+                fflush(stdout)
+            }
+        }
+
+        bridge.onRemoteAction = { action in
+            switch action {
+            case .sync:
+                break
+            case .submit(let taskId, let answers):
+                guard taskId == "task-ask-1",
+                      answers.count == 1,
+                      answers[0].id == "q1",
+                      answers[0].selected == [1],
+                      answers[0].other == "OPPO+vivo" else {
+                    fputs("FAIL unexpected submit payload\n", stderr)
+                    exit(1)
+                }
+                gotSubmit = true
+                bridge.pushClose(taskId: taskId, state: "accepted")
+            case .decline(let taskId):
+                guard taskId == "task-deny-1" else {
+                    fputs("FAIL unexpected decline taskId\n", stderr)
+                    exit(1)
+                }
+                gotDecline = true
+                bridge.pushClose(taskId: taskId, state: "accepted")
+                if gotSubmit && gotDecline {
+                    let done = "{\"event\":\"verified_all\"}\n"
+                    FileHandle.standardOutput.write(Data(done.utf8))
+                    fflush(stdout)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        bridge.revokePairing {
+                            exit(0)
+                        }
+                    }
+                }
+            case .dismiss:
+                break
+            }
+        }
+
+        bridge.startPairing(relayURL: relayURL, macName: "Test Mac") { res in
+            switch res {
+            case .success(let pair):
+                let line = "{\"event\":\"pair_ready\",\"pairCode\":\"\(pair.pairCode)\",\"pairId\":\"\(pair.pairId)\",\"macPub\":\"\(pair.macPublicKey)\"}\n"
+                FileHandle.standardOutput.write(Data(line.utf8))
+                fflush(stdout)
+            case .failure(let err):
+                fputs("FAIL startPairing: \(err)\n", stderr)
+                exit(1)
+            }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+            fputs("FAIL timeout waiting for cross-language E2EE roundtrip\n", stderr)
+            exit(1)
+        }
+        dispatchMain()
+    }
+}

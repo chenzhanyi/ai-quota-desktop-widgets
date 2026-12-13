@@ -115,6 +115,8 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -framework SwiftUI \
   -framework Combine \
   -framework CoreGraphics \
+  -framework CoreImage \
+  -framework CryptoKit \
   -framework Network \
   -framework Security \
   -lsqlite3 \
