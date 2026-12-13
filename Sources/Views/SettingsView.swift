@@ -266,7 +266,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing:10) {
                 Image(systemName:"lock.shield").foregroundStyle(ProviderKind.overview.brandColor)
-                Text(L("需要啟用監聽、通知或額度同步？", "需要启用监听、通知或额度同步？", "Set up monitoring, notifications and quota sync"))
+                Text(L("管理系統權限、通知與額度查詢", "管理系统权限、通知与额度查询", "Manage permissions, notifications and quota access"))
                     .font(.system(size:12)).foregroundStyle(HUDTheme.textSecondary)
                 Spacer()
                 Button(SettingsTab.access.label) { switchTab(to:.access) }.controlSize(.small)

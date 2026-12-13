@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="AI 額度"
 EXEC_NAME="AIQuota"
 BUNDLE_ID="com.local.aiquota"
-APP_VERSION="1.6.1"
+APP_VERSION="1.6.5"
 # AIQUOTA_VARIANT=dev 產生可與正式版並存的開發驗收版：獨立 Bundle ID、設定資料夾與任務膠囊通道，
 # 不執行線上更新，也不支援 --install（避免替換 /Applications 內使用中的正式版）。
 VARIANT="${AIQUOTA_VARIANT:-}"
@@ -34,6 +34,47 @@ if [[ "$INSTALL" -eq 1 && "$VARIANT" == "dev" ]]; then
   echo "❌ 開發驗收版不可安裝至 /Applications，請直接開啟 build 內的 App。" >&2
   exit 1
 fi
+
+# Optional per-Mac certificate pin. The private key never leaves the user's
+# Keychain. A missing identity must fail a pinned build, never fall back to ad hoc.
+SIGN_IDENTITY="${AIQUOTA_SIGN_IDENTITY:--}"
+SIGN_PIN="$HOME/Library/Application Support/AIQuota/signing-identity.sha1"
+VERIFY_SIGNING=()
+if [[ "$VARIANT" != dev && ( -e "$SIGN_PIN" || -L "$SIGN_PIN" ) ]]; then
+  if [[ ! -f "$SIGN_PIN" || -L "$SIGN_PIN" || ! -O "$SIGN_PIN" ]]; then
+    echo "❌ 請檢查 AI 額度的本機簽章設定檔與擁有者。" >&2
+    exit 1
+  fi
+  PIN="$(cat "$SIGN_PIN")"
+  if [[ ! "$PIN" =~ ^[[:xdigit:]]{40}$ || ( -n "${AIQUOTA_SIGN_IDENTITY:-}" && "$PIN" != "$AIQUOTA_SIGN_IDENTITY" ) ]]; then
+    echo "❌ 本機簽章設定無效或與指定身分不符，已停止建置。" >&2
+    exit 1
+  fi
+  if ! /usr/bin/security find-identity -p codesigning | /usr/bin/awk -v pin="$PIN" \
+        'toupper($2)==toupper(pin) {found=1} END {exit !found}'; then
+    echo "❌ 找不到已指定的程式碼簽章身分。請檢查登入鑰匙圈，已停止建置。" >&2
+    exit 1
+  fi
+  SIGN_IDENTITY="$PIN"
+  VERIFY_SIGNING+=("-R=identifier \"$BUNDLE_ID\" and certificate leaf = H\"$PIN\"")
+fi
+
+# On a direct installation preserve any existing certificate requirement even
+# if the user removed the pin file. A first transition from ad hoc is allowed.
+if [[ "$INSTALL" -eq 1 && -d "/Applications/$APP_NAME.app" ]]; then
+  EXISTING_REQ="$(/usr/bin/codesign -d -r- "/Applications/$APP_NAME.app" 2>&1 | /usr/bin/sed -n 's/^designated => //p')"
+  if [[ -n "$EXISTING_REQ" && "$EXISTING_REQ" != cdhash\ * ]]; then
+    VERIFY_SIGNING+=("-R=$EXISTING_REQ")
+  fi
+fi
+
+verify_bundle() {
+  /usr/bin/codesign --verify --deep --strict "$1" || return 1
+  local requirement
+  for requirement in ${VERIFY_SIGNING[@]+"${VERIFY_SIGNING[@]}"}; do
+    /usr/bin/codesign --verify --strict "$requirement" "$1" || return 1
+  done
+}
 
 echo "==> 清理並建立 App Bundle 結構..."
 rm -rf "$APP_BUNDLE"
@@ -109,7 +150,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>17</string>
+    <string>21</string>
     <key>GitCommitSHA</key>
     <string>${GIT_SHA_FULL}</string>
     <key>GitRepoURL</key>
@@ -224,8 +265,8 @@ try! icns.write(to: URL(fileURLWithPath: outFile))
 SWIFT_ICON
 
 echo "==> 簽章與驗證..."
-codesign --force --deep --sign "${AIQUOTA_SIGN_IDENTITY:--}" "$APP_BUNDLE"
-codesign --verify --deep --strict "$APP_BUNDLE"
+/usr/bin/codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+verify_bundle "$APP_BUNDLE"
 
 echo "✅ 編譯完成：$APP_BUNDLE"
 
@@ -240,7 +281,7 @@ if [[ "$INSTALL" -eq 1 ]]; then
     echo "❌ 複製新版至暫存目錄失敗，已保留現有版本：$TARGET" >&2
     exit 1
   fi
-  if [[ ! -x "$STAGING/Contents/MacOS/$EXEC_NAME" ]] || ! codesign --verify --deep --strict "$STAGING" >/dev/null 2>&1; then
+  if [[ ! -x "$STAGING/Contents/MacOS/$EXEC_NAME" ]] || ! verify_bundle "$STAGING" >/dev/null 2>&1; then
     rm -rf "$STAGING"
     echo "❌ 新版執行檔或簽章驗證失敗，已保留現有版本：$TARGET" >&2
     exit 1

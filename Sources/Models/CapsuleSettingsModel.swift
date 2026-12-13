@@ -1,7 +1,14 @@
 import Foundation
 import Combine
 
-/// Only explicit monitoring choices persist. System grants, screen capture, routes,
+/// This preference belongs to the app, not to macOS Screen Recording permission.
+enum CapsuleCapture {
+    static let key = "capsule.allowCapture.v1"
+    static func load(from defaults:UserDefaults) -> Bool { defaults.bool(forKey:key) }
+    static func save(_ enabled:Bool, to defaults:UserDefaults) { defaults.set(enabled,forKey:key) }
+}
+
+/// Only explicit monitoring choices persist. System grants, routes,
 /// drafts and task contents are deliberately absent from this record.
 struct CapsuleWatchOptions: Codable, Equatable {
     let history: Bool
@@ -74,7 +81,14 @@ final class CapsuleSettingsModel: ObservableObject {
     @Published var configMessage: String? = nil
 
     var refresh: () -> Void = {}
-    var requestAccessibility: () -> Void = {}
+    // Only navigation to System Settings is user-initiated. Never prompt from a refresh.
+    var openAccessibilitySettings: () -> Void = {}
+    var windowAlertsPaused: Bool {
+        receiver == .ready && monitoring && !accessibilityGranted
+    }
+    func updateAccessibility(_ granted: Bool) {
+        if granted != accessibilityGranted { accessibilityGranted = granted }
+    }
     var reconnect: () -> Void = {}
     var checkReceiver: () -> Void = {}
     var setMonitoring: (Bool) -> Void = { _ in }

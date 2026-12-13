@@ -85,9 +85,17 @@ struct IslandEvent: Codable {
     private enum CodingKeys:String,CodingKey { case id,provider,kind,source,session,questions,detail,expires }
     var grokRoute: GrokRoute? = nil
     var codexThread: UUID? = nil
-    var codexURL: URL? {
-        guard provider == .codex, source == "唯讀", let codexThread else { return nil }
-        return URL(string:"codex://threads/"+codexThread.uuidString.lowercased())
+    var codexDesktopQuestion = false
+    var codexForm: Bool { provider == .codex && codexThread != nil && codexDesktopQuestion && kind == .ask }
+    // Only a local Codex Desktop callback can be promoted. Synchronous CLI requests
+    // and every socket-delivered question retain their original reply channel.
+    func forDisplay(hasAccess:Bool) -> Self {
+        guard hasAccess, provider == .codex, source == "唯讀", kind == .notice,
+              let thread = codexThread, codexDesktopQuestion, !questions.isEmpty,
+              questions.allSatisfy({ $0.mode == "single" || $0.mode == "text" }) else { return self }
+        return Self(id:id,provider:.codex,kind:.ask,source:"原生問卷",session:session,questions:questions,
+                    detail:"提交前會核對 Codex 原對話及每一題。也可切回原對話作答。",
+                    expires:expires,codexThread:thread,codexDesktopQuestion:true)
     }
     var completionText: String { provider == .grok && source == "唯讀" && detail == "回合已結束" ? detail : "任務已完成" }
     var demo: Bool { source == "示範" }
@@ -159,7 +167,7 @@ final class TaskCard: ObservableObject {
     }
     var answered: Int { drafts.indices.filter { drafts[$0].valid(event.questions[$0]) }.count }
     func submission(_ action: String) -> [String:Any]? {
-        guard !busy, !event.expired, event.isInteractive, event.grokRoute == nil else { return nil }
+        guard !busy, !event.expired, event.isInteractive, event.grokRoute == nil, !event.codexForm else { return nil }
         var payload: [String:Any] = ["id":event.id,"action":action]
         switch action {
         case "answers":

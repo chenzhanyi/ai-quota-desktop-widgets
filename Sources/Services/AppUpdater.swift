@@ -261,6 +261,13 @@ final class AppUpdater: ObservableObject {
             appendLog(L("✓ 已拉取最新版本 Commit \(String(newFullSHA.prefix(7)))", "✓ 已拉取最新版本 Commit \(String(newFullSHA.prefix(7)))", "✓ Pulled latest commit \(String(newFullSHA.prefix(7)))"))
         }
 
+        // Recheck the running app's public signing identity before staging and after copying.
+        let signing = AppSigning.running
+        guard signing != .invalid else {
+            phase = .failed(L("無法核對目前程式簽章，已停止更新。","无法核对当前程序签名，已停止更新。","Could not verify the current signing identity. Update stopped."))
+            return
+        }
+        let requiredIdentity = signing.requirement
         // Step 2: 執行 build.sh 編譯最新 App Bundle 並驗證簽章
         phase = .building
         appendLog(L("正在使用系統 Swift 編譯新版本（約需 15～30 秒）…", "正在使用系统 Swift 编译新版本（约需 15～30 秒）…", "Compiling with system Swift (~15–30s)…"))
@@ -280,7 +287,11 @@ final class AppUpdater: ObservableObject {
             guard FileManager.default.isExecutableFile(atPath: builtExec.path) else {
                 return .failure(Self.err(L("編譯完成但未找到可執行檔 AIQuota", "编译完成但未找到可执行文件 AIQuota", "Build finished but AIQuota binary was missing")))
             }
-            let verify = Self.runShell("/usr/bin/codesign", args: ["--verify", "--deep", "--strict", builtApp.path], timeout: 20)
+            let requirement = requiredIdentity.map { ["-R="+$0] } ?? []
+            let verify = Self.runShell("/usr/bin/codesign", args: ["--verify", "--deep", "--strict"] + requirement + [builtApp.path], timeout: 20)
+            if requiredIdentity != nil && verify.status != 0 {
+                return .failure(Self.err(L("新版簽章未通過原有身分檢查，已保留目前版本。","新版签名未通过原有身份检查，已保留当前版本。","Signing identity check failed. The current app has been kept.")))
+            }
             guard verify.status == 0 else {
                 let detail = String((verify.stderr.isEmpty ? verify.stdout : verify.stderr).suffix(200))
                 return .failure(Self.err(L("新版簽章驗證失敗：\(detail)", "新版签名验证失败：\(detail)", "Code signature verification failed: \(detail)")))
@@ -317,7 +328,8 @@ final class AppUpdater: ObservableObject {
             currentPID: currentPID,
             stagedPath: stagedAppURL.path,
             targetPath: targetAppPath,
-            errorLogPath: Self.lastSwapErrorLogURL.path
+            errorLogPath: Self.lastSwapErrorLogURL.path,
+            requiredIdentity: requiredIdentity
         )
 
         let launcher = Process()
@@ -338,7 +350,8 @@ final class AppUpdater: ObservableObject {
         stagedPath: String,
         targetPath: String,
         errorLogPath: String,
-        verifyCodesign: Bool = true
+        verifyCodesign: Bool = true,
+        requiredIdentity: String? = nil
     ) -> String {
         let q: (String) -> String = { s in
             "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
@@ -347,8 +360,9 @@ final class AppUpdater: ObservableObject {
         let targetBase = (targetPath as NSString).lastPathComponent
         let tempStaging = (targetDir as NSString).appendingPathComponent(".\(targetBase).staging.\(currentPID)")
         let backupPath = (targetDir as NSString).appendingPathComponent(".\(targetBase).backup.\(currentPID)")
+        let requirement = requiredIdentity.map { q("-R="+$0) + " " } ?? ""
         let verifyLine = verifyCodesign
-            ? "if ! /usr/bin/codesign --verify --deep --strict \"$STAGING\" >/dev/null 2>&1; then log_err \"New bundle signature check failed\"; rm -rf \"$STAGING\"; /usr/bin/open \"$TARGET\" >/dev/null 2>&1 || true; exit 1; fi"
+            ? "if ! /usr/bin/codesign --verify --deep --strict \(requirement)\"$STAGING\" >/dev/null 2>&1; then log_err \"New bundle signature check failed\"; rm -rf \"$STAGING\"; /usr/bin/open \"$TARGET\" >/dev/null 2>&1 || true; exit 1; fi"
             : ":"
 
         return """

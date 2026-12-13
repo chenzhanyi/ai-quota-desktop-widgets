@@ -1,6 +1,6 @@
 import Foundation
 
-// Produce opt-in fragments only. No client configuration is opened, rewritten or installed.
+// Manual export is read-only with respect to client settings. CapsuleSetup handles explicit installation.
 enum IslandConfig {
     /// 預設輸出位置：~/Library/Application Support/AIQuota/capsule-config（開發版為 AIQuota-Dev）。
     static var defaultFolder: URL { AppVariant.supportDirectory.appendingPathComponent("capsule-config", isDirectory: true) }
@@ -14,6 +14,7 @@ enum IslandConfig {
         ".codex/config.toml", ".codex/hooks.json",
         "Library/Application Support/Claude/claude_desktop_config.json",
         ".gemini/antigravity/mcp_config.json", ".gemini/settings.json",
+        ".gemini/config/mcp_config.json", ".gemini/config/hooks.json", ".dsh/cordis.patch.yml",
         ".dsh/config.toml", ".dsh/mcp.json"
     ]
 
@@ -54,37 +55,18 @@ enum IslandConfig {
         func json(_ filename: String, _ packet: Packet) throws {
             try save(filename, JSONSerialization.data(withJSONObject: packet, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]))
         }
+        let fragments = CapsuleFragments(executable:executable)
         var files = [String]()
         for service in Service.allCases {
             let name = service.rawValue
-            try json(name + "-mcp.json", ["command": executable, "args": ["--mcp", name]])
+            try json(name + "-mcp.json",fragments.mcp(name))
             files.append(name + "-mcp.json")
             if service == .codex {
-                let quoted = String(decoding: try JSONEncoder().encode(executable), as: UTF8.self)
-                    .replacingOccurrences(of: "\\/", with: "/")
-                let text = """
-                    [mcp_servers.aiquota_island]
-                    command = \(quoted)
-                    args = ["--mcp","codex"]
-                    tool_timeout_sec = 615
-                    """
-                try save("codex-mcp.toml", Data(text.utf8))
+                try save("codex-mcp.toml", Data(try fragments.codexTOML().utf8))
                 files.append("codex-mcp.toml")
             }
             if service == .deepseek || service == .grok { continue }
-            let command = "'" + executable.replacingOccurrences(of: "'", with: "'\\''") + "' --hook " + name
-            func handler(_ seconds: Int) -> Packet { ["type": "command", "command": command, "timeout": seconds] }
-            if service == .antigravity {
-                let ag: Packet = ["enabled": true, "Stop": [handler(5)]]
-                try json(name + "-hooks.json", ["aiquota-island": ag])
-            } else {
-                var hooks: Packet = ["Stop": [["hooks": [handler(5)]]], "PermissionRequest": [["hooks": [handler(60)]]]]
-                if service == .claude {
-                    let pre: Packet = ["matcher": "AskUserQuestion", "hooks": [handler(300)]]
-                    hooks["PreToolUse"] = [pre]
-                }
-                try json(name + "-hooks.json", ["hooks": hooks])
-            }
+            try json(name + "-hooks.json",fragments.hooks(name))
             files.append(name + "-hooks.json")
         }
         let hits = scanLegacy(home: home)
@@ -94,7 +76,21 @@ enum IslandConfig {
         let guide = """
             # AI 額度 · 任務膠囊接入片段
 
-            本資料夾只含範本，程式不會自動安裝或修改任何客戶端設定。
+            此資料夾供手動接入。匯出範本不會修改客戶端設定。
+
+            ## 建議先用接入助手
+
+            前往「偏好設定 → 任務膠囊 → 接入助手」，選擇平台後按「安裝所選」。
+            可切到「復原」還原助手加入的項目。請重新載入相關客戶端，Codex 的 Hook 需自行檢閱。
+            若助手已安裝，無需再貼上同一份範本。DeepSeek Harness 使用使用者層的 cordis.patch.yml。
+            Grok Bot 使用「輔助使用」和原生問卷，不需要接入檔案。
+
+            也可在終端機執行以下指令，先預覽再安裝。將 all 換成平台英文代號可只安裝一項。
+
+                \(fragments.shellPath) --setup install all
+                \(fragments.shellPath) --setup install all --yes
+                \(fragments.shellPath) --setup status
+                \(fragments.shellPath) --setup undo all --yes
 
             執行檔：\(executable)
             通道：~/Library/Caches/\(CapsuleRuntime.channel)/events.sock

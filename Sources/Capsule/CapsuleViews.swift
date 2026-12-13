@@ -129,7 +129,7 @@ struct IslandView: View {
                     Image(systemName:status.0).font(.system(size:15,weight:.semibold)).foregroundStyle(status.1)
                     Text(caption).font(.system(size:14,weight:.semibold))
                     if success && !e.demo && !mode.isResult {
-                        Image(systemName:"arrow.up.forward.app").accessibilityLabel(native || e.codexURL != nil ? "開啟原生對話" : "開啟原程式")
+                        Image(systemName:"arrow.up.forward.app").accessibilityLabel(native || e.codexThread != nil ? "開啟原生對話" : "開啟原程式")
                     }
                 }
                 if !success && !mode.isResult {
@@ -154,7 +154,7 @@ struct IslandView: View {
                     Text("\(card.count) 項").font(.caption).foregroundStyle(secondary)
                     TinyButton(name:"arrow.right",label:"下一項",run:{action(.next)})
                 }
-                if native { TinyButton(name:"xmark",label:"移除這份提醒",run:{action(.dismiss(.normal))}) }
+                if native || e.codexForm { TinyButton(name:"xmark",label:"移除這份提醒",run:{action(.dismiss(.normal))}) }
                 TinyButton(name:"chevron.up",label:"收回膠囊，保留作答",run:{action(.fold)})
             }.disabled(card.busy)
             if let recent = card.recent {
@@ -194,12 +194,12 @@ struct IslandView: View {
                 }.padding(.bottom,10).frame(maxWidth:.infinity,alignment:.leading)
             }.disabled(card.busy)
             if card.handoffFailed {
-                Text(native ? "未能核對原問卷。請檢查 Grok 視窗或回原對話處理。" : "無法切換到原程式，請手動開啟並核對會話。")
+                Text(e.provider == .codex ? "無法唯一核對原對話或問卷。請在 Codex 打開原對話並檢查作答進度。" : native ? "未能核對原問卷。請檢查 Grok 視窗或回原對話處理。" : "無法切換到原程式，請手動開啟並核對會話。")
                     .font(.caption).foregroundStyle(amber).padding(.bottom,8)
             }
             divider.frame(height:1)
             HStack(spacing:10) {
-                if native {
+                if native || e.codexForm {
                     Button { action(.handoff) } label: {
                         Label(grokNotice ? "原生對話" : "回原對話",systemImage:grokNotice ? "macwindow.badge.plus" : "arrow.up.forward.app")
                             .font(.system(size:14,weight:.medium)).frame(minWidth:113,minHeight:39)
@@ -249,7 +249,8 @@ struct IslandView: View {
             return route.step == route.total ? "提交至 Grok" : "下一題"
         }
         if e.source == "原生視窗" { return "開啟原生視窗" }
-        if e.kind == .notice { return e.codexURL != nil ? "開啟 Codex 原對話" : "開啟 "+e.provider.title+" 處理" }
+        if e.codexForm { return "提交至 Codex" }
+        if e.kind == .notice { return e.codexThread != nil ? "開啟 Codex 原對話" : "開啟 "+e.provider.title+" 處理" }
         if e.kind == .approval { return "拒絕本次操作" }
         return card.drafts.count > 1 ? "提交全部回答" : "提交回答"
     }

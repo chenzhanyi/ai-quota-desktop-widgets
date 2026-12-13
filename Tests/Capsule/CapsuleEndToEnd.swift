@@ -253,6 +253,37 @@ private final class Child {
         mcp.close()
         check(mcp.waitExit(5) == 0, "MCP stdin 關閉後結束")
 
+        let direct = try Child(exe,["--call","deepseek","aq_ask"],home:home,channel:channel)
+        direct.write(["questions":rows])
+        direct.close()
+        let request = waitShown(12)
+        check(request?.provider == .deepseek && request?.questions.count == 3,"CLI 指定平台與三題")
+        check(service.send(["id":request?.id ?? "","action":"answers","answers":[
+            ["id":"lang","selected":[0],"other":""],["id":"parts","selected":[0,1],"other":""],
+            ["id":"note","selected":[],"other":"自訂 AQ"]]]),"CLI 提交三題")
+        check(direct.waitExit(4) == 0 && (direct.lines().first?["answers"] as? [String:[String]]) == body?["answers"] as? [String:[String]],"CLI 與 MCP 答案相同")
+        let done = try Child(exe,["--call","antigravity","aq_done"],home:home,channel:channel)
+        check(waitShown(13)?.kind == .done && done.waitExit(4) == 0 && done.text.contains("delivered"),"CLI 完成回執")
+        let invalid = try Child(exe,["--call","claude","approve"],home:home,channel:channel)
+        check(invalid.waitExit(3) == 2 && shown.count == 13,"CLI 不接受審批指令")
+        // HOME is the temporary root created above. Exercise CLI dispatch without client data.
+        func setup(_ args:[String], _ expected:Int32 = 0) throws -> String {
+            let child = try Child(exe,["--setup"] + args + ["--json"],home:home,channel:channel)
+            check(child.waitExit(6) == expected,"接入命令列 \(args.first ?? "") 正確結束")
+            return child.text
+        }
+        _ = try setup(["install","--yes"],2)
+        let selected = ["codex","claude","deepseek","antigravity"]
+        let preview = try setup(["install"]+selected)
+        let paths = selected.compactMap(CapsuleClient.init(rawValue:)).flatMap(\.files).map { home.appendingPathComponent($0).path }
+        check(preview.contains("available") && paths.allSatisfy { !FileManager.default.fileExists(atPath:$0) },"預覽沒有寫入")
+        if !exe.contains(" Dev.app/") {
+            let result = try setup(["install","--yes"]+selected)
+            check(result.contains("installed") && paths.allSatisfy(FileManager.default.fileExists(atPath:)),"正式執行檔接入四平台")
+            _ = try setup(["undo","--yes"]+selected)
+            check(paths.allSatisfy { !FileManager.default.fileExists(atPath:$0) },"命令列復原新增檔案")
+        }
+
         // TEST: read-only history for four platforms (synthetic files, incremental, no replay).
         historyChecks()
         configChecks(exe)
@@ -334,14 +365,14 @@ private final class Child {
         append(newSession,event)
         append(codex,event)
         let firstUpdate = shown(reader.poll(changedPaths:[newSession.path]))
-        check(firstUpdate.count == 1 && firstUpdate.first?.codexURL?.absoluteString == "codex://threads/"+newID,
+        check(firstUpdate.count == 1 && firstUpdate.first?.codexThread == UUID(uuidString:newID),
               "全新任意 Codex 會話可監聽，精準路徑只讀指定增量並提供無提示詞的原會話入口")
         let recovery = shown(reader.poll())
         check(recovery.count == 1 && recovery.first?.id != firstUpdate.first?.id && reader.poll().isEmpty,
               "既有會話同名回合獨立，完整掃描能補上遺漏事件並去重")
         let redacted = try! JSONEncoder().encode(firstUpdate[0])
         check(!String(decoding:redacted,as:UTF8.self).contains(newID) &&
-              (try? JSONDecoder().decode(IslandEvent.self,from:redacted))?.codexURL == nil,
+              (try? JSONDecoder().decode(IslandEvent.self,from:redacted))?.codexThread == nil,
               "本機執行緒跳轉不進入序列化或外部輸入")
         let outside = root.appendingPathComponent("not-a-session")
         try! fm.createDirectory(at:outside,withIntermediateDirectories:true)
@@ -363,6 +394,42 @@ private final class Child {
         append(codex,line(["type":"response_item","payload":["type":"function_call_output","call_id":"async","output":"waiting"]]))
         let interactive = shown(reader.poll(changedPaths:[codex.path]))
         check(interactive.count == 1 && interactive[0].kind == .notice,"Codex 非同步工具立即返回時仍保留待答")
+        check(!interactive[0].forDisplay(hasAccess:false).isInteractive &&
+              pending.first?.forDisplay(hasAccess:true).kind == .notice,
+              "未授權及同步 CLI 問卷保留唯讀提醒")
+        let card = TaskCard(interactive[0].forDisplay(hasAccess:true))
+        check(card.event.codexForm && card.event.kind == .ask && card.answered == 0,
+              "Codex Desktop 原生問卷可選擇，不能自動提交預選值")
+        card.pick(0,1)
+        check(card.submission("answers") == nil && card.answered == 1 && !card.busy,
+              "Codex 原生問卷不走 MCP 回覆通道")
+        let answer = try! CodexAnswer(card.event.questions[0],card.drafts[0])
+        let receipt = try! CodexAnswer.receipt([answer])
+        let wrong = try! CodexAnswer(card.event.questions[0],Draft(selected:[0]))
+        check(answer.value == "B" && (try! CodexAnswer.receipt([wrong])) != receipt, "原生回執逐題核對答案")
+        let unbound = try! JSONDecoder().decode(IslandEvent.self,from:JSONEncoder().encode(card.event))
+        check(!unbound.codexForm && unbound.codexThread == nil && !unbound.codexDesktopQuestion,
+              "不能從外部資料建立原生操作路徑")
+        func nativeAnswer(_ request:String) -> Data {
+            let item = ["questionItemId":"[\"request_user_input_async\",\"\(request)\",0]","question":"Question","answer":"B"]
+            let body = "<send_user_message_question_reply>\n"+String(decoding:try! Wire.json([item]),as:UTF8.self)+"\n</send_user_message_question_reply>"
+            return line(["type":"response_item","payload":["type":"message","role":"user","content":[["text":body]]]])
+        }
+        append(newSession,nativeAnswer("async"))
+        append(codex,nativeAnswer("other"))
+        check(reader.poll().isEmpty,"另一會話或不同請求的回執不會關閉待答問卷")
+        append(codex,nativeAnswer("async"))
+        check(reader.poll().contains { if case let .close(k,s) = $0 { return k == card.event.id && s == receipt }; return false },
+              "只有同一會話、同一請求的正確答覆才會確認")
+        let id = UUID(uuidString:newID)!
+        let row = line(["id":newID,"thread_name":"B"])
+        let duplicate = line(["id":UUID().uuidString,"thread_name":"B"])
+        check(CodexIndex.title(id,in:row) == "B" && CodexIndex.title(id,in:row+duplicate) == nil &&
+              CodexIndex.title(id,in:row+line(["id":newID,"thread_name":"New chat"])) == nil &&
+              CodexIndex.title(id,in:row+Data("bad".utf8)) == nil,"拒絕同名、新聊天及不完整會話索引")
+        check(CodexAnswer.validPage("1 of 2",0,2) && CodexAnswer.validPage(nil,0,1) &&
+              !CodexAnswer.validPage("2 of 2",0,2) && !CodexAnswer.validPage(nil,0,2) &&
+              !CodexAnswer.validPage("1 of 3",0,2), "原生問卷題號和總題數須一致")
         append(codex,line(["type":"event_msg","payload":["type":"turn_aborted"]]))
         _ = reader.poll()
         let approval = line(["type":"approval/asked","data":["id":"id1","toolName":"local","reason":"test-secret"]])

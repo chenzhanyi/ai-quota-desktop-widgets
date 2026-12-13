@@ -184,18 +184,53 @@ final class ToolServer {
         try Connect.write(["jsonrpc":"2.0","id":id,"result":result])
     }
 
+    private static func response(_ reply: Packet, event: IslandEvent) throws -> Packet {
+        switch reply["action"] as? String {
+        case "answers": return ["answers":try Questionnaire.values(event.questions,reply["answers"])]
+        case "received": return ["delivered":true]
+        default: return ["cancelled":true]
+        }
+    }
+
+    /// A single local call shares the MCP schema and the same confirmed socket reply.
+    /// There is deliberately no command-line facility for approving operations.
+    func runOnce(_ name: String) -> Never {
+        do {
+            var arguments = Packet()
+            if name == "aq_ask" {
+                var data = Data()
+                while let next = try FileHandle.standardInput.read(upToCount:65536), !next.isEmpty {
+                    guard data.count + next.count < Wire.limit else { throw Wire.Failure.invalid }
+                    data.append(next)
+                }
+                guard let object = try JSONSerialization.jsonObject(with:data) as? Packet else { throw Wire.Failure.invalid }
+                arguments = object
+            }
+            let request = try toolRequest(Wire.id(),["name":name,"arguments":arguments])
+            let event = try OwnerRequest(request).event
+            let client = try OwnerConnection(request,home:Connect.home) { reply in
+                try Connect.write(Self.response(reply,event:event))
+                return true
+            }
+            client.ended = { success in
+                if !success { try? Connect.write(["error":"unconfirmed"]) }
+                exit(success ? 0 : 1)
+            }
+            withExtendedLifetime(client) { dispatchMain() }
+        } catch {
+            try? Connect.write(["error":"invalid_or_unavailable"])
+            exit(1)
+        }
+    }
+
     private func call(_ id: Any, _ key: String, _ params: Packet) {
         let fail = { try? Self.result(id,["error":"No confirmed answer. Ask in the original conversation. Do not retry automatically."],failed:true) }
         do {
             let req = try toolRequest(key,params)
             let event = try OwnerRequest(req).event
             let client = try OwnerConnection(req,home:Connect.home) { response in
-                switch response["action"] as? String {
-                case "answers":
-                    try Self.result(id,["answers":Questionnaire.values(event.questions,response["answers"])])
-                case "received": try Self.result(id,["delivered":true])
-                default: try Self.result(id,["cancelled":true],failed:true)
-                }
+                let body = try Self.response(response,event:event)
+                try Self.result(id,body,failed:body["cancelled"] != nil)
                 return true
             }
             calls[key] = client

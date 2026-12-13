@@ -23,6 +23,14 @@ enum QuotaKeychain {
         return operation()
     }
 
+    // Both refresh and manual checks try the current item's existing authorization first.
+    // A cancellation, missing item or unexpected error never starts a second dialog.
+    static func resolve(interactive: Bool, silent: () -> OSStatus, prompt: () -> OSStatus) -> OSStatus {
+        let status = silent()
+        guard interactive, status == errSecInteractionNotAllowed || status == errSecAuthFailed else { return status }
+        return withInteraction(prompt)
+    }
+
     static func read(service: String, account: String? = nil, interactive: Bool = false) throws -> Data {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -31,11 +39,6 @@ enum QuotaKeychain {
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
         if let account { query[kSecAttrAccount as String] = account }
-        if !interactive {
-            let context = LAContext()
-            context.interactionNotAllowed = true
-            query[kSecUseAuthenticationContext as String] = context
-        }
         if Thread.isMainThread {
             guard access.try() else { throw ReadError.needsPermission }
         } else {
@@ -43,13 +46,18 @@ enum QuotaKeychain {
         }
         defer { access.unlock() }
         var result: AnyObject?
-        let status: OSStatus
-        if interactive {
-            status = withInteraction { SecItemCopyMatching(query as CFDictionary, &result) }
-        } else {
+        let status = resolve(interactive:interactive) {
+            var quiet = query
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            quiet[kSecUseAuthenticationContext as String] = context
             var raw: Unmanaged<CFTypeRef>?
-            status = AQCopyWithoutInteraction(query as CFDictionary, &raw)
+            let code = AQCopyWithoutInteraction(quiet as CFDictionary, &raw)
             result = raw?.takeRetainedValue()
+            return code
+        } prompt: {
+            result = nil
+            return SecItemCopyMatching(query as CFDictionary, &result)
         }
         switch status {
         case errSecItemNotFound: throw ReadError.missing

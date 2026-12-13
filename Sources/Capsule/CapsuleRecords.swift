@@ -7,6 +7,7 @@ enum HistoryRecord: Encodable {
     // A trusted event type can signal attention without exposing tool arguments.
     case attention(String)
     case resolved(String)
+    case codexReply(String,String)
     case clear
 
     static func parse(_ data: Data, provider: Service) -> [HistoryRecord] {
@@ -44,12 +45,22 @@ enum HistoryRecord: Encodable {
                 guard let body = (part["text"] as? String)?.trimmed, body.hasPrefix(start), body.hasSuffix(end) else { continue }
                 let bytes = Data(body.dropFirst(start.count).dropLast(end.count).utf8)
                 guard let fields = (try? JSONSerialization.jsonObject(with:bytes)) as? [Packet] else { continue }
+                var groups = [String:[(index:Int,pair:[String])]]()
                 for field in fields {
                     guard let raw = field["questionItemId"] as? String,
                           let ids = (try? JSONSerialization.jsonObject(with:Data(raw.utf8))) as? [Any],
                           ids.count == 3, ids[0] as? String == "request_user_input_async",
                           let id = ids[1] as? String else { continue }
-                    results.append(.resolved(id))
+                    guard let index = Wire.integer(ids[2]), (0..<12).contains(index),
+                          let title = field["question"] as? String, let answer = field["answer"] as? String
+                    else { results.append(.resolved(id)); continue }
+                    groups[id,default:[]].append((index,[title,answer]))
+                }
+                for (id,rows) in groups {
+                    let ordered = rows.sorted { $0.index < $1.index }
+                    guard ordered.map(\.index) == Array(ordered.indices),
+                          let data = try? Wire.json(ordered.map(\.pair)) else { results.append(.resolved(id)); continue }
+                    results.append(.codexReply(id,Wire.sha(data)))
                 }
             }
             return results

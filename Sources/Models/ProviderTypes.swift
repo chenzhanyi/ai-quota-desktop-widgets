@@ -300,7 +300,7 @@ struct AppSettings: Codable, Equatable {
     var selectedDeepSeekAccountId: UUID?
     /// 桌面上的小工具實例清單
     var widgets: [WidgetInstance] = []
-    /// 任務膠囊總開關（接收器、問卷與提醒）。監聽偏好另存於本機，遠端桌面擷取只限本次啟動。
+    /// 任務膠囊總開關（接收器、問卷與提醒）。監聽與擷取偏好分開儲存在本機，指定螢幕只限本次啟動。
     var taskCapsuleEnabled: Bool = true
 
     enum CodingKeys: String, CodingKey {

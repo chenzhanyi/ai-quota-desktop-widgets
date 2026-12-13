@@ -11,6 +11,14 @@ func consoleUnlocked() -> Bool {
 
 private final class TopPanel: NSPanel {
     var fold: (() -> Void)?
+    // On entry and exit the transparent strip reaches the physical display edge.
+    // Constraining that snapshot below the menu bar would move it by the bar's height.
+    // All interactive and resize frames still go through AppKit.
+    var edgeFrame: NSRect?
+    override func constrainFrameRect(_ proposed: NSRect, to screen: NSScreen?) -> NSRect {
+        if let edgeFrame, proposed == edgeFrame { return proposed }
+        return super.constrainFrameRect(proposed,to:screen)
+    }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender:Any?) { fold?() }
@@ -54,6 +62,7 @@ final class Presenter {
         clock?.invalidate()
         clock = nil
         displayed = nil
+        panel.edgeFrame = nil
         panel.orderOut(nil)
         panel.contentView = nil
         display = nil
@@ -61,7 +70,6 @@ final class Presenter {
     func reconcileDisplays(_ screens:[NSScreen]) {
         if let pinnedDisplay, !screens.contains(where: { $0.islandDisplayID == pinnedDisplay }) {
             self.pinnedDisplay = nil
-            remoteDesktop = false
         }
     }
     func present(_ card:TaskCard,_ mode:Presentation, animate:Bool = true, relocate:Bool = false) {
@@ -86,6 +94,7 @@ final class Presenter {
         let enter = !panel.isVisible
         let finish = { [weak self] in
             guard let self, consoleUnlocked() else { self?.hide(); return }
+            self.panel.edgeFrame = nil
             self.panel.contentView = nil
             self.panel.setFrame(target,display:false)
             self.panel.contentView = content
@@ -119,7 +128,9 @@ final class Presenter {
         panel.ignoresMouseEvents = true
         panel.hasShadow = false
         panel.contentView = nil
-        panel.setFrame(Geometry.frame(center:center,top:top,size:motion.bounds.size),display:false)
+        let frame = Geometry.frame(center:center,top:top,size:motion.bounds.size)
+        panel.edgeFrame = motion.gap > 0 && (motion.transition == .appear || motion.transition.isExit) ? frame : nil
+        panel.setFrame(frame,display:false)
         panel.contentView = motion
         panel.orderFrontRegardless()
         var last = ProcessInfo.processInfo.systemUptime
@@ -133,7 +144,7 @@ final class Presenter {
             if motion.fraction >= 1 {
                 t.invalidate()
                 self.clock = nil
-                if motion.transition.isExit { motion.displayIfNeeded() }
+                if motion.transition.isExit || motion.transition == .appear { motion.displayIfNeeded() }
                 finish()
             }
         }

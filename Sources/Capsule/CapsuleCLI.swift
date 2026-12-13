@@ -14,6 +14,14 @@ enum CapsuleCLI {
         guard args.count > 1 else { return }
         let command = args[1]
         switch command {
+        case "--setup":
+            umask(0o077)
+            setup(Array(args.dropFirst(2)))
+        case "--call":
+            guard args.count == 4, let provider = Service(rawValue:args[2]),
+                  ["aq_ask","aq_done"].contains(args[3]) else { usage(2) }
+            signal(SIGPIPE,SIG_IGN)
+            ToolServer(provider).runOnce(args[3])
         case "--hook", "--mcp":
             signal(SIGPIPE, SIG_IGN)
             guard args.count == 3, let provider = Service(rawValue: args[2]) else { exit(2) }
@@ -45,5 +53,69 @@ enum CapsuleCLI {
         default:
             return
         }
+    }
+
+    private static func usage(_ code: Int32) -> Never {
+        print("""
+        AIQuota --setup [status|install|undo] [all|codex claude deepseek antigravity grok] [--json] [--yes]
+        安裝、復原預設只預覽。加 --yes 才寫入。install all 僅選擇偵測到的桌面程式。
+        AIQuota --call <平台> aq_done
+        AIQuota --call <平台> aq_ask  < questions.json
+        """)
+        exit(code)
+    }
+
+    private static func setup(_ args: [String]) -> Never {
+        if args == ["--help"] { usage(0) }
+        let json = args.contains("--json")
+        let apply = args.contains("--yes")
+        var words = args.filter { !["--yes","--json"].contains($0) }
+        let verb = words.isEmpty ? "status" : words.removeFirst()
+        guard ["status","install","undo"].contains(verb), !apply || verb != "status",
+              !apply || !words.isEmpty else { usage(2) }
+        let all = words.isEmpty || words == ["all"]
+        let clients = all ? CapsuleClient.allCases : words.compactMap(CapsuleClient.init(rawValue:))
+        guard all || (clients.count == words.count && Set(clients).count == clients.count) else { usage(2) }
+        let engine = CapsuleSetup(home:Connect.home,executable:CapsuleSetup.current.executable,
+                                  environment:ProcessInfo.processInfo.environment)
+        let preview = clients.map { engine.inspect($0) }
+        var results = [Packet]()
+        var failed = false
+        for row in preview {
+            let client = row.client
+            let skip = all && verb == "install" && row.status == .available && !client.detected
+            var state = row.status.rawValue
+            var issue = row.reason
+            if skip { state = "notDetected" }
+            else if row.status == .conflict || (row.status == .recovery && verb == "install") {
+                failed = true
+            } else if verb == "undo" && row.reason == .changed {
+                failed = true
+            } else if apply && ((verb == "install" && row.status == .available) || (verb == "undo" && row.canUndo)) {
+                do {
+                    let after = try engine.apply(row,undo:verb == "undo")
+                    state = verb == "undo" ? "restored" : after.status.rawValue
+                } catch {
+                    issue = error as? CapsuleSetup.Failure ?? .write
+                    state = "failed"
+                    failed = true
+                }
+            }
+            var result: Packet = ["client":client.rawValue,"status":state,"files":client.files.map { "~/"+$0 }]
+            if let issue { result["reason"] = issue.rawValue }
+            results.append(result)
+            if !json {
+                print("\(client.name)  \(state) \(issue?.rawValue ?? "")  " + client.files.map { "~/"+$0 }.joined(separator:"  "))
+            }
+        }
+        if json {
+            do { try Connect.write(["action":verb,"applied":apply,"clients":results,"ok":!failed]) }
+            catch { exit(1) }
+        } else if verb != "status" && !apply {
+            print("預覽完成。確認後指定平台或 all，並加 --yes。")
+        } else if verb == "install" {
+            print("重新載入客戶端設定。Codex Hook 需自行檢閱信任。Grok Bot 的原生問卷在「任務膠囊」開啟，輔助使用請到「授權中心」。")
+        }
+        exit(failed ? 1 : 0)
     }
 }

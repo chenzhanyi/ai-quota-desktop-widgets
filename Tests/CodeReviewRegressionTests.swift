@@ -11,6 +11,17 @@ enum CodeReviewRegressionTests {
         let window = NSWindow(contentRect:NSRect(x:0,y:0,width:720,height:500),
                               styleMask:[.titled,.miniaturizable],backing:.buffered,defer:true)
         window.isReleasedWhenClosed = false
+        var prompts = 0
+        for manual in [false,true] {
+            for status in [errSecSuccess, errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled, errSecItemNotFound] {
+                let old = prompts
+                let actual = QuotaKeychain.resolve(interactive:manual,silent:{status},prompt:{ prompts += 1; return errSecUserCanceled })
+                let shouldAsk = manual && [errSecInteractionNotAllowed,errSecAuthFailed].contains(status)
+                precondition(prompts == old + (shouldAsk ? 1 : 0))
+                precondition(actual == (shouldAsk ? errSecUserCanceled : status))
+            }
+        }
+        print("Silent Keychain checks, manual fallback and cancellation PASSED")
         var calls = 0
         for shouldFail in [false,true] {
             let owner = AccessWindowReturn(window:window) { restored in
@@ -43,13 +54,47 @@ enum CodeReviewRegressionTests {
     }
 
     @MainActor
+    private static func checkCompactStatusMenu() {
+        let state = AppState(ephemeralShotMode:true)
+        state.settings.taskCapsuleEnabled = true
+        let coordinator = WindowCoordinator(state:state)
+        let menu = NSMenu()
+        func rebuild() -> [NSMenuItem] {
+            coordinator.menuNeedsUpdate(menu)
+            let items = menu.items
+            let actions = items.compactMap { $0.action.map(NSStringFromSelector) }
+            precondition(items.allSatisfy { $0.submenu == nil && $0.image == nil })
+            precondition(!actions.contains("menuOpenDeepSeekSettings") && !actions.contains("menuOpenTrafficSettings"))
+            precondition(actions.contains("menuOpenAccess") && actions.contains("menuOpenSettings"))
+            precondition(actions.filter { $0 == "menuCheckClaudeReady" }.count == 1)
+            precondition(zip(items,items.dropFirst()).allSatisfy { !$0.isSeparatorItem || !$1.isSeparatorItem })
+            return items.filter { $0.action.map(NSStringFromSelector) == "menuShowPending" }
+        }
+        var hits = 0
+        state.capsuleSettings.showPending = { hits += 1 }
+        precondition(rebuild().isEmpty)
+        state.capsuleSettings.pending = [.init(id:"1",title:"A",front:true),.init(id:"2",title:"B",front:false)]
+        let pending = rebuild()
+        precondition(pending.count == 1 && pending[0].title.contains("2"))
+        menu.performActionForItem(at:menu.index(of:pending[0]))
+        precondition(hits == 1)
+        state.capsuleSettings.pending.removeAll()
+        menu.performActionForItem(at:menu.index(of:pending[0]))
+        precondition(hits == 1 && rebuild().isEmpty)
+        state.settings.taskCapsuleEnabled = false
+        state.capsuleSettings.pending = [.init(id:"3",title:"A",front:true)]
+        precondition(rebuild().isEmpty)
+        print("Compact menu, pending action, stale item and disabled capsule PASSED")
+    }
+
+    @MainActor
     static func main() async throws {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("aiquota-reg-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
 
-        // Restart with a fresh defaults instance. Never save grants, routes, or capture opt-in.
+        // Restart with a fresh defaults instance. Capture is separate from monitoring and grants.
         let suite = "org.aiquota.test.access." + UUID().uuidString
         let defaults = UserDefaults(suiteName:suite)!
         defer { defaults.removePersistentDomain(forName:suite) }
@@ -62,12 +107,34 @@ enum CodeReviewRegressionTests {
         }
         CapsuleWatchOptions(history:false,grok:false,forms:true).save(to:defaults)
         precondition(CapsuleWatchOptions.load(from:defaults) == .off)
-        precondition(!CapsuleSettingsModel().remoteCapture)
+        precondition(!CapsuleSettingsModel().remoteCapture && !CapsuleCapture.load(from:defaults))
+        for on in [true,false] {
+            CapsuleCapture.save(on,to:defaults)
+            precondition(CapsuleCapture.load(from:UserDefaults(suiteName:suite)!) == on)
+            precondition(CapsuleWatchOptions.load(from:defaults) == .off)
+        }
         precondition(SettingsTab.allCases.map(\.index) == Array(SettingsTab.allCases.indices))
         precondition(SettingsTab(rawValue:"access") == .access)
         print("Access settings, saved watch options and private launch defaults PASSED")
 
+        let permission = CapsuleSettingsModel()
+        permission.receiver = .ready
+        permission.monitoring = true
+        precondition(permission.windowAlertsPaused)
+        permission.updateAccessibility(true)
+        precondition(!permission.windowAlertsPaused && permission.monitoring)
+        permission.updateAccessibility(false)
+        precondition(permission.windowAlertsPaused && permission.monitoring && permission.receiver == .ready)
+        permission.monitoring = false
+        precondition(!permission.windowAlertsPaused)
+        precondition(AppSigning.adHoc.requirement == nil && AppSigning.invalid.requirement == nil)
+        let example = #"identifier "com.local.aiquota" and certificate leaf = H"0000000000000000000000000000000000000000""#
+        let pinned = AppUpdater.makeSafeSwapScript(currentPID:999_999,stagedPath:"/demo/from",targetPath:"/demo/to",
+            errorLogPath:"/demo/log",requiredIdentity:example)
+        precondition(pinned.contains("'-R="+example+"'") && pinned.contains("--verify --deep --strict"))
+        print("Accessibility changes preserve monitoring. Staged updates check the current certificate requirement.")
         try await checkKeychainWindowReturn()
+        checkCompactStatusMenu()
 
         // 1. Review #01: Safe swap script preserves previous app when copy fails + build.sh checks process exit timeout
         let oldApp = tmp.appendingPathComponent("AI 額度.app")

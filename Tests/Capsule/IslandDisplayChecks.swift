@@ -2,6 +2,7 @@
 // No pixels, session data, or credentials are captured.
 import AppKit
 import ScreenCaptureKit
+import SwiftUI
 
 @main struct IslandDisplayChecks {
     private static func check(_ ok:Bool, _ label:String) {
@@ -39,8 +40,8 @@ import ScreenCaptureKit
         check(panel.collectionBehavior.contains([.canJoinAllSpaces,.fullScreenAuxiliary]) && panel.styleMask.contains(.nonactivatingPanel),
               "same nonactivating panel across Spaces and fullscreen")
         p.reconcileDisplays([])
-        check(!p.remoteDesktop && p.pinnedDisplay == nil && panel.sharingType == .none &&
-              panel.level == .statusBar && panel.title.isEmpty,"removed target drops pin and sharing mode")
+        check(p.remoteDesktop && p.pinnedDisplay == nil && panel.sharingType == .readOnly &&
+              panel.level == .floating,"removed target drops the pin and preserves the explicit capture choice")
         guard let first=screens.first,let firstID=first.islandDisplayID else { print("SKIP no display"); return }
         p.pinnedDisplay=firstID
         p.remoteDesktop=true
@@ -50,6 +51,57 @@ import ScreenCaptureKit
         check(p.remoteDesktop && p.pinnedDisplay == firstID,"preference survives a hidden panel")
         let next=Presenter()
         check(!next.remoteDesktop && next.pinnedDisplay == nil,"new presenter starts without sharing")
+        if CommandLine.arguments.contains("--arrival") {
+            guard consoleUnlocked() else { print("BLOCK locked"); exit(2) }
+            // Use the actual presenter and window server. Hide test pixels and never take focus.
+            panel.alphaValue = 0
+            let done = TaskCard(.sample(.done))
+            var worst: CGFloat = 0
+            for (index,screen) in screens.enumerated() {
+                for capture in [false,true] {
+                    p.hide()
+                    p.pinnedDisplay = screen.islandDisplayID
+                    p.remoteDesktop = capture
+                    let top = Geometry.landing(screen:screen.frame,visible:screen.visibleFrame,notch:screen.safeAreaInsets.top)
+                    let target = Geometry.frame(center:screen.frame.midX,top:top,size:Geometry.capsule)
+                    p.present(done,.pill)
+                    var count = 0, maxDrift: CGFloat = 0
+                    while let view = panel.contentView as? MotionView, count < 140 {
+                        let end = panel.frame.minY + view.bounds.maxY - view.gap
+                        maxDrift = max(maxDrift,abs(end-target.maxY),abs(panel.frame.midX-target.midX))
+                        count += 1
+                        try? await Task.sleep(nanoseconds:8_000_000)
+                    }
+                    print("display",index+1,"capture",capture,"samples",count,"drift",maxDrift)
+                    worst = max(worst,maxDrift)
+                    check(count > 0 && count < 140 && panel.frame == target && panel.contentView is NSHostingView<IslandView>,
+                          "arrival completed in target frame")
+                    let ask = TaskCard(.sample(.ask))
+                    let exits:[(String,Presentation,Retraction)] = [
+                        ("done",.pill,.normal), ("cancel",.expanded,.cancel), ("submitted",.result("已提交",true),.normal)
+                    ]
+                    for (label,mode,style) in exits {
+                        if label != "done" { p.present(ask,mode,animate:false) }
+                        let original = panel.frame
+                        var closed = false
+                        p.retract(style) { closed = true }
+                        var drift:CGFloat = 0, frames = 0
+                        while let view = panel.contentView as? MotionView, frames < 160 {
+                            let y = panel.frame.minY + view.bounds.maxY - view.gap
+                            drift = max(drift,abs(original.maxY-y),abs(original.midX-panel.frame.midX))
+                            frames += 1
+                            try? await Task.sleep(nanoseconds:8_000_000)
+                        }
+                        print("exit",index+1,"capture",capture,label,"samples",frames,"drift",drift)
+                        check(frames > 0 && closed && !panel.isVisible,"retraction reached the screen edge and closed")
+                        worst = max(worst,drift)
+                    }
+                    p.hide()
+                }
+            }
+            check(worst < 1,"animation and interactive view share the same screen anchor")
+            return
+        }
         guard live else { return }
         guard consoleUnlocked() else { print("BLOCK locked"); exit(2) }
         let card=TaskCard(.sample(.ask))
@@ -62,7 +114,7 @@ import ScreenCaptureKit
         check(panel.isVisible && panel.sharingType == .none && panel.level == .statusBar,"original panel settings")
         await listed(panel,"original")
         p.remoteDesktop=true
-        check(panel.sharingType == .readOnly && panel.level == .floating && panel.title == "AIQuota Island",
+        check(panel.sharingType == .readOnly && panel.level == .floating && panel.title == "AI 額度 · 任務膠囊",
               "compatibility applies to the visible panel")
         await listed(panel,"compatible")
         for (i,screen) in screens.enumerated() {

@@ -112,6 +112,9 @@ final class HistoryReader {
         switch row {
         case .clear: clear(path,into:&out); return
         case .resolved(let id): clear(path,key:id,state:"resolved",into:&out); return
+        case .codexReply(let id,let proof):
+            clear(path,key:id,state:"codex-reply-"+proof,into:&out)
+            return
         case .done(let id):
             clear(path,state:"resolved",into:&out)
             key = id
@@ -132,8 +135,11 @@ final class HistoryReader {
         var event = IslandEvent(id:uid,provider:provider,kind:done ? .done : .notice,source:"唯讀",
                                 session:String(Wire.digest(provider.rawValue,sid).prefix(8)),questions:questions,
                                 detail:done ? "" : detail)
-        // A locally discovered UUID can only be used for navigation. No prompt or action URL.
-        if provider == .codex { event.codexThread = UUID(uuidString:sid) }
+        // The local ID never becomes an action URL or leaves this process.
+        if provider == .codex {
+            event.codexThread = UUID(uuidString:sid)
+            event.codexDesktopQuestion = !questions.isEmpty && !key.hasPrefix("sync-")
+        }
         out.append(.show(event))
     }
 

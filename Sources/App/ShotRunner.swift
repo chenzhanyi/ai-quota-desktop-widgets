@@ -277,9 +277,22 @@ enum ShotRunner {
                 },
                 size: CGSize(width: 1030, height: 810)
             )
+        } else if opts.settingsSpec == "setup" {
+            seedCapsuleSettings(state.capsuleSettings)
+            image = renderAutoSizedSwiftUIView(CapsuleSetupView(model:state.capsuleSettings,demo:true))
         } else if let setSpec = opts.settingsSpec {
-            let tab = SettingsTab(rawValue: setSpec) ?? .general
+            let base = setSpec.hasSuffix("-watching") ? String(setSpec.dropLast("-watching".count)) : setSpec
+            let tab = SettingsTab(rawValue:base) ?? .general
             if tab == .capsule || tab == .access { seedCapsuleSettings(state.capsuleSettings) }
+            if setSpec == "access-watching" || setSpec == "capsule-watching" {
+                state.capsuleSettings.monitoring = true
+                state.capsuleSettings.grokReminders = true
+                state.capsuleSettings.grokForms = true
+                state.capsuleSettings.sources = state.capsuleSettings.sources.map { source in
+                    guard source.ok else { return source }
+                    return .init(id:source.id, title:source.title, detail:L("唯讀監看中", "只读监看中", "Watching read-only"), ok:true)
+                }
+            }
             image = renderAutoSizedSwiftUIView(
                 FakeWallpaperFrame(padding: 24) {
                     SettingsView(state: state, onEnterEditMode: {}, onOpenGallery: {}, selectedTab: tab)

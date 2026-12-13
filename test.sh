@@ -84,6 +84,13 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -o "$OUT_DIR/check-regressions"
 "$OUT_DIR/check-regressions"
 
+swiftc -parse-as-library -swift-version 5 -strict-concurrency=complete -warnings-as-errors \
+  -module-cache-path "$MOD_CACHE" -target arm64-apple-macosx14.0 \
+  Sources/Models/{AppVariant,CapsuleSetupModels}.swift \
+  Sources/Services/{CapsuleSetup,CapsuleConfigPatch}.swift Tests/CapsuleSetupTests.swift \
+  -o "$OUT_DIR/check-setup"
+"$OUT_DIR/check-setup"
+
 echo "==> [6/6] 任務膠囊（介面、動畫、Grok、檔案通知、提示音與合併後執行檔端對端）..."
 # 指定 AIQUOTA_TEST_APP 可對已建置的 App 執行提示音與端對端檢查；未指定時自動找 build 內的 App。
 TEST_APP="${AIQUOTA_TEST_APP:-}"

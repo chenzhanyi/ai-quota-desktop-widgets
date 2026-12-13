@@ -14,9 +14,6 @@ final class WindowCoordinator: NSObject {
     private var cancellables: Set<AnyCancellable> = []
     private var globalEscMonitor: Any?
     private var localEscMonitor: Any?
-    /// 由 App 層注入的額外選單（任務膠囊）。保持鬆耦合，Windows 模組不依賴膠囊型別。
-    var statusMenuExtension: (() -> NSMenuItem?)?
-
     init(state: AppState) {
         self.state = state
         super.init()
@@ -93,25 +90,6 @@ final class WindowCoordinator: NSObject {
             menu.addItem(cl)
         }
 
-        if state.claudeReadySnapshot.isAvailable {
-            let cr = state.claudeReadySnapshot
-            let dot: String = {
-                switch cr.grade {
-                case .ready: return "🟢"
-                case .caution: return "🟡"
-                case .blocked: return "🔴"
-                case .unknown: return "⚪️"
-                }
-            }()
-            let crLine = NSMenuItem(
-                title: "\(dot) Claude Ready: \(cr.score) · \(cr.countryCode) (\(cr.ipCategory.shortLabel))",
-                action: #selector(menuCheckClaudeReady),
-                keyEquivalent: ""
-            )
-            crLine.target = self
-            menu.addItem(crLine)
-        }
-
         menu.addItem(.separator())
 
         let addItem = NSMenuItem(title: L("添加小工具…", "添加小组件…", "Add Widget…"), action: #selector(menuOpenGallery), keyEquivalent: "n")
@@ -129,17 +107,10 @@ final class WindowCoordinator: NSObject {
         summaryItem.target = self
         menu.addItem(summaryItem)
 
-        let dsItem = NSMenuItem(title: L("設定 DeepSeek 餘額金鑰…", "设置 DeepSeek 余额密钥…", "Configure DeepSeek Key…"), action: #selector(menuOpenDeepSeekSettings), keyEquivalent: "")
-        dsItem.target = self
-        menu.addItem(dsItem)
-
-        let trafficItem = NSMenuItem(title: L("設定流量查詢連結…", "设置流量查询链接…", "Configure Traffic Link…"), action: #selector(menuOpenTrafficSettings), keyEquivalent: "")
-        trafficItem.target = self
-        menu.addItem(trafficItem)
-
-        if let extra = statusMenuExtension?() {
-            menu.addItem(.separator())
-            menu.addItem(extra)
+        let count = state.capsuleSettings.pending.count
+        if state.settings.taskCapsuleEnabled && count > 0 {
+            let title = L("顯示待處理膠囊（\(count)）", "显示待处理胶囊（\(count)）", "Show Pending Tasks (\(count))")
+            menu.addItem(withTitle:title,action:#selector(menuShowPending),keyEquivalent:"").target = self
         }
 
         menu.addItem(.separator())
@@ -148,13 +119,16 @@ final class WindowCoordinator: NSObject {
         refreshItem.target = self
         menu.addItem(refreshItem)
 
-        let crCheckItem = NSMenuItem(title: L("立即檢測 Claude Ready 環境", "立即检测 Claude Ready 环境", "Run Claude Ready Check"), action: #selector(menuCheckClaudeReady), keyEquivalent: "")
+        let report = state.claudeReadySnapshot
+        let checkTitle = report.isAvailable
+            ? L("檢測 Claude Ready", "检测 Claude Ready", "Check Claude Ready") + " · \(report.grade.badgeLabel) \(report.score) · \(report.countryCode) (\(report.ipCategory.shortLabel))"
+            : L("立即檢測 Claude Ready 環境", "立即检测 Claude Ready 环境", "Run Claude Ready Check")
+        let crCheckItem = NSMenuItem(title:checkTitle, action:#selector(menuCheckClaudeReady), keyEquivalent:"")
         crCheckItem.target = self
         menu.addItem(crCheckItem)
 
         let accessItem = NSMenuItem(title:SettingsTab.access.label+"…", action:#selector(menuOpenAccess), keyEquivalent:"")
         accessItem.target = self
-        accessItem.image = NSImage(systemSymbolName:"lock.shield",accessibilityDescription:nil)
         menu.addItem(accessItem)
 
         let settingsItem = NSMenuItem(title: L("偏好設定與資料來源…", "偏好设置与数据来源…", "Settings & Data Sources…"), action: #selector(menuOpenSettings), keyEquivalent: ",")
@@ -178,8 +152,10 @@ final class WindowCoordinator: NSObject {
     @objc private func menuOpenGallery() { openGallery() }
     @objc private func menuToggleEditMode() { state.setEditMode(!state.isEditMode) }
     @objc private func menuOpenSummary() { openUsageSummary() }
-    @objc private func menuOpenDeepSeekSettings() { openSettings(tab: .deepseek) }
-    @objc private func menuOpenTrafficSettings() { openSettings(tab: .traffic) }
+    @objc private func menuShowPending() {
+        guard state.settings.taskCapsuleEnabled, !state.capsuleSettings.pending.isEmpty else { return }
+        state.capsuleSettings.showPending()
+    }
     @objc private func menuRefreshAll() { Task { await state.refreshAll() } }
     @objc private func menuCheckClaudeReady() { Task { await state.refreshClaudeReadyOnly(triggeredByNetworkChange: false) } }
     @objc private func menuOpenAccess() { openSettings(tab: .access) }

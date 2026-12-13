@@ -27,9 +27,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 任務膠囊共用同一個選單列圖示與生命週期；總開關關閉時不建立任何監聽。
         let capsule = CapsuleController(state: appState)
         self.capsule = capsule
-        coord.statusMenuExtension = { [weak capsule] in capsule?.menuItem }
-        capsule.openSettings = { [weak coord] in MainActor.assumeIsolated { coord?.openSettings(tab: .capsule) } }
-        if CommandLine.arguments.contains("--demo") { capsule.showDemoOnLaunch() }
         coord.startLiveDesktop()
         if CommandLine.arguments.contains("--access") { coord.openSettings(tab:.access) }
     }

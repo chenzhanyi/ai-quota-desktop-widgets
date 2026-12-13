@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import SwiftUI
 import UserNotifications
 
@@ -82,7 +81,6 @@ struct AccessSettingsTab: View {
             }.padding(.horizontal,4)
             if let error { Text(error).font(.caption).foregroundStyle(.orange) }
             systemCard
-            capsuleCard
             quotaCard
             networkCard
         }
@@ -97,9 +95,16 @@ struct AccessSettingsTab: View {
     private var systemCard: some View {
         SettingsCard(title:L("macOS 權限","macOS 权限","macOS permissions")) {
             row("accessibility",L("輔助使用","辅助功能","Accessibility"),
-                L("Grok Bot 任務、原生問卷與權限視窗提示。請在系統清單選取目前的「AI 額度」。","Grok Bot 任务、原生问卷和权限窗口提示。请在系统列表选择当前的「AI 額度」。","Grok Bot tasks, forms and native permission alerts. Select this copy of AI 額度 in System Settings.")) {
-                badge(trusted ? allowed : L("待授權","待授权","Not granted"),trusted)
-                Button(trusted ? manage : grant) { openAccessibility() }
+                L("Codex 原對話、原生問卷、Grok Bot 任務與審批視窗提醒。","Codex 原对话、原生问卷、Grok Bot 任务与审批窗口提醒。","Codex conversations, native forms, Grok Bot tasks and approval window alerts.")) {
+                badge(trusted ? allowed : L("本版未授權","本版未授权","Not granted"),trusted)
+                Button(manage) { if !state.isEphemeralShotMode { model.openAccessibilitySettings() } }
+            }
+            if model.windowAlertsPaused {
+                HStack(spacing:8) {
+                    note(L("視窗提醒暫停。本機紀錄、MCP 與 Hook 仍可運作。","窗口提醒暂停。本地记录、MCP 和 Hook 仍可工作。","Window alerts paused. Local history, MCP and hooks still work."))
+                    Spacer()
+                    Button(SettingsTab.capsule.label) { go(.capsule) }.controlSize(.small)
+                }
             }
             rule
             row("bell",L("系統通知","系统通知","Notifications"),
@@ -111,54 +116,16 @@ struct AccessSettingsTab: View {
             }
             rule
             HStack(spacing:8) {
-                note(L("若出現同名程式，可定位正在執行的版本。一般使用無需螢幕錄製或完整磁碟取用。","如有同名程序，可定位正在运行的版本。一般使用无需录屏或完全磁盘访问。","Locate the running app if there are duplicate entries. Screen Recording and Full Disk Access are not required."))
+                VStack(alignment:.leading,spacing:4) {
+                    note(signingLabel)
+                    if !trusted {
+                        note(L("已開啟仍未生效？先按「重新檢查」。若仍未授權，請在「輔助使用」移除舊項，再從 Finder 加入目前這份程式。","已开启仍未生效？先点“重新检查”。若仍未授权，请在“辅助功能”移除旧项，再从 Finder 添加当前这份程序。","Already enabled? Recheck first. If access is still missing, remove the old entry in Accessibility and add the running app from Finder."))
+                    }
+                }
                 Spacer()
                 Button(L("在 Finder 顯示","在 Finder 显示","Show in Finder")) {
                     NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                 }.controlSize(.small)
-            }
-        }
-    }
-
-    private var capsuleCard: some View {
-        SettingsCard(title:L("任務膠囊與對話","任务胶囊与对话","Task Capsule & conversations")) {
-            row("capsule",L("啟用任務膠囊","启用任务胶囊","Enable Task Capsule"),
-                L("本機接收器、問卷與任務提示。","本地接收器、问卷和任务提醒。","Local receiver, questionnaires and task alerts.")) {
-                Button(SettingsTab.capsule.label) { go(.capsule) }
-                toggle(\.taskCapsuleEnabled,SettingsTab.capsule.label)
-            }
-            if state.settings.taskCapsuleEnabled {
-                rule
-                row("waveform",L("監聽所有對話","监听所有对话","Watch all conversations"),
-                    L("Codex、Claude Code、DeepSeek Harness、Antigravity、Grok Bot。開啟後記住選擇。","Codex、Claude Code、DeepSeek Harness、Antigravity、Grok Bot。开启后记住选择。","Codex, Claude Code, DeepSeek Harness, Antigravity and Grok Bot. Your choices are saved.")) {
-                    if model.receiver != .ready {
-                        Button(L("重試接收器","重试接收器","Retry receiver")) { model.reconnect() }
-                    } else if model.monitoring && !trusted {
-                        badge(L("部分可用","部分可用","Limited"),false)
-                    }
-                    Toggle(L("監聽所有對話","监听所有对话","Watch all conversations"),isOn:Binding(get:{model.monitoring},set:{model.setMonitoring($0)}))
-                        .labelsHidden().toggleStyle(.switch).disabled(model.receiver != .ready)
-                }
-                if model.monitoring || model.grokReminders {
-                    row("bubble.left.and.bubble.right","Grok Bot",
-                        L("只在你選擇作答後核對及填寫原生表單。","只在你选择作答后核对并填写原生表单。","Native forms are verified and filled only after your action.")) {
-                        Toggle(L("提醒","提醒","Alerts"),isOn:Binding(get:{model.grokReminders},set:{model.setGrokReminders($0)}))
-                        Toggle(L("原生問卷","原生问卷","Forms"),isOn:Binding(get:{model.grokForms},set:{model.setGrokForms($0)}))
-                    }
-                }
-                rule
-                row("arrow.left.arrow.right","MCP · Hook",
-                    L("直接回覆需由工具或 Hook 接入。Codex 的 Hook 需在客戶端自行檢閱並信任。","直接回复需由工具或 Hook 接入。Codex 的 Hook 需在客户端自行审阅并信任。","Direct replies need a tool or hook. Review and trust Codex hooks in the client.")) {
-                    Button(L("使用說明","使用说明","Guide")) { model.openGuide() }
-                    Button(L("產生設定…","生成配置…","Create snippets…")) { model.generateConfig() }
-                }
-                if let message = model.configMessage { note(message) }
-                rule
-                row("display",L("遠端桌面擷取","远程桌面捕获","Remote desktop capture"),
-                    L("允許分享畫面看見膠囊和草稿。只限本次啟動。","允许屏幕共享看到胶囊和草稿。仅限本次启动。","Allow screen sharing to show the capsule and drafts for this launch only.")) {
-                    Toggle(L("允許擷取","允许捕获","Allow capture"),isOn:Binding(get:{model.remoteCapture},set:{model.setRemoteCapture($0)}))
-                        .labelsHidden().toggleStyle(.switch)
-                }
             }
         }
     }
@@ -189,7 +156,7 @@ struct AccessSettingsTab: View {
             row("key","Claude Code",
                 L("自動模式優先讀取 Desktop。手動查詢會使用 Claude Code 鑰匙圈項目。","自动模式优先读取 Desktop。手动查询会使用 Claude Code 钥匙串项目。","Auto prefers Desktop data. A manual check uses the Claude Code Keychain item.")) {
                 badge(claudeStatus,claudeStatus == verified ? true : nil)
-                Button(L("授權並查詢","授权并查询","Authorize & check")) { checkAccount(.claude) }
+                Button(checkLabel(claudeStatus)) { checkAccounts(.claude) }
                     .disabled(!state.usesClaudeCode || !state.isClaudeDesktopRunning || state.claudeRetryAt != nil || state.isRefreshingClaudeQuota || checkingAccount)
             }
             if state.usesClaudeCode, let notice = state.claudeSyncNotice { note(notice) }
@@ -199,11 +166,20 @@ struct AccessSettingsTab: View {
                 badge(deepSeekStatus,deepSeekStatus == verified ? true : nil)
                 Button(L("管理金鑰","管理密钥","Manage key")) { go(.deepseek) }
                 if state.settings.activeDeepSeekAccount != nil {
-                    Button(L("授權並查詢","授权并查询","Authorize & check")) { checkAccount(.deepseek) }
+                    Button(checkLabel(deepSeekStatus)) { checkAccounts(.deepseek) }
                         .disabled(checkingAccount || state.isRefreshingDeepSeek)
                 }
             }
-            note(L("macOS 詢問時，確認程式與項目後可選「永遠允許」。各鑰匙圈項目分別授權。背景刷新不彈窗。","macOS 询问时，确认程序和项目后可选「始终允许」。各钥匙串项目分别授权。后台刷新不弹窗。","When prompted, verify the app and item before choosing Always Allow. Each item has its own grant. Background refresh stays silent."))
+            HStack(spacing:12) {
+                note(L("先沿用鑰匙圈授權，背景不彈窗。若 macOS 詢問，請核對程式與項目。要保留授權，請為每項選「永遠允許」。","优先沿用钥匙串授权，后台不弹窗。若 macOS 询问，请核对程序和项目。要保留授权，请为每项选「始终允许」。","Checks use existing access first. Background checks stay silent. To remember access, verify the app and choose Always Allow for each item when macOS asks."))
+                Spacer(minLength:0)
+                if state.usesClaudeCode && state.settings.activeDeepSeekAccount != nil {
+                    Button(L("一起檢查兩項","一起检查两项","Check both")) { checkAccounts(.claude,.deepseek) }
+                        .disabled(!state.isClaudeDesktopRunning || state.claudeRetryAt != nil || checkingAccount ||
+                                  state.isRefreshingClaudeQuota || state.isRefreshingDeepSeek)
+                        .controlSize(.small)
+                }
+            }
             rule
             row("person.crop.circle","Codex · Antigravity",
                 L("Codex 使用原程式登入。Antigravity 需先在終端機執行 agy 登入。","Codex 使用原程序登录。Antigravity 需先在终端执行 agy 登录。","Sign in to Codex in its app and to Antigravity with agy in Terminal.")) {
@@ -262,19 +238,33 @@ struct AccessSettingsTab: View {
         if !snapshot.items.isEmpty && !snapshot.isStale { return verified }
         return snapshot.statusMessage == nil ? unchecked : retry
     }
-    private func checkAccount(_ provider: ProviderKind) {
+    private func checkLabel(_ status:String) -> String {
+        if status == verified { return L("重新查詢","重新查询","Refresh") }
+        return L("檢查並查詢","检查并查询","Check access")
+    }
+
+    private func checkAccounts(_ providers: ProviderKind...) {
         guard !checkingAccount, !state.isEphemeralShotMode else { return }
         checkingAccount = true
-        windowReturn?.cancel()
-        let focus = (hostWindow ?? NSApp.keyWindow).map { AccessWindowReturn(window:$0) }
-        windowReturn = focus
+        let selected = state.settings.activeDeepSeekAccount?.id
+        let window = hostWindow ?? NSApp.keyWindow
         Task {
             defer { checkingAccount = false }
-            await QuotaKeychain.$didFinishInteraction.withValue({ [weak focus] in
-                // Let the password panel finish yielding activation. Do not wait for the network.
-                DispatchQueue.main.asyncAfter(deadline:.now()+0.12) { focus?.resume() }
-            }) {
-                await state.refreshWidget(for:provider)
+            for (index,provider) in providers.enumerated() {
+                // A tab change, close, or account switch cancels the second request.
+                if index > 0 {
+                    guard windowReturn != nil, window?.isVisible == true,
+                          window?.isMiniaturized == false, !NSApp.isHidden else { break }
+                }
+                if provider == .deepseek && (selected == nil || state.settings.activeDeepSeekAccount?.id != selected) { break }
+                windowReturn?.cancel()
+                let focus = window.map { AccessWindowReturn(window:$0) }
+                windowReturn = focus
+                await QuotaKeychain.$didFinishInteraction.withValue({ [weak focus] in
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.12) { focus?.resume() }
+                }) {
+                    await state.refreshWidget(for:provider)
+                }
             }
         }
     }
@@ -283,10 +273,15 @@ struct AccessSettingsTab: View {
         model.refresh()
         notifications = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
-    private func openAccessibility() {
-        guard !state.isEphemeralShotMode else { return }
-        if !AXIsProcessTrusted() { model.requestAccessibility() }
-        openPane("com.apple.preference.security?Privacy_Accessibility")
+    private var signingLabel: String {
+        let version = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+        let kind: String
+        switch AppSigning.running {
+        case .adHoc: kind = L("臨時簽章，重新建置後可能需要再次授權。","临时签名，重新构建后可能需要再次授权。","Ad-hoc signature. Rebuilding may require new permissions.")
+        case .certificate: kind = L("憑證簽章 · 更新時核對程式身分","证书签名 · 更新时核对程序身份","Certificate signature · Identity checked on update")
+        case .invalid: kind = L("無法核對程式簽章","无法核对程序签名","Cannot verify signing identity")
+        }
+        return "\(Bundle.main.bundleURL.lastPathComponent) \(version)  ·  \(kind)"
     }
     private func requestNotifications() async {
         guard !requesting, !state.isEphemeralShotMode, Bundle.main.bundleURL.pathExtension == "app" else { return }

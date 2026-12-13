@@ -17,7 +17,6 @@ struct CapsuleSettingsTab: View {
                 remoteCard
                 soundCard
                 pendingCard
-                toolsCard
             }
             privacyCard
         }
@@ -41,11 +40,6 @@ struct CapsuleSettingsTab: View {
                     }
                 )
             )
-            Button {
-                state.requestedSettingsTab = .access
-            } label: {
-                Label(L("開啟授權中心", "打开授权中心", "Open Access Settings"),systemImage:"lock.shield")
-            }.controlSize(.small)
             if enabled {
                 Divider().background(HUDTheme.subtleDivider)
                 HStack(spacing: 8) {
@@ -68,6 +62,16 @@ struct CapsuleSettingsTab: View {
                     caption(L("接收器自檢：", "接收器自检：", "Self-check: ") + check)
                 }
                 caption(L("本機通道：", "本地通道：", "Local channel: ") + model.channelPath)
+                Divider().background(HUDTheme.subtleDivider)
+                HStack(spacing: 8) {
+                    CapsuleSetupButton(model:model,demo:state.isEphemeralShotMode).controlSize(.small)
+                    Button(L("匯出手動範本…", "导出手动模板…", "Export templates…")) { model.generateConfig() }
+                        .controlSize(.small)
+                    Button(L("使用說明", "使用说明", "Guide")) { model.openGuide() }
+                        .controlSize(.small)
+                    Spacer()
+                }
+                caption(model.configMessage ?? L("接入助手可安裝或復原 MCP 與 Hook。Codex 的 Hook 需在客戶端檢閱並信任。", "接入助手可安装或还原 MCP 与 Hook。Codex 的 Hook 需在客户端审阅并信任。", "Connect apps installs or removes MCP and hooks. Review and trust Codex hooks in the client."))
             }
         }
     }
@@ -80,7 +84,15 @@ struct CapsuleSettingsTab: View {
                 isOn: Binding(get: { model.monitoring }, set: { model.setMonitoring($0) })
             )
             .disabled(model.receiver != .ready)
-            caption(L("綠點表示正在監看本機紀錄。Grok 和原生視窗提示需要輔助使用。未提供回寫通道的項目可從膠囊回原程式處理。", "绿点表示正在监看本地记录。Grok 和原生窗口提示需要辅助功能。未提供回写通道的项目可从胶囊回原程序处理。", "Green means local history watching is active. Grok and native window alerts need Accessibility. For events without a reply channel, open the app from the capsule."))
+            if model.windowAlertsPaused || (model.grokReminders && !model.accessibilityGranted) {
+                HStack(spacing:8) {
+                    Image(systemName:"lock.shield").foregroundColor(.orange)
+                    caption(L("視窗提醒暫停。Codex 原對話與問卷、Grok Bot 和審批視窗需要輔助使用。", "窗口提醒暂停。Codex 原对话与问卷、Grok Bot 和审批窗口需要辅助功能。", "Window alerts paused. Codex chats and forms, Grok Bot and approval alerts need Accessibility."))
+                    Spacer()
+                    Button(SettingsTab.access.label) { state.requestedSettingsTab = .access }.controlSize(.small)
+                }
+            }
+            caption(L("綠點表示正在監看本機紀錄。無法直接回覆的事件可回原程式處理。", "绿点表示正在监看本地记录。无法直接回复的事件可回原程序处理。", "Green means local history is monitored. Open the original app for events without a reply channel."))
             if !model.sources.isEmpty {
                 Divider().background(HUDTheme.subtleDivider)
                 VStack(alignment: .leading, spacing: 6) {
@@ -114,19 +126,17 @@ struct CapsuleSettingsTab: View {
                 L("只在你點選後讀取當前問卷或開啟 Grok 聊天窗。提交前逐步核對，不操作權限。", "只在你点选后读取当前问卷或打开 Grok 聊天窗。提交前逐步核对，不操作权限。", "Only reads the current form or opens Grok after you click. Every step is checked before submitting; permissions are never touched."),
                 isOn: Binding(get: { model.grokForms }, set: { model.setGrokForms($0) })
             )
-            caption(
-                L("輔助使用：", "辅助功能：", "Accessibility: ")
-                + (model.accessibilityGranted ? L("已授權", "已授权", "granted") : L("未授權，請到授權中心", "未授权，请前往授权中心", "not granted · open Access"))
-                + (model.grokReminders && !model.grokStatus.isEmpty ? " · " + model.grokStatus : "")
-            )
+            if model.grokReminders && model.accessibilityGranted && !model.grokStatus.isEmpty {
+                caption(model.grokStatus)
+            }
         }
     }
 
     private var remoteCard: some View {
-        SettingsCard(title: L("遠端桌面", "远程桌面", "Remote Desktop")) {
+        SettingsCard(title: L("截圖與遠端桌面", "截图与远程桌面", "Screenshots & remote desktop")) {
             row(
                 L("允許擷取膠囊與問卷", "允许截取胶囊与问卷", "Allow capturing the capsule and questions"),
-                L("膠囊預設不被螢幕分享與錄影看見。透過遠端桌面使用時才開啟，只限本次啟動。其他分享或錄影程式也可能看見問題與草稿。", "胶囊默认不被屏幕共享与录屏看见。通过远程桌面使用时才开启，只限本次启动。其他共享或录屏程序也可能看见问题与草稿。", "By default the capsule is hidden from screen sharing and recording. Turn this on only for remote desktop; it lasts for this launch. Other sharing or recording apps may also see questions and drafts."),
+                L("預設關閉。開啟後，截圖、錄影與畫面分享可能看見膠囊、問卷和草稿。重新啟動會保留選擇。", "默认关闭。开启后，截图、录屏和屏幕共享可能看到胶囊、问卷和草稿。重启会保留选择。", "Off by default. Screenshots, screen recording and sharing may include the capsule, questions and drafts. This choice persists across launches."),
                 isOn: Binding(get: { model.remoteCapture }, set: { model.setRemoteCapture($0) })
             )
             HStack(spacing: 10) {
@@ -191,7 +201,7 @@ struct CapsuleSettingsTab: View {
     }
 
     private var pendingCard: some View {
-        SettingsCard(title: L("待處理", "待处理", "Pending")) {
+        SettingsCard(title: L("待處理與示範", "待处理与示范", "Pending & demos")) {
             if model.pending.isEmpty {
                 caption(L("目前沒有待處理項目。", "目前没有待处理项目。", "Nothing is waiting."))
             } else {
@@ -207,20 +217,6 @@ struct CapsuleSettingsTab: View {
                     }
                 }
             }
-        }
-    }
-
-    private var toolsCard: some View {
-        SettingsCard(title: L("接入與示範", "接入与示范", "Setup & Demos")) {
-            HStack(spacing: 8) {
-                Button(L("產生接入設定片段…", "生成接入配置片段…", "Generate Setup Snippets…")) { model.generateConfig() }
-                    .controlSize(.small)
-                Button(L("使用說明", "使用说明", "Guide")) { model.openGuide() }
-                    .controlSize(.small)
-                Spacer()
-            }
-            caption(L("Claude 可用問卷 Hook。Claude 和 Codex 可用審批 Hook 拒絕本次操作。Codex 需先由你檢閱並信任 Hook。其他工具可用 aq_ask 發起可提交的問卷。", "Claude 可用问卷 Hook。Claude 和 Codex 可用审批 Hook 拒绝本次操作。Codex 需先由你审阅并信任 Hook。其他工具可用 aq_ask 发起可提交的问卷。", "Claude supports questionnaire hooks. Claude and Codex can deny a request via hooks. Review and trust hooks in Codex first. Compatible tools can request answers with aq_ask."))
-            caption(model.configMessage ?? L("依目前安裝路徑產生九份 MCP／Hook 範本並唯讀檢查舊路徑，不會修改任何客戶端設定。", "依当前安装路径生成九份 MCP／Hook 模板并只读检查旧路径，不会修改任何客户端设置。", "Writes nine MCP/Hook templates for the current install path and checks old paths read-only. No client settings are changed."))
             Divider().background(HUDTheme.subtleDivider)
             HStack(spacing: 6) {
                 Text(L("示範", "示范", "Demo"))
@@ -238,9 +234,9 @@ struct CapsuleSettingsTab: View {
     private var privacyCard: some View {
         SettingsCard(title: L("隱私與安全", "隐私与安全", "Privacy & Safety")) {
             VStack(alignment: .leading, spacing: 6) {
-                SettingsBullet(text: L("可提交的問卷只來自本機 aq_ask、相容 Hook 或 Grok 原生表單；一般權限只能單次拒絕或回原程式，不會自動核准。", "可提交的问卷只来自本地 aq_ask、兼容 Hook 或 Grok 原生表单；一般权限只能单次拒绝或回原程序，不会自动批准。", "Submittable questions only come from local aq_ask, compatible Hooks or Grok native forms. Permissions can only be denied once or handed back — never auto-approved."))
-                SettingsBullet(text: L("Antigravity 只分析私有暫存副本；不修改原生客戶端資料庫。", "Antigravity 只分析私有临时副本；不修改原生客户端数据库。", "Antigravity is analysed from a private temporary copy; native client databases are never modified."))
-                SettingsBullet(text: L("不使用官方 Remote Control 或雲端硬碟，不讀取憑據，不上傳對話；通道限本機同一使用者。", "不使用官方 Remote Control 或云端硬盘，不读取凭据，不上传对话；通道限本地同一用户。", "No vendor Remote Control or cloud drive, no credentials, no uploads; the channel is local to your user account."))
+                SettingsBullet(text: L("可透過 aq_ask、相容 Hook、Codex 桌面問卷或 Grok 原生問卷提交答案。審批僅能單次拒絕或回原程式處理。", "可通过 aq_ask、兼容 Hook、Codex 桌面问卷或 Grok 原生问卷提交答案。审批仅能单次拒绝或回原程序处理。", "Reply with aq_ask, compatible hooks, Codex desktop forms or Grok native forms. Deny once or review in the original app."))
+                SettingsBullet(text: L("Antigravity 只分析私有暫存副本，不修改原生客戶端資料庫。", "Antigravity 只分析私有临时副本，不修改原生客户端数据库。", "Antigravity uses a private temporary copy. The capsule never modifies client databases."))
+                SettingsBullet(text: L("膠囊只在本機同一使用者間傳遞資料，不使用官方 Remote Control 或雲端硬碟，不讀取憑據或上傳對話。", "胶囊仅在本机同一用户间传递数据，不使用官方 Remote Control 或云端硬盘，不读取凭据或上传对话。", "The capsule is local to your user account. No vendor Remote Control, cloud drive, credential access or conversation uploads."))
             }
         }
     }

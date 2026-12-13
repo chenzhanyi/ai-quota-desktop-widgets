@@ -44,7 +44,11 @@ compile capsule-motion -O $C/Capsule{Model,Protocol,GrokTasks,Motion,Panel,Views
 
 echo "  -> 顯示器：跟隨滑鼠、固定螢幕、遠端桌面擷取設定"
 compile capsule-display $C/Capsule{Model,Protocol,GrokTasks,Motion,Panel,Views}.swift Tests/Capsule/IslandDisplayChecks.swift
-"$OUT_DIR/capsule-display"
+if [[ "${AIQUOTA_TEST_ARRIVAL:-0}" == 1 ]]; then
+  "$OUT_DIR/capsule-display" --arrival
+else
+  "$OUT_DIR/capsule-display"
+fi
 
 echo "  -> Grok Bot 任務、原生問卷步驟"
 compile capsule-grok $C/Capsule{Model,Protocol,GrokTasks,Grok,Motion,Panel,Views}.swift Tests/Capsule/IslandGrokChecks.swift
@@ -62,7 +66,7 @@ if [[ -n "$APP_PATH" ]]; then
   "$OUT_DIR/capsule-sound" "$APP_PATH"
 
   echo "  -> 合併後執行檔端對端：接收器、Hook、MCP、拒絕、過期、重放、鎖"
-  compile capsule-e2e -D ISLAND_TESTING $C/Capsule{Model,Protocol,Records,Tail,Transport,Connect,History,Receiver,Config}.swift \
+  compile capsule-e2e -D ISLAND_TESTING $C/Capsule{Model,Protocol,Records,Tail,Transport,Connect,History,Receiver,Config,Motion,Panel,Views,GrokTasks,CodexForm}.swift \
     Tests/Capsule/CapsuleEndToEnd.swift "$ZSTD_LIB"
   "$OUT_DIR/capsule-e2e" "$APP_PATH/Contents/MacOS/AIQuota"
 fi
