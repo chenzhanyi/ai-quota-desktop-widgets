@@ -87,9 +87,21 @@ struct IslandEvent: Codable {
     var codexThread: UUID? = nil
     var codexDesktopQuestion = false
     var codexForm: Bool { provider == .codex && codexThread != nil && codexDesktopQuestion && kind == .ask }
+    /// Set only by the local history watcher: a DeepSeek `ask_user_question` call id or an Antigravity step.
+    var formKey: String? = nil
+    var clientForm: Bool { [.deepseek,.antigravity].contains(provider) && formKey != nil && kind == .ask && source == "原生問卷" }
+    /// A native client form answered through Accessibility rather than a reply channel.
+    var nativeForm: Bool { codexForm || clientForm }
     // Only a local Codex Desktop callback can be promoted. Synchronous CLI requests
     // and every socket-delivered question retain their original reply channel.
     func forDisplay(hasAccess:Bool) -> Self {
+        if hasAccess, [.deepseek,.antigravity].contains(provider), source == "唯讀", kind == .notice,
+           let key = formKey, NativeAnswer.validCall(key), !questions.isEmpty {
+                        var event = Self(id:id,provider:provider,kind:.ask,source:"原生問卷",session:session,questions:questions,
+                             detail:"提交前會核對 \(provider.title) 原問卷的每一題。也可開啟 \(provider.title) 作答。",expires:expires)
+            event.formKey = key
+            return event
+        }
         guard hasAccess, provider == .codex, source == "唯讀", kind == .notice,
               let thread = codexThread, codexDesktopQuestion, !questions.isEmpty,
               questions.allSatisfy({ $0.mode == "single" || $0.mode == "text" }) else { return self }
@@ -167,7 +179,7 @@ final class TaskCard: ObservableObject {
     }
     var answered: Int { drafts.indices.filter { drafts[$0].valid(event.questions[$0]) }.count }
     func submission(_ action: String) -> [String:Any]? {
-        guard !busy, !event.expired, event.isInteractive, event.grokRoute == nil, !event.codexForm else { return nil }
+        guard !busy, !event.expired, event.isInteractive, event.grokRoute == nil, !event.nativeForm else { return nil }
         var payload: [String:Any] = ["id":event.id,"action":action]
         switch action {
         case "answers":
@@ -253,5 +265,60 @@ final class Inbox {
         let n = cards.filter { $0.event.kind != .done }.count
         for c in cards where c.count != n { c.count = n }
         didChange()
+    }
+}
+
+/// One capsule answer mapped to a native client questionnaire (DeepSeek Harness, Antigravity).
+struct NativeAnswer {
+    struct Invalid: Error {}
+    let question: Question
+    let options: [Int]
+    let custom: String?
+
+    init(_ q:Question,_ draft:Draft) throws {
+        guard draft.valid(q) else { throw Invalid() }
+        question = q
+        options = draft.selected.sorted()
+        guard options.allSatisfy(q.options.indices.contains) else { throw Invalid() }
+        let other = q.mode == "text" || draft.custom
+        custom = other ? draft.clean : nil
+        if q.mode == "single", options.count + (custom == nil ? 0 : 1) != 1 { throw Invalid() }
+        if q.mode == "text", !options.isEmpty || custom == nil { throw Invalid() }
+    }
+
+    /// DeepSeek strips a trailing "(Recommended)" / "（推荐）" before it renders a label.
+    static func deepseekLabel(_ label:String) -> String {
+        let pattern = #"\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$"#
+        guard let regex = try? NSRegularExpression(pattern:pattern,options:[.caseInsensitive]) else { return label }
+        return regex.stringByReplacingMatches(in:label,range:NSRange(label.startIndex...,in:label),withTemplate:"")
+    }
+
+    /// Antigravity prefixes each option's accessible name with its 1-based number.
+    static func antigravityLabel(_ name:String,_ index:Int) -> String? {
+        let prefix = "\(index+1) "
+        return name.hasPrefix(prefix) ? String(name.dropFirst(prefix.count)) : nil
+    }
+
+    static func validCall(_ call:String) -> Bool {
+        !call.isEmpty && call.utf8.count <= 128 &&
+            call.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "-_:.".unicodeScalars.contains($0) }
+    }
+
+    /// "2 / 3" or "2/3" → (1, 3).
+    static func progress(_ text:String) -> (Int,Int)? {
+        let parts = text.split(separator:"/").map { $0.trimmingCharacters(in:.whitespaces) }
+        guard parts.count == 2, let n = Int(parts[0]), let total = Int(parts[1]),
+              (1...12).contains(total), (1...total).contains(n) else { return nil }
+        return (n-1,total)
+    }
+
+    static let skipLabels: Set<String> = ["Skip","跳过","跳過"]
+    static func isPrimary(_ name:String) -> Bool {
+        let n = name.trimmingCharacters(in:.whitespaces)
+        return ["Next","下一题","下一題","Submit","提交","Continue","Done","Send","繼續","继续","完成","送出"]
+            .contains { label in
+                // Allow a trailing key hint such as "↵", never more words.
+                n.hasPrefix(label) && !n.dropFirst(label.count).contains(where:{ $0.isLetter || $0.isNumber })
+            }
     }
 }

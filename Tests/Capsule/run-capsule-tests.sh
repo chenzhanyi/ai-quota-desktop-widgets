@@ -66,7 +66,7 @@ if [[ -n "$APP_PATH" ]]; then
   "$OUT_DIR/capsule-sound" "$APP_PATH"
 
   echo "  -> 合併後執行檔端對端：接收器、Hook、MCP、拒絕、過期、重放、鎖"
-  compile capsule-e2e -D ISLAND_TESTING $C/Capsule{Model,Protocol,Records,Tail,Transport,Connect,History,Receiver,Config,Motion,Panel,Views,GrokTasks,CodexForm}.swift \
+  compile capsule-e2e -D ISLAND_TESTING $C/Capsule{Model,Protocol,Records,Tail,Transport,Connect,History,Receiver,Config,Motion,Panel,Views,GrokTasks,CodexForm,NativeForm}.swift \
     Tests/Capsule/CapsuleEndToEnd.swift "$ZSTD_LIB"
   "$OUT_DIR/capsule-e2e" "$APP_PATH/Contents/MacOS/AIQuota"
 fi

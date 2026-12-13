@@ -154,7 +154,7 @@ struct IslandView: View {
                     Text("\(card.count) 項").font(.caption).foregroundStyle(secondary)
                     TinyButton(name:"arrow.right",label:"下一項",run:{action(.next)})
                 }
-                if native || e.codexForm { TinyButton(name:"xmark",label:"移除這份提醒",run:{action(.dismiss(.normal))}) }
+                if native || e.nativeForm { TinyButton(name:"xmark",label:"移除這份提醒",run:{action(.dismiss(.normal))}) }
                 TinyButton(name:"chevron.up",label:"收回膠囊，保留作答",run:{action(.fold)})
             }.disabled(card.busy)
             if let recent = card.recent {
@@ -199,7 +199,7 @@ struct IslandView: View {
             }
             divider.frame(height:1)
             HStack(spacing:10) {
-                if native || e.codexForm {
+                if native || e.nativeForm {
                     Button { action(.handoff) } label: {
                         Label(grokNotice ? "原生對話" : "回原對話",systemImage:grokNotice ? "macwindow.badge.plus" : "arrow.up.forward.app")
                             .font(.system(size:14,weight:.medium)).frame(minWidth:113,minHeight:39)
@@ -250,6 +250,7 @@ struct IslandView: View {
         }
         if e.source == "原生視窗" { return "開啟原生視窗" }
         if e.codexForm { return "提交至 Codex" }
+        if e.clientForm { return "提交至 "+e.provider.title }
         if e.kind == .notice { return e.codexThread != nil ? "開啟 Codex 原對話" : "開啟 "+e.provider.title+" 處理" }
         if e.kind == .approval { return "拒絕本次操作" }
         return card.drafts.count > 1 ? "提交全部回答" : "提交回答"

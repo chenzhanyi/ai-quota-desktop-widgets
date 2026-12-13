@@ -47,8 +47,8 @@ final class CapsuleController: NSObject {
         service.message = { [weak self] delivery in
             switch delivery {
             case .show(let event):
-                let localForm = event.codexDesktopQuestion && self?.desktopAccess == true && AXIsProcessTrusted()
-                if localForm, self?.codexAction?.receipt != nil,
+                let localForm = (event.codexDesktopQuestion || event.formKey != nil) && self?.desktopAccess == true && AXIsProcessTrusted()
+                if localForm, event.codexDesktopQuestion, self?.codexAction?.receipt != nil,
                    self?.inbox.first?.event.codexThread == event.codexThread { self?.codexAction?.token.cancel() }
                 self?.add(event.forDisplay(hasAccess:localForm))
             case .close(let id,let state): self?.complete(id,state)
@@ -482,7 +482,7 @@ final class CapsuleController: NSObject {
     }
     private func add(_ e:IslandEvent) {
         guard active, awake, consoleUnlocked(), e.acceptable else {
-            if e.isInteractive && !e.demo && e.grokRoute == nil && !e.codexForm { service.send(["id":e.id,"action":"defer"]) }
+            if e.isInteractive && !e.demo && e.grokRoute == nil && !e.nativeForm { service.send(["id":e.id,"action":"defer"]) }
             return
         }
         let old = inbox.first
@@ -490,7 +490,7 @@ final class CapsuleController: NSObject {
             inbox.remove(id)
         }
         guard inbox.add(e) else {
-            if e.isInteractive && !e.demo && e.grokRoute == nil && !e.codexForm { service.send(["id":e.id,"action":"defer"]) }
+            if e.isInteractive && !e.demo && e.grokRoute == nil && !e.nativeForm { service.send(["id":e.id,"action":"defer"]) }
             return
         }
         sounds.arrived(e)
@@ -515,15 +515,16 @@ final class CapsuleController: NSObject {
         case .fold: mode = .pill
         case .next: inbox.next(); showNext(); return
         case .dismiss(let style):
-            if card.event.demo || !card.event.isInteractive || card.event.grokRoute != nil || card.event.codexForm { dismiss(style) }
+            if card.event.demo || !card.event.isInteractive || card.event.grokRoute != nil || card.event.nativeForm { dismiss(style) }
             return
         case .handoff:
             if card.event.codexThread != nil { runCodex(card,submit:false); return }
             if card.event.grokRoute != nil { runGrok(card,open:true); return }
-            if card.event.kind == .notice || card.event.kind == .done { openOriginal(card); return }
+            if card.event.kind == .notice || card.event.kind == .done || card.event.clientForm { openOriginal(card); return }
             send("defer",card); return
         case .submit:
             if card.event.codexForm { runCodex(card,submit:true); return }
+            if card.event.clientForm { runClientForm(card); return }
             if card.event.grokRoute != nil { runGrok(card,open:false) }
             else { send("answers",card) }
             return
@@ -592,6 +593,51 @@ final class CapsuleController: NSObject {
                     card.busy = false
                     card.handoffFailed = true
                     if event.kind == .done { self.deadline = Date(timeIntervalSinceNow:2.5) }
+                    self.syncPending()
+                }
+            }
+        }
+    }
+
+    /// Same single native-form slot as Codex: one write flow at a time, never retried.
+    private func runClientForm(_ card:TaskCard) {
+        let event = card.event
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier:event.provider.bundleID)
+        guard desktopAccess, monitoring, online, event.clientForm, let call = event.formKey,
+              codexAction == nil, AXIsProcessTrusted(), !event.expired, apps.count == 1, let app = apps.first,
+              card.drafts.count == event.questions.count,
+              inbox.cards.filter({ $0.event.provider == event.provider && $0.event.formKey == call }).count == 1,
+              let answers = try? zip(event.questions,card.drafts).map(NativeAnswer.init) else {
+            card.handoffFailed = true; return
+        }
+        let token = Progress(totalUnitCount:1)
+        codexAction = (event.id,token,nil)
+        card.busy = true
+        card.handoffFailed = false
+        deadline = nil
+        let form = NativeForm(app:app,provider:event.provider,key:call,token:token)
+        codexQueue.async { [weak self] in
+            let result = Result<Void,Error> {
+                try form.focus()
+                try form.verify(answers.map(\.question))
+                try form.apply(answers)
+            }
+            DispatchQueue.main.async { [weak self,weak card] in
+                guard let self, let card, self.codexAction?.token === token else { return }
+                guard self.inbox.first === card, self.active, self.awake, consoleUnlocked() else {
+                    self.complete(event.id,"uncertain"); return
+                }
+                switch result {
+                case .success:
+                    // The tool result in the session log closes the card. A click is not a receipt.
+                    DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
+                        if self?.codexAction?.token === token { self?.complete(event.id,"uncertain") }
+                    }
+                case .failure where form.changed: self.complete(event.id,"uncertain")
+                case .failure:
+                    self.codexAction = nil
+                    card.busy = false
+                    card.handoffFailed = true
                     self.syncPending()
                 }
             }

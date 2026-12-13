@@ -430,6 +430,38 @@ private final class Child {
         check(CodexAnswer.validPage("1 of 2",0,2) && CodexAnswer.validPage(nil,0,1) &&
               !CodexAnswer.validPage("2 of 2",0,2) && !CodexAnswer.validPage(nil,0,2) &&
               !CodexAnswer.validPage("1 of 3",0,2), "原生問卷題號和總題數須一致")
+        // DeepSeek Harness and Antigravity native question cards.
+        let single = Question(id:"a",header:"",question:"Lang?",mode:"single",
+                              options:[Choice(label:"繁體中文 (Recommended)"),Choice(label:"English")],allowOther:true)
+        let multi = Question(id:"b",header:"",question:"Parts?",mode:"multiple",
+                             options:["摘要","圖表","附錄"].map { Choice(label:$0) },allowOther:true)
+        let free = Question(id:"c",header:"",question:"Note?",mode:"text",options:[],allowOther:true)
+        check((try? NativeAnswer(single,Draft(selected:[1])))?.options == [1] &&
+              (try? NativeAnswer(single,Draft(selected:[0,1]))) == nil &&
+              (try? NativeAnswer(multi,Draft(selected:[2,0])))?.options == [0,2] &&
+              (try? NativeAnswer(free,Draft(text:" AQ ")))?.custom == "AQ" &&
+              (try? NativeAnswer(free,Draft())) == nil,"原生問卷答案逐題驗證，單選只能一項")
+        check(NativeAnswer.deepseekLabel("繁體中文 (Recommended)") == "繁體中文" &&
+              NativeAnswer.deepseekLabel("繁體中文（推荐）") == "繁體中文" &&
+              NativeAnswer.deepseekLabel("繁體中文（推薦）") == "繁體中文（推薦）","DeepSeek 推薦標記與畫面一致")
+        check(NativeAnswer.antigravityLabel("2 English",1) == "English" &&
+              NativeAnswer.antigravityLabel("2 English",0) == nil,"Antigravity 選項編號須對應位置")
+        check(NativeAnswer.progress("2 / 3")! == (1,3) && NativeAnswer.progress("1/1")! == (0,1) &&
+              NativeAnswer.progress("4 / 3") == nil && NativeAnswer.progress("0/2") == nil &&
+              NativeAnswer.progress("1 of 2") == nil,"原生問卷頁碼解析")
+        check(NativeForm.deepseekCard("question-question:a374fb:5-2")! == ("question:a374fb:5",2) &&
+              NativeForm.deepseekCard("question-plan:a:1-0") == nil &&
+              NativeForm.deepseekCard("question-question:a:1-12") == nil,"只接受 DeepSeek 問題卡，不接受計畫審核")
+        check(NativeAnswer.isPrimary("Continue ↵") && NativeAnswer.isPrimary("Next") && NativeAnswer.isPrimary("提交") &&
+              !NativeAnswer.isPrimary("Next question") && !NativeAnswer.isPrimary("Skip") &&
+              !NativeAnswer.isPrimary("Approve"),"主要按鈕只接受下一題或提交")
+        var ds = IslandEvent(id:"d1",provider:.deepseek,kind:.notice,source:"唯讀",session:"s",questions:[single])
+        ds.formKey = "call_00_x"
+        let dsCard = ds.forDisplay(hasAccess:true)
+        check(dsCard.clientForm && dsCard.kind == .ask && ds.forDisplay(hasAccess:false).kind == .notice &&
+              !(try! JSONDecoder().decode(IslandEvent.self,from:JSONEncoder().encode(dsCard))).clientForm,
+              "DeepSeek 原生問卷需輔助使用，且不能從外部資料建立")
+        check(TaskCard(dsCard).submission("answers") == nil,"原生問卷不走 MCP 回覆通道")
         append(codex,line(["type":"event_msg","payload":["type":"turn_aborted"]]))
         _ = reader.poll()
         let approval = line(["type":"approval/asked","data":["id":"id1","toolName":"local","reason":"test-secret"]])

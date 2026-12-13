@@ -140,6 +140,7 @@ final class HistoryReader {
             event.codexThread = UUID(uuidString:sid)
             event.codexDesktopQuestion = !questions.isEmpty && !key.hasPrefix("sync-")
         }
+        if [.deepseek,.antigravity].contains(provider), !done, !questions.isEmpty, NativeAnswer.validCall(key) { event.formKey = key }
         out.append(.show(event))
     }
 
@@ -155,7 +156,10 @@ final class HistoryReader {
         let first = !started || replaced
         if replaced { clear(path,into:&out) }
         if provider == .antigravity {
-            if !first && waiting[path] != sig { waiting[path] = sig; return }
+            // A small conversation is copied at once; the copy is checked against the
+            // snapshot below. A large one waits for writes to settle to avoid repeated copies.
+            let small = sig.main.size + (sig.wal?.size ?? 0) <= 16<<20
+            if !first && !small && waiting[path] != sig { waiting[path] = sig; return }
             waiting.removeValue(forKey:path)
             let row = try Trajectory.tail(path,session:sid)
             guard Snapshot(path,database:true) == sig else { waiting[path] = sig; return }
@@ -367,7 +371,7 @@ final class HistoryMonitor {
                         else { self.fullScanDue = true }
                     }
                     self.settlement = check
-                    DispatchQueue.main.asyncAfter(deadline:.now()+2,execute:check)
+                    DispatchQueue.main.asyncAfter(deadline:.now()+1,execute:check)
                 } else if !settling {
                     self.settlement?.cancel()
                     self.settlement = nil
