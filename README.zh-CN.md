@@ -6,19 +6,42 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20编译-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.6.1-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.6.5-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
 [繁體中文](README.md) · **简体中文** · [English](README.en.md)
 
-[下载最新 DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) · [功能总览](#支持项目一览) · [效果截图](#效果截图) · [快速安装](#安装方式) · [隐私与数据来源](#数据来源与隐私原则) · [更新日志](CHANGELOG.md)
+<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.5/AIQuota-v1.6.5-macOS-arm64.dmg"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BD%BD-v1.6.5%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="立即下载" /></a>
+
+[历史版本](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases) · [功能总览](#支持项目一览) · [效果截图](#效果截图) · [快速安装](#安装方式) · [隐私与数据来源](#数据来源与隐私原则) · [更新日志](CHANGELOG.md)
 
 <br/>
 
 <img src="docs/images/zh-CN/overview-desktop.png" alt="AI 额度桌面总览" width="92%" />
 
 </div>
+
+---
+
+## ✦ 任务胶囊：AI 干完活，从刘海弹给你看
+
+<p align="center">
+  <img src="docs/images/capsule/capsule-demo.gif" alt="任务胶囊动效：完成提醒、胶囊作答、单次拒绝" width="720" />
+</p>
+
+<p align="center"><sub>动画由 App 自身的 SwiftUI 视图离屏逐帧渲染，全部为合成演示数据，没有录到任何真实对话或桌面。</sub></p>
+
+同时开着 Claude、Codex、DeepSeek、Antigravity、Grok 跑任务？不用再挨个切窗口盯进度。任务胶囊住在刘海下方，哪个 AI 有动静就从屏幕顶端“吸”出来：
+
+- **⚡ 完成即弹**：任务完成时黑色胶囊从刘海滑出并响一声，约 3.5 秒后被吸回刘海。不抢焦点、不打断输入。
+- **📝 胶囊里直接作答**：AI 提问（单选、多选、自由输入）时胶囊展开成问卷卡，点完提交，答案送回原对话。推荐选项只标注，不替你预选。
+- **🛡 权限只拒不放**：遇到命令审批，胶囊只提供“拒绝本次操作”或回到原程序，**永远不会自动批准**。锁屏、超时、重放或桌面已处理，一律停止提交。
+- **🎬 精修动效**：弹出、展开、提交收起、取消吸回，每段都是逐帧调过的“精灵”动画，60 fps；系统开启“减弱动态效果”时自动改为淡入淡出。
+- **🔊 四种提示音**：完成、需要审核、等待作答、已提交，可分别开关、试听、调节音量，不改系统音量。
+- **🔒 纯本机**：只走同一用户的本机 Unix socket，不用官方 Remote Control、不上云、不读凭据、不上传对话。
+
+所有设置集中在“偏好设置 → 任务胶囊”。
 
 ---
 
@@ -107,7 +130,7 @@
 
 ### 方式一：DMG 直接安装（推荐）
 
-1. 前往 [Releases 发行页](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下载最新的 `AIQuota-*-macOS-arm64.dmg`（支持 Apple Silicon M 系列、macOS 14+）。
+1. 前往 [Releases 发行页](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下载最新的 `AIQuota-v1.6.5-macOS-arm64.dmg`（支持 Apple Silicon M 系列、macOS 14+）。
 2. 打开 DMG，将 **`AI 額度.app`** 拖拽至「应用程序」文件夹后启动即可（升级前请先从顶部菜单栏退出旧版）。
 
 ### 方式二：从源码一键编译（免 Xcode）
@@ -123,18 +146,21 @@ chmod +x build.sh
 ./build.sh --install
 ```
 
+如需固定本机签名，请将登录钥匙串中的代码签名证书指纹（40 位十六进制 SHA-1）保存到 `~/Library/Application Support/AIQuota/signing-identity.sha1`。文件只保存公开指纹。已指定的身份缺失或不符时会停止构建。内置更新会核对新版和暂存副本的签名身份。
+
 ---
 
 ## 常用设置与操作
 
 - **桌面交互**：无需进入编辑模式即可直接拖拽小组件；靠近其他小组件或屏幕边缘会自动磁吸（按住 `⌥` 暂时取消）；在任意卡片按右键可切换尺寸、移至另一屏幕、切换「分段方格／连续条」或「液态玻璃／纯黑深色」。
-- **任务胶囊**　从菜单栏进入「授权中心」，启用任务胶囊并打开「监听所有对话」，即可接收 Claude Code、Codex、DeepSeek Harness、Antigravity 和 Grok Bot 可提供的事件。重启后会保留选择。Grok Bot 和原生权限窗口识别需要辅助功能授权。能否直接回复取决于接入方式，部分提示会打开原程序。[接入说明与平台差异](Resources/Capsule/CapsuleGuide.md)
+- **接入助手**　在「偏好设置 → 任务胶囊 → 接入助手」中勾选客户端，点击「安装所选」，再重新加载客户端并审阅 Codex Hook。助手也能还原。可用 `"/Applications/AI 額度.app/Contents/MacOS/AIQuota" --setup install all` 预览，加 `--yes` 才会写入。
+- **任务胶囊**　进入「偏好设置 → 任务胶囊」，启用任务胶囊并打开「监听所有对话」，即可接收 Claude Code、Codex、DeepSeek Harness、Antigravity 和 Grok Bot 可提供的事件。重启后会保留选择。Codex 原生问卷、原对话定位、Grok Bot 和原生权限窗口识别需要辅助功能授权。Codex 需能在单一窗口核对唯一侧栏对话和原生题目。截图与远程桌面默认关闭，开启后会记住选择，屏幕共享也可能显示草稿。能否直接回复取决于接入方式，部分提示会打开原程序。[接入说明与平台差异](Resources/Capsule/CapsuleGuide.md)
 - **官方额度授权（可选）**：点菜单栏 → **「偏好设置 → 授权中心」** 开启官方额度查询（默认关闭，严格只读不保存凭证、不自动续登）。
   - **Claude** 在「官方额度与钥匙串」选择「自动」后，后台优先读取当前组织的 Desktop 记录。5 小时和每周额度都齐全且未满 20 分钟时，会跳过 Claude Code 查询。记录过期、缺少数据或早于已确认的每周重置时间时，才会自动补查。Claude Code 查询成功后 15 分钟内，定时刷新不会重复查询。点击 Claude 卡片的 `↻` 可手动查询。限流期间只重读本地记录，详情会显示限制结束时间。「仅 Desktop」不读 Claude Code 钥匙串，也不查询线上额度。Desktop 写入可能延迟，可在 Claude「设置 → 使用量」核对。
   - **Antigravity**：安装并登录官方 CLI（`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`）即可自动显示四项模型剩余额度。
-- **钥匙串授权** 启动和后台查询不会弹出验证框。若卡片提示授权，到授权中心点「授权并查询」或点该卡片的 `↻`，确认 App 和项目名称。若希望同一版本重启后继续使用，请为该项目选择「始终允许」（Always Allow）。Claude Code 和 DeepSeek 分开授权。临时签名的新版可能需要重新授权。
-- **DeepSeek 密钥**：菜单栏 → **「设置 DeepSeek 余额密钥…」** 粘贴 `sk-...`（安全存于 macOS 钥匙串），可选填满格基准金额与低余额预警门槛。
-- **流量链接**：菜单栏 → **「设置流量查询链接…」** 粘贴 eSIM／漫游查询网址，并可选填套餐总量（GB）。
+- **钥匙串授权** 启动和后台查询不会弹出验证框。授权中心可分别查询或点击「一起检查两项」。优先沿用已有授权。若系统询问，确认 App 和项目名称后可选「始终允许」（Always Allow）。Claude Code 和 DeepSeek 分开授权。临时签名的新版可能需要重新授权。
+- **DeepSeek 密钥**：到 **「偏好设置 → DeepSeek」** 粘贴 `sk-...`（安全存于 macOS 钥匙串），可选填满格基准金额与低余额预警门槛。
+- **流量链接**：到 **「偏好设置 → 流量链接」** 粘贴 eSIM／漫游查询网址，并可选填套餐总量（GB）。
 - **语言切换**：在「偏好设置 → 常规 → 界面语言」选择 **跟随系统 / 简体中文 / 繁體中文 / English**，立即生效免重启。
 - **在线自动更新**：菜单栏 → **「检查在线更新…」**，自动比对 GitHub `main` 最新 Commit，有新版时一键后台编译并重启（亦支持自定义 Fork 仓库地址）。
 
