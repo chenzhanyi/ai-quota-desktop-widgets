@@ -30,6 +30,7 @@ private struct Cursor {
     let stamp: Snapshot
     var offset: Int?
     var fingerprint: String?
+    var codexMain: Bool?
 }
 
 private struct HistorySource {
@@ -115,8 +116,13 @@ final class HistoryReader {
         case .codexReply(let id,let proof):
             clear(path,key:id,state:"codex-reply-"+proof,into:&out)
             return
+        case .codexChildEnd:
+            // A nested step must not dismiss a question in the main conversation.
+            if index[path]?.codexMain == false { clear(path,into:&out) }
+            return
         case .done(let id):
             clear(path,state:"resolved",into:&out)
+            guard index[path]?.codexMain != false else { return }
             key = id
             questions = []
         case .ask(let id,let qs): key = id; questions = qs
@@ -203,7 +209,11 @@ final class HistoryReader {
         } else {
             result = try readPlain(fd,provider,size:size,offset:prev?.offset ?? 0,cancelled:{ self.cancelled })
         }
-        index[path] = Cursor(stamp:sig,offset:result.0)
+        var cursor = Cursor(stamp:sig,offset:result.0,codexMain:prev?.codexMain)
+        if provider == .codex, cursor.codexMain == nil, !result.1.isEmpty {
+            cursor.codexMain = try codexMainThread(fd,size:size)
+        }
+        index[path] = cursor
         for row in result.1 { emit(row,provider,sid,path,into:&out) }
     }
 
@@ -313,6 +323,7 @@ final class HistoryReader {
 final class HistoryMonitor {
     private let queue = DispatchQueue(label:"local.aiquota.history",qos:.utility,autoreleaseFrequency:.workItem)
     private var reader: HistoryReader?
+    var running: Bool { reader != nil }
     private var timer: DispatchSourceTimer?
     private var deliver: ([Delivery])->Void = { _ in }
     private var settlement: DispatchWorkItem?

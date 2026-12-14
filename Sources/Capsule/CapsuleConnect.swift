@@ -62,6 +62,12 @@ enum Connect {
         let invocation = Wire.id()
         let turn = try Wire.key(data["turn_id"] ?? data["tool_use_id"] ?? invocation)
         if event == "Stop" {
+            if provider == .codex {
+                guard data["turn_id"] != nil,
+                      CodexCompletion.isRootTurn(data,turn:turn),
+                      CodexCompletion.hasReply(data["last_assistant_message"])
+                else { throw Wire.Failure.invalid }
+            }
             guard data["error"] == nil || data["error"] is NSNull || data["error"] as? Bool == false,
                   try !Wire.flag(data,"stop_hook_active"), try Wire.flag(data,"fullyIdle",default:true) else {
                 throw Wire.Failure.invalid
