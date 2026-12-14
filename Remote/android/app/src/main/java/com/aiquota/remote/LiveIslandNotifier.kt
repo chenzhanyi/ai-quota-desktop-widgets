@@ -132,7 +132,7 @@ class LiveIslandNotifier(private val context: Context) {
                 .setProgress(if (task.kind == "done") 100 else 50)
                 .setStyledByProgress(false)
             val extras = Bundle().apply {
-                putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, isInteractiveOngoing)
+                putBoolean("android.requestPromotedOngoing", isInteractiveOngoing)
             }
             builder
                 .setStyle(progressStyle)
