@@ -66,8 +66,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val store = PairStore(this)
         store.load()?.let { saved ->
-            RemoteStateBus.update { it.copy(profile = saved) }
-            RelayForegroundService.start(this)
+            RemoteStateBus.update { it.copy(profile = saved, lastRelayUrl = saved.relayUrl) }
+            if (!RemoteStateBus.state.value.socketConnected) {
+                RelayForegroundService.start(this)
+            }
         }
 
         val initialUri = intent?.data
@@ -616,13 +618,14 @@ private fun OemIslandSetupCard() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
+    val notifier = remember { LiveIslandNotifier(context) }
+    val overlay = remember { FloatingCapsuleOverlay(context) }
     val canOverlay = remember(refreshTick) { Settings.canDrawOverlays(context) }
     val ignoringBattery = remember(refreshTick) {
         context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
     }
-    val canPromoted = remember(refreshTick) {
-        LiveIslandNotifier(context).canPostLiveIsland()
-    }
+    val canPromoted = remember(refreshTick) { notifier.canPostLiveIsland() }
+    val diagText = remember(refreshTick) { notifier.diagnosticSummary() }
 
     Column(
         modifier = Modifier
@@ -632,10 +635,12 @@ private fun OemIslandSetupCard() {
             .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
             .padding(14.dp),
     ) {
-        Text("OPPO 17 / vivo OriginOS 7 靈動島與保活設定", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text("OPPO 17 / vivo OriginOS 7 / 小米 靈動島與保活設定", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(diagText, color = GreenAccent, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Android 16/17 需手動開啟「即時更新 / 原子島」系統權限才能原生上島；同時開啟「懸浮膠囊」可在狀態列正下方顯示 1:1 黑色膠囊（上滑收起、點擊作答），不遮擋任何系統圖示。",
+            "Android 16/17 需在系統開啟「即時更新 / 實時活動」權限才能進原生原子島／流體雲；若系統未對個人 App 開放上島，下方「懸浮膠囊」＋「高優先級橫幅通知」會即時彈出於狀態列正下方。",
             color = TextSecondary,
             fontSize = 11.5.sp,
         )
@@ -643,13 +648,14 @@ private fun OemIslandSetupCard() {
         if (Build.VERSION.SDK_INT >= 36) {
             OutlinedButton(
                 onClick = {
-                    val promotedIntent = Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS").apply {
+                    // Official Android 16/17 Settings.ACTION_MANAGE_APP_PROMOTED_NOTIFICATIONS
+                    val officialIntent = Intent("android.settings.MANAGE_APP_PROMOTED_NOTIFICATIONS").apply {
                         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                     }
                     val fallbackIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                     }
-                    runCatching { context.startActivity(promotedIntent) }
+                    runCatching { context.startActivity(officialIntent) }
                         .onFailure { runCatching { context.startActivity(fallbackIntent) } }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -680,6 +686,26 @@ private fun OemIslandSetupCard() {
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(10.dp),
             ) { Text(if (ignoringBattery) "後台保活 ✓" else "允許後台保活", fontSize = 12.sp) }
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = {
+                val sample = RemoteTask(
+                    id = "local-test-${System.currentTimeMillis()}",
+                    provider = "claude",
+                    providerTitle = "Claude",
+                    kind = "ask",
+                    source = "本機測試",
+                    session = "TEST",
+                    questions = listOf(RemoteQuestion(id = "q1", question = "確認橫幅、原子島與懸浮膠囊顯示正常嗎？")),
+                )
+                notifier.showTaskLiveIsland(sample, 1, silent = false)
+                overlay.show(sample, 1)
+            },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+        ) {
+            Text("本機測試上島 / 橫幅 / 懸浮膠囊", fontSize = 12.sp)
         }
     }
 }
