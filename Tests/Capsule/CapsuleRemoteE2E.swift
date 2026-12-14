@@ -29,8 +29,24 @@ enum CapsuleRemoteE2E {
                     mode: "single",
                     options: [
                         Choice(label: "OPPO ColorOS 17"),
-                        Choice(label: "vivo OriginOS 6", description: "Atomic Island", recommended: true),
+                        Choice(label: "vivo OriginOS 7", description: "Atomic Island", recommended: true),
                     ],
+                    allowOther: false
+                ),
+                Question(
+                    id: "q2",
+                    header: "Parts",
+                    question: "Include?",
+                    mode: "multiple",
+                    options: [Choice(label: "Summary"), Choice(label: "Charts")],
+                    allowOther: false
+                ),
+                Question(
+                    id: "q3",
+                    header: "Note",
+                    question: "Any note?",
+                    mode: "text",
+                    options: [],
                     allowOther: true
                 ),
             ],
@@ -66,10 +82,10 @@ enum CapsuleRemoteE2E {
                 break
             case .submit(let taskId, let answers):
                 guard taskId == "task-ask-1",
-                      answers.count == 1,
-                      answers[0].id == "q1",
-                      answers[0].selected == [1],
-                      answers[0].other == "OPPO+vivo" else {
+                      answers.count == 3,
+                      answers[0].id == "q1", answers[0].selected == [1], answers[0].other.isEmpty,
+                      answers[1].id == "q2", answers[1].selected == [0, 1], answers[1].other.isEmpty,
+                      answers[2].id == "q3", answers[2].selected.isEmpty, answers[2].other == "OPPO+vivo" else {
                     fputs("FAIL unexpected submit payload\n", stderr)
                     exit(1)
                 }

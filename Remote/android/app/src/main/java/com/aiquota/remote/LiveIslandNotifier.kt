@@ -80,11 +80,12 @@ class LiveIslandNotifier(private val context: Context) {
             "approval" -> "需要權限裁定"
             else -> "請查看任務"
         }
+        // Android 16/17 status-bar Live Update chip prefers concise text (<= 7 chars)
         val shortChip = when (task.kind) {
-            "done" -> "$providerName 完成"
-            "ask" -> "$providerName 待答"
-            "approval" -> "$providerName 裁定"
-            else -> providerName
+            "done" -> "已完成"
+            "ask" -> "待作答"
+            "approval" -> "待裁定"
+            else -> "有提醒"
         }
         val bodyText = when (task.kind) {
             "ask" -> task.questions.firstOrNull()?.question ?: "點擊展開問卷作答"
@@ -109,10 +110,12 @@ class LiveIslandNotifier(private val context: Context) {
         }
 
         // Android 16 / 17 Live Updates API -> OPPO ColorOS 17 Fluid Cloud & vivo OriginOS 6 Atomic Island
+        // Satisfies Android 16 Promoted Ongoing requirements (ongoing + ProgressStyle + shortCriticalText + extra).
         if (Build.VERSION.SDK_INT >= 36) {
             val progressStyle = Notification.ProgressStyle()
-                .setProgress(if (task.kind == "done") 100 else 50)
-                .setStyledByProgress(true)
+                .addProgressSegment(Notification.ProgressStyle.Segment(100).setColor(providerColor(task.provider)))
+                .setProgress(if (task.kind == "done") 100 else 60)
+                .setStyledByProgress(false)
             val liveExtras = android.os.Bundle().apply {
                 putBoolean("android.requestPromotedOngoing", task.kind != "done")
             }
@@ -123,6 +126,14 @@ class LiveIslandNotifier(private val context: Context) {
         }
 
         nm.notify(NOTIF_LIVE_TASK_ID, builder.build())
+    }
+
+    fun canPostLiveIsland(): Boolean {
+        return if (Build.VERSION.SDK_INT >= 36) {
+            runCatching { nm.canPostPromotedNotifications() }.getOrDefault(false)
+        } else {
+            false
+        }
     }
 
     fun clearLiveTask() {

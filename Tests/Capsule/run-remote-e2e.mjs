@@ -107,12 +107,17 @@ try {
 
   // 4. Phone sends disallowed "allow" (must be ignored), then valid "submit" and "decline"
   phoneWS.send(JSON.stringify(encryptEnvelope(phoneKey, claimed.pair_id, 'phone', seq++, { kind: 'allow', taskId: 'task-deny-1' })));
+  // Send 3-question batch where q1/q2 intentionally omit "other" (regression test for Android default-omission bug)
   phoneWS.send(
     JSON.stringify(
       encryptEnvelope(phoneKey, claimed.pair_id, 'phone', seq++, {
         kind: 'submit',
         taskId: 'task-ask-1',
-        answers: [{ id: 'q1', selected: [1], other: 'OPPO+vivo' }],
+        answers: [
+          { id: 'q1', selected: [1] },
+          { id: 'q2', selected: [0, 1] },
+          { id: 'q3', selected: [], other: 'OPPO+vivo' },
+        ],
       })
     )
   );

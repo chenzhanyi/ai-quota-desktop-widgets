@@ -6,21 +6,26 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.abs
 
 /**
- * 1:1 Mac Task Capsule floating black pill anchored around the top punch-hole camera
- * of OPPO / vivo phones (works on all ColorOS / OriginOS versions when overlay permission is granted).
- * - Done tasks slide in and auto-retract after 3.5s.
- * - Ask / Approval tasks stay visible as a compact pill; tapping immediately opens the dark questionnaire sheet.
+ * 1:1 Mac Task Capsule floating dark pill positioned cleanly BELOW the system status bar
+ * and display cutout on OPPO / vivo phones (never overlaps status bar icons, clock, VPN, or 5G).
+ * - Tap pill: opens the questionnaire / approval sheet directly.
+ * - Swipe up: folds/hides the floating pill (task stays in app & notification).
+ * - Done tasks auto-retract smoothly after 3.5 seconds.
  */
 class FloatingCapsuleOverlay(private val context: Context) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -29,6 +34,28 @@ class FloatingCapsuleOverlay(private val context: Context) {
     private var autoHideRunnable: Runnable? = null
 
     fun canDraw(): Boolean = Settings.canDrawOverlays(context)
+
+    private fun safeTopOffsetPx(): Int {
+        var topInset = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val metrics = wm.currentWindowMetrics
+                val insets = metrics.windowInsets
+                val statusTop = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+                val cutoutTop = insets.displayCutout?.safeInsetTop ?: 0
+                topInset = maxOf(statusTop, cutoutTop)
+            }
+        }
+        if (topInset <= 0) {
+            val resId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) {
+                topInset = context.resources.getDimensionPixelSize(resId)
+            }
+        }
+        if (topInset <= 0) topInset = dp(36)
+        // Sit cleanly below the status bar + punch-hole with 8dp breathing room (just like Mac's notch landing)
+        return topInset + dp(8)
+    }
 
     fun show(task: RemoteTask, pendingCount: Int) {
         mainHandler.post {
@@ -41,23 +68,22 @@ class FloatingCapsuleOverlay(private val context: Context) {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                y = dp(10)
+                y = safeTopOffsetPx()
             }
 
             pill.alpha = 0f
-            pill.translationY = -dp(24).toFloat()
+            pill.translationY = -dp(20).toFloat()
             try {
                 wm.addView(pill, lp)
                 rootView = pill
                 pill.animate()
                     .alpha(1f)
                     .translationY(0f)
-                    .setDuration(260)
+                    .setDuration(240)
                     .start()
 
                 if (task.kind == "done") {
@@ -78,8 +104,8 @@ class FloatingCapsuleOverlay(private val context: Context) {
             val view = rootView ?: return@post
             view.animate()
                 .alpha(0f)
-                .translationY(-dp(24).toFloat())
-                .setDuration(200)
+                .translationY(-dp(20).toFloat())
+                .setDuration(190)
                 .withEndAction { dismissInternal() }
                 .start()
         }
@@ -111,27 +137,28 @@ class FloatingCapsuleOverlay(private val context: Context) {
             else -> "需要處理"
         }
 
-        val bg = GradientDrawable().apply {
+        val bg = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#F817171D"), Color.parseColor("#FA08080B")),
+        ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
-            setColor(Color.parseColor("#F50A0A0D"))
-            setStroke(dp(1), Color.parseColor("#38FFFFFF"))
+            setStroke(dp(1), Color.parseColor("#33FFFFFF"))
         }
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = bg
-            elevation = dp(12).toFloat()
-            setPadding(dp(16), dp(9), dp(16), dp(9))
+            elevation = dp(14).toFloat()
+            setPadding(dp(15), dp(10), dp(16), dp(10))
         }
 
         val dot = View(context).apply {
-            val dotBg = GradientDrawable().apply {
+            background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(brandColor)
             }
-            background = dotBg
             layoutParams = LinearLayout.LayoutParams(dp(9), dp(9)).apply { marginEnd = dp(8) }
         }
         container.addView(dot)
@@ -139,7 +166,7 @@ class FloatingCapsuleOverlay(private val context: Context) {
         val title = TextView(context).apply {
             text = task.providerTitle.ifEmpty { task.provider }
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             setTypeface(typeface, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -149,22 +176,78 @@ class FloatingCapsuleOverlay(private val context: Context) {
         container.addView(title)
 
         val status = TextView(context).apply {
-            text = if (pendingCount > 1 && task.kind != "done") "$statusLabel · $pendingCount" else statusLabel
+            text = statusLabel
             setTextColor(statusColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTypeface(typeface, Typeface.BOLD)
         }
         container.addView(status)
 
-        container.setOnClickListener {
-            if (task.kind == "done") {
-                hide()
-            } else {
-                val intent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra("task_id", task.id)
+        if (pendingCount > 1 && task.kind != "done") {
+            val badge = TextView(context).apply {
+                text = "$pendingCount"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(999).toFloat()
+                    setColor(Color.argb(56, Color.red(brandColor), Color.green(brandColor), Color.blue(brandColor)))
                 }
-                context.startActivity(intent)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = dp(8) }
+            }
+            container.addView(badge)
+        } else if (task.kind != "done") {
+            val chevron = TextView(context).apply {
+                text = "⌄"
+                setTextColor(Color.parseColor("#B3FFFFFF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { marginStart = dp(7) }
+            }
+            container.addView(chevron)
+        }
+
+        // Tap to open questionnaire; swipe upward to fold cleanly
+        var downY = 0f
+        var swiped = false
+        container.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = event.rawY
+                    swiped = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = event.rawY - downY
+                    if (dy < -dp(24)) {
+                        swiped = true
+                        hide()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!swiped && abs(event.rawY - downY) < dp(16)) {
+                        v.performClick()
+                        if (task.kind == "done") {
+                            hide()
+                        } else {
+                            val intent = Intent(context, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                putExtra("task_id", task.id)
+                            }
+                            context.startActivity(intent)
+                        }
+                    }
+                    true
+                }
+                else -> false
             }
         }
 

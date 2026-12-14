@@ -185,6 +185,19 @@ struct RemoteAnswerDTO: Codable, Sendable {
     let id: String
     let selected: [Int]
     let other: String
+
+    init(id: String, selected: [Int], other: String) {
+        self.id = id
+        self.selected = selected
+        self.other = other
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.selected = (try? c.decode([Int].self, forKey: .selected)) ?? []
+        self.other = (try? c.decode(String.self, forKey: .other)) ?? ""
+    }
 }
 
 struct RemoteOutboundMessage: Codable, Sendable {

@@ -33,7 +33,7 @@ class RelayForegroundService : Service() {
         }
     }
 
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val outboundSeq = AtomicInteger(1)
     private var lastInboundSeq = 0

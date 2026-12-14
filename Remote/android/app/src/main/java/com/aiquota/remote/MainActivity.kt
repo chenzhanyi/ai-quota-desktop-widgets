@@ -30,6 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -367,6 +370,7 @@ private fun TaskCardView(task: RemoteTask, macLocked: Boolean, allowLockedReplie
     val brand = providerComposeColor(task.provider)
     val selectedMap = remember(task.id) { mutableStateMapOf<Int, Set<Int>>() }
     val otherMap = remember(task.id) { mutableStateMapOf<Int, String>() }
+    var submitting by remember(task.id) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -437,12 +441,15 @@ private fun TaskCardView(task: RemoteTask, macLocked: Boolean, allowLockedReplie
                         shape = RoundedCornerShape(12.dp),
                     ) { Text("回電腦處理") }
                     Button(
-                        onClick = { RemoteStateBus.onSendAction?.invoke(PhoneOutboundPayload(kind = "decline", taskId = task.id)) },
-                        enabled = !blockedByLock,
+                        onClick = {
+                            submitting = true
+                            RemoteStateBus.onSendAction?.invoke(PhoneOutboundPayload(kind = "decline", taskId = task.id))
+                        },
+                        enabled = !blockedByLock && !submitting,
                         modifier = Modifier.weight(1.3f),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
-                    ) { Text(if (blockedByLock) "Mac 已鎖定" else "拒絕本次操作", fontWeight = FontWeight.SemiBold) }
+                    ) { Text(if (submitting) "提交中…" else if (blockedByLock) "Mac 已鎖定" else "拒絕本次操作", fontWeight = FontWeight.SemiBold) }
                 }
             }
 
@@ -550,6 +557,7 @@ private fun TaskCardView(task: RemoteTask, macLocked: Boolean, allowLockedReplie
                     ) { Text("忽略") }
                     Button(
                         onClick = {
+                            submitting = true
                             val ans = task.questions.mapIndexed { qi, q ->
                                 RemoteAnswer(
                                     id = q.id,
@@ -561,13 +569,16 @@ private fun TaskCardView(task: RemoteTask, macLocked: Boolean, allowLockedReplie
                                 PhoneOutboundPayload(kind = "submit", taskId = task.id, answers = ans),
                             )
                         },
-                        enabled = answeredCount == task.questions.size && !blockedByLock,
+                        enabled = answeredCount == task.questions.size && !blockedByLock && !submitting,
                         modifier = Modifier.weight(1.5f),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = brand),
                     ) {
                         Text(
-                            if (blockedByLock) "Mac 已鎖定" else if (task.questions.size > 1) "提交全部回答" else "提交回答",
+                            if (submitting) "正在提交至 Mac…"
+                            else if (blockedByLock) "Mac 已鎖定"
+                            else if (task.questions.size > 1) "提交全部回答"
+                            else "提交回答",
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -594,9 +605,24 @@ private fun TaskCardView(task: RemoteTask, macLocked: Boolean, allowLockedReplie
 @Composable
 private fun OemIslandSetupCard() {
     val context = LocalContext.current
-    val canOverlay = Settings.canDrawOverlays(context)
-    val pm = context.getSystemService(PowerManager::class.java)
-    val ignoringBattery = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var refreshTick by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    val canOverlay = remember(refreshTick) { Settings.canDrawOverlays(context) }
+    val ignoringBattery = remember(refreshTick) {
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }
+    val canPromoted = remember(refreshTick) {
+        LiveIslandNotifier(context).canPostLiveIsland()
+    }
 
     Column(
         modifier = Modifier
@@ -606,14 +632,36 @@ private fun OemIslandSetupCard() {
             .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
             .padding(14.dp),
     ) {
-        Text("OPPO ColorOS 17 / vivo OriginOS 6 靈動島與保活設定", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text("OPPO 17 / vivo OriginOS 7 靈動島與保活設定", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Android 16+ 自動啟用系統原生流體雲／原子島通知；開啟下方「頂部懸浮膠囊」與「電池無限制」可獲得與 Mac 1:1 相同的挖孔膠囊彈出與後台長連線體驗。",
+            "Android 16/17 需手動開啟「即時更新 / 原子島」系統權限才能原生上島；同時開啟「懸浮膠囊」可在狀態列正下方顯示 1:1 黑色膠囊（上滑收起、點擊作答），不遮擋任何系統圖示。",
             color = TextSecondary,
             fontSize = 11.5.sp,
         )
         Spacer(Modifier.height(10.dp))
+        if (Build.VERSION.SDK_INT >= 36) {
+            OutlinedButton(
+                onClick = {
+                    val promotedIntent = Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS").apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    }
+                    val fallbackIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    }
+                    runCatching { context.startActivity(promotedIntent) }
+                        .onFailure { runCatching { context.startActivity(fallbackIntent) } }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(
+                    if (canPromoted) "原生即時更新 / 原子島 / 流體雲權限 ✓" else "前往開啟原生即時更新（原子島 / 流體雲）",
+                    fontSize = 12.sp,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = {
