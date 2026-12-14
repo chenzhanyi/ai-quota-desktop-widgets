@@ -200,6 +200,28 @@ struct RemoteAnswerDTO: Codable, Sendable {
     }
 }
 
+struct RemoteChatItem: Codable, Equatable, Sendable {
+    let i: Int
+    let role: String
+    let text: String
+    let ts: Int?
+}
+
+struct RemoteProviderCap: Codable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let canSend: Bool
+}
+
+struct RemoteSessionDTO: Codable, Equatable, Sendable {
+    let provider: String
+    let id: String
+    let title: String
+    let workspace: String
+    let updatedAt: Int
+    let running: Bool
+}
+
 struct RemoteOutboundMessage: Codable, Sendable {
     let kind: String
     var macName: String? = nil
@@ -209,15 +231,71 @@ struct RemoteOutboundMessage: Codable, Sendable {
     var task: RemoteTaskDTO? = nil
     var taskId: String? = nil
     var state: String? = nil
+    // Chat (see Remote/PROTOCOL-chat.md)
+    var reqId: String? = nil
+    var commandsEnabled: Bool? = nil
+    var providers: [RemoteProviderCap]? = nil
+    var sessions: [RemoteSessionDTO]? = nil
+    var provider: String? = nil
+    var sessionId: String? = nil
+    var title: String? = nil
+    var items: [RemoteChatItem]? = nil
+    var from: Int? = nil
+    var total: Int? = nil
+    var hasMore: Bool? = nil
+    var unchanged: Bool? = nil
+    var running: Bool? = nil
+    var error: String? = nil
 }
 
+/// Tolerant decoding: wrong-typed optional fields are treated as absent, never fail the whole message.
 struct RemoteInboundMessage: Codable, Sendable {
     let kind: String
     let taskId: String?
     let answers: [RemoteAnswerDTO]?
+    let reqId: String?
+    let provider: String?
+    let sessionId: String?
+    let text: String?
+    let before: Int?
+    let limit: Int?
+    let knownTotal: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, taskId, answers, reqId, provider, sessionId, text, before, limit, knownTotal
+    }
+
+    init(kind: String, taskId: String? = nil, answers: [RemoteAnswerDTO]? = nil, reqId: String? = nil,
+         provider: String? = nil, sessionId: String? = nil, text: String? = nil,
+         before: Int? = nil, limit: Int? = nil, knownTotal: Int? = nil) {
+        self.kind = kind; self.taskId = taskId; self.answers = answers; self.reqId = reqId
+        self.provider = provider; self.sessionId = sessionId; self.text = text
+        self.before = before; self.limit = limit; self.knownTotal = knownTotal
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.kind = try c.decode(String.self, forKey: .kind)
+        self.taskId = try? c.decodeIfPresent(String.self, forKey: .taskId)
+        self.answers = try? c.decodeIfPresent([RemoteAnswerDTO].self, forKey: .answers)
+        self.reqId = try? c.decodeIfPresent(String.self, forKey: .reqId)
+        self.provider = try? c.decodeIfPresent(String.self, forKey: .provider)
+        self.sessionId = try? c.decodeIfPresent(String.self, forKey: .sessionId)
+        self.text = try? c.decodeIfPresent(String.self, forKey: .text)
+        self.before = try? c.decodeIfPresent(Int.self, forKey: .before)
+        self.limit = try? c.decodeIfPresent(Int.self, forKey: .limit)
+        self.knownTotal = try? c.decodeIfPresent(Int.self, forKey: .knownTotal)
+    }
+}
+
+enum RemoteChatRequest: Sendable, Equatable {
+    case sessionsList(reqId: String, provider: String?, limit: Int?)
+    case sessionOpen(reqId: String, provider: String, sessionId: String, before: Int?, limit: Int?, knownTotal: Int?)
+    case sessionSend(reqId: String, provider: String, sessionId: String, text: String)
 }
 
 enum RemoteIncomingAction: Sendable {
+    case chat(RemoteChatRequest)
     case sync
     case submit(taskId: String, answers: [RemoteAnswerDTO])
     case decline(taskId: String)

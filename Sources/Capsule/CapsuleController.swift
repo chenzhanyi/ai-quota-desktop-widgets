@@ -18,6 +18,7 @@ final class CapsuleController: NSObject {
     private let grokQueue = DispatchQueue(label:"local.aiquota.grok.form",qos:.userInitiated)
     private let inbox = Inbox()
     private let remoteBridge: CapsuleRemoteBridge
+    private let remoteChat = RemoteChatService()
     private lazy var sounds = IslandSounds(legacy:UserDefaults(suiteName:"local.aiquota.island")) { [weak self] in
         self?.active == true && self?.awake == true && self?.hidden == false && consoleUnlocked()
     }
@@ -225,6 +226,7 @@ final class CapsuleController: NSObject {
         m.openGuide = { [weak self] in self?.help() }
         m.setRemoteEnabled = { [weak self] on in self?.remoteBridge.setEnabled(on) }
         m.setRemoteAllowLockedReplies = { [weak self] on in self?.remoteBridge.setAllowLockedReplies(on) }
+        m.setRemoteAllowCommands = { [weak self] on in self?.remoteBridge.setAllowRemoteCommands(on) }
         m.startRemotePairing = { [weak self] url, secret in
             guard let self else { return }
             self.model.remoteBusy = true
@@ -794,6 +796,8 @@ final class CapsuleController: NSObject {
         remoteBridge.onStateChanged = { [weak self] st, cfg, pairCode, err in
             self?.syncRemoteModel(state: st, cfg: cfg, pairCode: pairCode, error: err)
         }
+        let chat = remoteChat
+        remoteBridge.capsProvider = { enabled in chat.caps(commandsEnabled: enabled) }
         remoteBridge.onRemoteAction = { [weak self] action in
             self?.handleRemoteAction(action)
         }
@@ -819,6 +823,7 @@ final class CapsuleController: NSObject {
         m.remotePairExpiresAt = pairCode?.expiresAt
         m.remoteError = error
         m.remoteAllowLockedReplies = cfg.allowLockedReplies
+        m.remoteAllowCommands = cfg.allowRemoteCommands
         switch state {
         case .disabled: m.remoteStatus = .disabled
         case .unconfigured: m.remoteStatus = .unconfigured
@@ -833,6 +838,11 @@ final class CapsuleController: NSObject {
         guard active else { return }
         let unlocked = awake && consoleUnlocked()
         switch action {
+        case .chat(let request):
+            let bridge = remoteBridge
+            remoteChat.handle(request, commandsEnabled: bridge.currentConfig.allowRemoteCommands) { msg in
+                DispatchQueue.main.async { bridge.pushChat(msg) }
+            }
         case .sync:
             remoteBridge.pushSnapshot(cards: inbox.cards, macLocked: !unlocked)
         case .dismiss(let taskId):

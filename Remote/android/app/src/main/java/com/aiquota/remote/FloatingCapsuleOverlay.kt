@@ -238,7 +238,7 @@ class FloatingCapsuleOverlay(private val context: Context) {
                         if (task.kind == "done") {
                             hide()
                         } else {
-                            val intent = Intent(context, MainActivity::class.java).apply {
+                            val intent = Intent(context, QuickAnswerActivity::class.java).apply {
                                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                                 putExtra("task_id", task.id)
                             }

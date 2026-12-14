@@ -19,7 +19,7 @@
         android:allowBackup="false"
         android:label="AI 額度膠囊"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/Theme.AIQuota"
         android:usesCleartextTraffic="true">
 
         <activity
@@ -39,6 +39,15 @@
                 <data android:scheme="aiquota" android:host="pair" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".QuickAnswerActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.AIQuota.Translucent" />
 
         <service
             android:name=".RelayForegroundService"

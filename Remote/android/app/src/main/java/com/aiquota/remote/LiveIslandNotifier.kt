@@ -80,7 +80,8 @@ class LiveIslandNotifier(private val context: Context) {
     }
 
     fun buildTaskNotification(task: RemoteTask, pendingCount: Int, silent: Boolean): Notification {
-        val openIntent = Intent(context, MainActivity::class.java).apply {
+        val targetActivity = if (task.kind == "done") MainActivity::class.java else QuickAnswerActivity::class.java
+        val openIntent = Intent(context, targetActivity).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra("task_id", task.id)
         }

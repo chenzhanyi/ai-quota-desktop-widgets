@@ -108,7 +108,7 @@ enum CapsuleRemoteE2E {
                         }
                     }
                 }
-            case .dismiss:
+            case .dismiss, .chat:
                 break
             }
         }

@@ -48,6 +48,31 @@ data class RemoteAnswer(
 )
 
 @Serializable
+data class RemoteSessionInfo(
+    val provider: String,
+    val id: String,
+    val title: String = "",
+    val workspace: String = "",
+    val updatedAt: Double = 0.0,
+    val running: Boolean = false,
+)
+
+@Serializable
+data class ChatItem(
+    val i: Int,
+    val role: String = "assistant", // user | assistant | tool | system
+    val text: String = "",
+    val ts: Double? = null,
+)
+
+@Serializable
+data class ChatProviderCap(
+    val id: String,
+    val title: String = "",
+    val canSend: Boolean = false,
+)
+
+@Serializable
 data class MacInboundPayload(
     val kind: String,
     val macName: String? = null,
@@ -57,14 +82,54 @@ data class MacInboundPayload(
     val task: RemoteTask? = null,
     val taskId: String? = null,
     val state: String? = null,
+    // ---- remote chat (see Remote/PROTOCOL-chat.md) ----
+    val reqId: String? = null,
+    val provider: String? = null,
+    val sessionId: String? = null,
+    val title: String? = null,
+    val sessions: List<RemoteSessionInfo>? = null,
+    val items: List<ChatItem>? = null,
+    val from: Int? = null,
+    val total: Int? = null,
+    val hasMore: Boolean? = null,
+    val unchanged: Boolean? = null,
+    val running: Boolean? = null,
+    val error: String? = null,
+    val commandsEnabled: Boolean? = null,
+    val providers: List<ChatProviderCap>? = null,
 )
 
 @Serializable
 data class PhoneOutboundPayload(
-    val kind: String, // sync | submit | decline | dismiss
+    val kind: String, // sync | submit | decline | dismiss | sessions.list | session.open | session.send
     val taskId: String? = null,
     val answers: List<RemoteAnswer>? = null,
+    val reqId: String? = null,
+    val provider: String? = null,
+    val sessionId: String? = null,
+    val before: Int? = null,
+    val limit: Int? = null,
+    val knownTotal: Int? = null,
+    val text: String? = null,
 )
+
+/** Per-conversation state held in memory while the phone browses a Mac session. */
+data class ChatState(
+    val title: String = "",
+    val items: List<ChatItem> = emptyList(),
+    val from: Int = 0,
+    val total: Int = 0,
+    val loaded: Boolean = false,
+    val loading: Boolean = false,
+    val loadingOlder: Boolean = false,
+    val running: Boolean = false,
+    val sending: Boolean = false,
+    val sendError: String? = null,
+    val error: String? = null,
+    val requestedAtMs: Long = 0L,
+) {
+    val hasMore: Boolean get() = from > 0
+}
 
 @Serializable
 data class PairedProfile(
@@ -86,6 +151,15 @@ data class RemoteUiState(
     val tasks: List<RemoteTask> = emptyList(),
     val statusNote: String = "",
     val authError: String? = null,
+    // ---- remote chat ----
+    val commandsEnabled: Boolean = false,
+    val sendableProviders: Set<String> = emptySet(),
+    val sessions: List<RemoteSessionInfo> = emptyList(),
+    val sessionsLoading: Boolean = false,
+    val sessionsLoaded: Boolean = false,
+    val sessionsError: String? = null,
+    val sessionsRequestedAtMs: Long = 0L,
+    val chats: Map<String, ChatState> = emptyMap(),
 )
 
 object RemoteStateBus {

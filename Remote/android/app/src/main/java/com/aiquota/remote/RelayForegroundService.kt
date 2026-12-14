@@ -306,6 +306,47 @@ class RelayForegroundService : Service() {
                     )
                 }
             }
+            "caps" -> {
+                RemoteStateBus.update {
+                    it.copy(
+                        commandsEnabled = payload.commandsEnabled ?: it.commandsEnabled,
+                        sendableProviders = payload.providers
+                            ?.filter { c -> c.canSend }?.map { c -> c.id }?.toSet()
+                            ?: it.sendableProviders,
+                    )
+                }
+            }
+            "sessions" -> {
+                RemoteStateBus.update {
+                    it.copy(
+                        sessions = payload.sessions.orEmpty(),
+                        sessionsLoading = false,
+                        sessionsLoaded = true,
+                        sessionsError = payload.error?.takeIf { e -> e.isNotBlank() },
+                    )
+                }
+            }
+            "messages" -> {
+                val provider = payload.provider ?: return
+                val sid = payload.sessionId ?: return
+                val k = RemoteChat.key(provider, sid)
+                RemoteStateBus.update { st ->
+                    val old = st.chats[k] ?: ChatState()
+                    st.copy(chats = st.chats + (k to RemoteChat.reduceMessages(old, payload)))
+                }
+            }
+            "sendResult" -> {
+                val provider = payload.provider ?: return
+                val sid = payload.sessionId ?: return
+                val k = RemoteChat.key(provider, sid)
+                RemoteStateBus.update { st ->
+                    val old = st.chats[k] ?: ChatState()
+                    st.copy(chats = st.chats + (k to RemoteChat.reduceSendResult(old, payload)))
+                }
+                if (payload.state == "done" || payload.state == "failed") {
+                    RemoteChat.refreshNewest(provider, sid)
+                }
+            }
         }
     }
 

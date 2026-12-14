@@ -92,6 +92,7 @@ final class CapsuleSettingsModel: ObservableObject {
     @Published var remotePairExpiresAt: Date? = nil
     @Published var remoteError: String? = nil
     @Published var remoteAllowLockedReplies = false
+    @Published var remoteAllowCommands = false
     @Published var remoteBusy = false
 
     var refresh: () -> Void = {}
@@ -121,6 +122,7 @@ final class CapsuleSettingsModel: ObservableObject {
     var openGuide: () -> Void = {}
     var setRemoteEnabled: (Bool) -> Void = { _ in }
     var setRemoteAllowLockedReplies: (Bool) -> Void = { _ in }
+    var setRemoteAllowCommands: (Bool) -> Void = { _ in }
     var startRemotePairing: (String, String) -> Void = { _, _ in }
     var revokeRemotePairing: () -> Void = {}
 }

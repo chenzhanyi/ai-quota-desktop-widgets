@@ -248,6 +248,13 @@ struct CapsuleSettingsTab: View {
                     L("預設關閉。原生視窗問卷因受系統安全限制，仍須解鎖 Mac 後才能提交。", "默认关闭。原生窗口问卷因受系统安全限制，仍须解锁 Mac 后才能提交。", "Off by default. Native desktop forms always require an unlocked Mac."),
                     isOn: Binding(get: { model.remoteAllowLockedReplies }, set: { model.setRemoteAllowLockedReplies($0) })
                 )
+
+                Divider().background(HUDTheme.subtleDivider)
+                row(
+                    L("允許手機傳送文字指令", "允许手机发送文字指令", "Allow phone to send text commands"),
+                    L("預設關閉。開啟後，已配對的手機可在本機的 Claude Code / Codex / Antigravity 工作階段中執行文字指令，並以「接受編輯」權限自動修改檔案。請只在信任該手機時開啟。", "默认关闭。开启后，已配对的手机可在本机的 Claude Code / Codex / Antigravity 会话中执行文字指令，并以“接受编辑”权限自动修改文件。请只在信任该手机时开启。", "Off by default. When on, the paired phone can run text commands in local Claude Code / Codex / Antigravity sessions with accept-edits permission (files may be modified automatically). Enable only if you trust the phone."),
+                    isOn: Binding(get: { model.remoteAllowCommands }, set: { model.setRemoteAllowCommands($0) })
+                )
             }
         }
     }

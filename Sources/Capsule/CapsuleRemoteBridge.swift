@@ -12,6 +12,27 @@ struct CapsuleRemoteConfig: Codable, Equatable, Sendable {
     var phonePublicKey: String = ""
     var phoneName: String = ""
     var allowLockedReplies: Bool = false
+    var allowRemoteCommands: Bool = false
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, relayURL, relaySecret, pairId, macPublicKey, phonePublicKey, phoneName, allowLockedReplies, allowRemoteCommands
+    }
+
+    /// Tolerant: configs saved by older builds (missing keys) still load.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
+        relayURL = (try? c.decode(String.self, forKey: .relayURL)) ?? ""
+        relaySecret = (try? c.decode(String.self, forKey: .relaySecret)) ?? ""
+        pairId = (try? c.decode(String.self, forKey: .pairId)) ?? ""
+        macPublicKey = (try? c.decode(String.self, forKey: .macPublicKey)) ?? ""
+        phonePublicKey = (try? c.decode(String.self, forKey: .phonePublicKey)) ?? ""
+        phoneName = (try? c.decode(String.self, forKey: .phoneName)) ?? ""
+        allowLockedReplies = (try? c.decode(Bool.self, forKey: .allowLockedReplies)) ?? false
+        allowRemoteCommands = (try? c.decode(Bool.self, forKey: .allowRemoteCommands)) ?? false
+    }
 
     var isPaired: Bool { !pairId.isEmpty && !phonePublicKey.isEmpty }
     var hasPendingPair: Bool { !pairId.isEmpty && phonePublicKey.isEmpty }
@@ -73,6 +94,8 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
 
     var onStateChanged: ((ConnectionState, CapsuleRemoteConfig, CapsuleRemotePairCode?, String?) -> Void)?
     var onRemoteAction: ((RemoteIncomingAction) -> Void)?
+    /// Supplies the `caps` message (given the current commandsEnabled flag); sent right after `hello` and on toggle.
+    var capsProvider: ((Bool) -> RemoteOutboundMessage)?
 
     init(
         defaults: UserDefaults = .standard,
@@ -143,6 +166,13 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         config.allowLockedReplies = allow
         saveConfig()
         notifyState()
+    }
+
+    func setAllowRemoteCommands(_ allow: Bool) {
+        config.allowRemoteCommands = allow
+        saveConfig()
+        notifyState()
+        pushCaps()
     }
 
     func updateRelaySettings(url: String, secret: String) {
@@ -273,6 +303,17 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
             pending: dtos
         )
         sendEncrypted(msg, expires: nil)
+        pushCaps()
+    }
+
+    func pushCaps() {
+        guard let msg = capsProvider?(config.allowRemoteCommands) else { return }
+        sendEncrypted(msg, expires: Int(Date().timeIntervalSince1970) + 30)
+    }
+
+    /// Chat replies expire after 30 s so they never crowd out task alerts in the relay's offline queue.
+    func pushChat(_ msg: RemoteOutboundMessage) {
+        sendEncrypted(msg, expires: Int(Date().timeIntervalSince1970) + 30)
     }
 
     func pushEvent(_ event: IslandEvent) {
@@ -483,6 +524,19 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
                 case "dismiss":
                     if let taskId = inbound.taskId {
                         onRemoteAction?(.dismiss(taskId: taskId))
+                    }
+                case "sessions.list":
+                    if let reqId = inbound.reqId {
+                        onRemoteAction?(.chat(.sessionsList(reqId: reqId, provider: inbound.provider, limit: inbound.limit)))
+                    }
+                case "session.open":
+                    if let reqId = inbound.reqId, let p = inbound.provider, let sid = inbound.sessionId {
+                        onRemoteAction?(.chat(.sessionOpen(reqId: reqId, provider: p, sessionId: sid,
+                                                          before: inbound.before, limit: inbound.limit, knownTotal: inbound.knownTotal)))
+                    }
+                case "session.send":
+                    if let reqId = inbound.reqId, let p = inbound.provider, let sid = inbound.sessionId, let text = inbound.text {
+                        onRemoteAction?(.chat(.sessionSend(reqId: reqId, provider: p, sessionId: sid, text: text)))
                     }
                 default:
                     // Any unknown or disallowed action (such as "allow") is strictly ignored
