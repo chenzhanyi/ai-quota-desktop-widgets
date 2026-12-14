@@ -6,13 +6,13 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-免%20Xcode%20编译-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.6.7-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.6.8-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
 [繁體中文](README.md) · **简体中文** · [English](README.en.md)
 
-<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.7/AIQuota-v1.6.7-macOS-arm64.dmg"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BD%BD-v1.6.7%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="立即下载" /></a>
+<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.8/AIQuota-v1.6.8-macOS-arm64.dmg"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BD%BD-v1.6.8%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="立即下载" /></a>
 
 [历史版本](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases) · [功能总览](#支持项目一览) · [效果截图](#效果截图) · [快速安装](#安装方式) · [隐私与数据来源](#数据来源与隐私原则) · [更新日志](CHANGELOG.md)
 
@@ -34,7 +34,7 @@
 
 同时开着 Claude、Codex、DeepSeek、Antigravity、Grok 跑任务？不用再挨个切窗口盯进度。任务胶囊住在刘海下方，哪个 AI 有动静就从屏幕顶端“吸”出来：
 
-- **⚡ 完成即弹**：任务完成时黑色胶囊从刘海滑出并响一声，约 3.5 秒后被吸回刘海。不抢焦点、不打断输入。
+- **⚡ 完成即弹**：任务完成时黑色胶囊从刘海滑出并响一声，约 3.5 秒后被吸回刘海。不抢焦点、不打断输入。开启“监听所有对话”后，Codex 每轮只在主对话发出最终回复时提醒一次。子代理和后台审查结束时不会提示完成。
 - **📝 胶囊里直接作答**：AI 提问（单选、多选、自由输入）时胶囊展开成问卷卡，点完提交，答案送回原对话。推荐选项只标注，不替你预选。
 - **🛡 权限只拒不放**：遇到命令审批，胶囊只提供“拒绝本次操作”或回到原程序，**永远不会自动批准**。锁屏、超时、重放或桌面已处理，一律停止提交。
 - **🎬 精修动效**：弹出、展开、提交收起、取消吸回，每段都是逐帧调过的“精灵”动画，60 fps；系统开启“减弱动态效果”时自动改为淡入淡出。
@@ -130,7 +130,7 @@
 
 ### 方式一：DMG 直接安装（推荐）
 
-1. 前往 [Releases 发行页](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下载最新的 `AIQuota-v1.6.7-macOS-arm64.dmg`（支持 Apple Silicon M 系列、macOS 14+）。
+1. 前往 [Releases 发行页](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) 下载最新的 `AIQuota-v1.6.8-macOS-arm64.dmg`（支持 Apple Silicon M 系列、macOS 14+）。
 2. 打开 DMG，将 **`AI 額度.app`** 拖拽至「应用程序」文件夹后启动即可（升级前请先从顶部菜单栏退出旧版）。
 
 ### 方式二：从源码一键编译（免 Xcode）

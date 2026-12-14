@@ -6,13 +6,13 @@
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-No%20Xcode%20Required-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.6.7-4D6BFE?style=flat-square)
+![Version](https://img.shields.io/badge/version-v1.6.8-4D6BFE?style=flat-square)
 ![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
 
 [繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**
 
-<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.7/AIQuota-v1.6.7-macOS-arm64.dmg"><img src="https://img.shields.io/badge/Download-v1.6.7%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="Download" /></a>
+<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.8/AIQuota-v1.6.8-macOS-arm64.dmg"><img src="https://img.shields.io/badge/Download-v1.6.8%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="Download" /></a>
 
 [All releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases) · [Supported Providers](#supported-widgets) · [Screenshots](#screenshots) · [Installation](#installation) · [Privacy & Data Sources](#data-sources--privacy) · [Changelog](CHANGELOG.md)
 
@@ -34,7 +34,7 @@
 
 Running Claude, Codex, DeepSeek, Antigravity and Grok at once? Stop tab-hopping to check on them. The Task Capsule lives under the notch and drops down whenever one of them needs you:
 
-- **⚡ Done, instantly**: a black capsule slides out of the notch with a chime, then gets pulled back in after about 3.5 s. It never steals focus.
+- **⚡ Done, instantly**: a black capsule slides out of the notch with a chime, then gets pulled back in after about 3.5 s. It never steals focus. With **Watch all conversations** enabled, Codex sends one alert per turn when the main conversation receives its final reply. Subagents and background reviews finish silently.
 - **📝 Answer right in the capsule**: when an AI asks you something (single choice, multiple choice, free text), the capsule expands into a form and sends your answer back to the original chat. Recommended options are marked, never preselected.
 - **🛡 Deny-only approvals**: for command approvals the capsule offers only "Deny this once" or a jump back to the app. **It never auto-approves.** Locked screen, timeout, replay or already-handled on the desktop all stop a submission.
 - **🎬 Hand-tuned motion**: appear, expand, submit-and-fold and the cancel "genie" are all tuned frame by frame at 60 fps, and fall back to a fade with Reduce Motion.
@@ -130,7 +130,7 @@ The Settings window smoothly animates its height per tab. The **Updates** tab co
 
 ### Option 1: Direct DMG Install (Recommended)
 
-1. Download the latest `AIQuota-v1.6.7-macOS-arm64.dmg` from [GitHub Releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) (Apple Silicon, macOS 14+).
+1. Download the latest `AIQuota-v1.6.8-macOS-arm64.dmg` from [GitHub Releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) (Apple Silicon, macOS 14+).
 2. Open the DMG and drag **`AI 額度.app`** into `Applications`, then launch (quit any previous version from the menu bar before upgrading).
 
 ### Option 2: Build from Source (No Xcode Required)
