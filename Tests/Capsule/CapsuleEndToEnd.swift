@@ -266,6 +266,33 @@ private final class Child {
         check(waitShown(13)?.kind == .done && done.waitExit(4) == 0 && done.text.contains("delivered"),"CLI 完成回執")
         let invalid = try Child(exe,["--call","claude","approve"],home:home,channel:channel)
         check(invalid.waitExit(3) == 2 && shown.count == 13,"CLI 不接受審批指令")
+
+        // Hook-only clients still get a main-turn Stop. With history on, wait for task_complete.
+        let before = shown.count
+        let childStop = try hook("codex", stop.merging(["root_turn_id":"parent","turn_id":"child"]) { $1 })
+        let emptyStop = try hook("codex", stop.merging(["turn_id":"empty","last_assistant_message":" "]) { $1 })
+        check(childStop.waitExit(5) == 0 && emptyStop.waitExit(5) == 0 && shown.count == before,
+              "僅使用 Hook 時，Codex 子回合與無回覆的 Stop 不提示完成")
+        service.configure(enabled:true,unlocked:true,signals:false)
+        let thread = UUID().uuidString.lowercased()
+        let early = try hook("codex", stop.merging(["session_id":thread,"turn_id":"final"]) { $1 })
+        check(early.waitExit(5) == 0 && shown.count == before,"監聽中 Codex Stop 正常結束，不提前提醒")
+        let logs = home.appendingPathComponent(".codex/sessions/2026/12/13")
+        try FileManager.default.createDirectory(at:logs,withIntermediateDirectories:true)
+        let rollout = logs.appendingPathComponent("rollout-test-" + thread + ".jsonl")
+        try Data("""
+        {"type":"session_meta","payload":{"thread_source":"user"}}
+        {"type":"event_msg","payload":{"type":"task_complete","turn_id":"final","root_turn_id":"final","last_agent_message":"Done"}}
+
+        """.utf8).write(to:rollout)
+        service.changed(paths:[rollout.path])
+        let final = waitShown(before+1)
+        check(shown.count == before+1 && final?.source == "唯讀" && final?.kind == .done &&
+              final?.codexThread == UUID(uuidString:thread),"Codex 主對話最終紀錄只提醒一次並保留對話入口")
+        let other = try hook("claude",stop)
+        check(waitShown(before+2)?.provider == .claude && other.waitExit(5) == 0,"監聽中其他平台的 Stop 仍有效")
+        service.configure(enabled:false,unlocked:true,signals:false)
+
         // HOME is the temporary root created above. Exercise CLI dispatch without client data.
         func setup(_ args:[String], _ expected:Int32 = 0) throws -> String {
             let child = try Child(exe,["--setup"] + args + ["--json"],home:home,channel:channel)
@@ -498,6 +525,55 @@ private final class Child {
         let base = ag.lastPathComponent
         check(names.isSubset(of: [base, base + "-wal", base + "-shm"]) && names.contains(base),
               "Antigravity 只分析私有暫存副本，原資料夾未新增檔案")
+
+        // Codex may copy the parent's metadata and earlier turns into a child rollout.
+        do {
+            func rollout(_ fields: Packet, thread: UUID = UUID()) -> URL {
+                let id = thread.uuidString.lowercased()
+                let url = codexDir.appendingPathComponent("rollout-test-" + id + ".jsonl")
+                append(url, line(["type":"session_meta", "payload":fields.merging(["id":id]) { _, new in new }]))
+                return url
+            }
+            func completion(_ turn: String, parent: String? = nil, message: Any = "Done") -> Data {
+                let payload: Packet = ["type":"task_complete", "turn_id":turn, "root_turn_id":parent ?? turn,
+                                       "last_agent_message":message]
+                return line(["type":"event_msg", "payload":payload])
+            }
+            let existing = rollout(["thread_source":"subagent"])
+            let turns = HistoryReader(home: root)
+            _ = turns.poll()
+            append(existing, event) // Older completion with no root_turn_id.
+            check(shown(turns.poll(changedPaths:[existing.path])).isEmpty, "Codex 啟動前建立的子代理完成不提醒")
+
+            let child = rollout(["source":["subagent":["thread_spawn":["depth":1]]]])
+            let guardian = rollout(["thread_source":"guardian_review"])
+            append(child, line(["type":"session_meta", "payload":["thread_source":"user"]]) + completion("copied"))
+            append(guardian, completion("review"))
+            check(shown(turns.poll()).isEmpty, "Codex 新子代理繼承的主對話紀錄與背景審查完成不提醒")
+
+            let thread = UUID()
+            let main = rollout(["thread_source":"user", "source":"vscode"], thread:thread)
+            append(main, completion("step", parent:"final") + completion("empty", message:" \n") +
+                   completion("null", message:NSNull()) + line(["type":"event_msg", "payload":["type":"turn_aborted"]]))
+            check(shown(turns.poll(changedPaths:[main.path])).isEmpty, "Codex 內部步驟、空回覆與中止不提示成功")
+            let prompt = line(["type":"response_item","payload":["type":"function_call","call_id":"q",
+                               "name":"request_user_input","arguments":syncQ]])
+            append(main,prompt)
+            append(child,prompt)
+            let prompts = shown(turns.poll())
+            let childQuestion = prompts.first { $0.codexThread != thread }?.id
+            append(main,completion("nested",parent:"final"))
+            append(child,completion("nested",parent:"final"))
+            let ended = turns.poll()
+            check(prompts.count == 2 && ended.count == 1 && ended.contains {
+                if case .close(let id,_) = $0 { return id == childQuestion }; return false
+            } && turns.pendingCount == 1,"Codex 子回合結束只關閉子代理待答，保留主對話問卷")
+            append(main, completion("final") + completion("final"))
+            append(child, completion("child"))
+            let final = shown(turns.poll())
+            check(final.map(\.kind) == [.done] && final.first?.codexThread == thread && turns.pendingCount == 0 && turns.poll().isEmpty,
+                  "Codex 主對話最終回合只提醒一次，子代理後續完成仍不提醒")
+        }
     }
 
     static func settingsChecks() {

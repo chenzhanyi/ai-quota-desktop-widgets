@@ -2,6 +2,7 @@ import Foundation
 import CZstd
 
 private let chunkSize = 64 << 10
+private let lineLimit = 2 << 20
 
 private final class Lines {
     let provider: Service
@@ -50,7 +51,7 @@ private final class Lines {
             let line = base.advanced(by:start)
             let lf = memchr(line,10,block.count-start)
             let count = lf.map { UnsafeRawPointer($0) - line } ?? (block.count-start)
-            if partial.count + count > 2<<20 {
+            if partial.count + count > lineLimit {
                 discard = true
                 partial = Data()
             }
@@ -69,6 +70,29 @@ private final class Lines {
             start += count+1
         }
     }
+}
+
+// A child can inherit the parent's session_meta and completed turns. Only its own
+// first row identifies the rollout, even if monitoring began halfway through it.
+func codexMainThread(_ fd: Int32, size: Int) throws -> Bool {
+    var header = Data()
+    let limit = min(size,lineLimit+1)
+    while header.count < limit {
+        var block = Data(count:min(chunkSize,limit-header.count))
+        let n = block.withUnsafeMutableBytes { pread(fd,$0.baseAddress,$0.count,off_t(header.count)) }
+        if n < 0 && errno == EINTR { continue }
+        guard n > 0 else { throw Wire.Failure.invalid }
+        let bytes = block.prefix(n)
+        if let end = bytes.firstIndex(of:10) {
+            header.append(bytes[..<end])
+            guard let row = try? JSONSerialization.jsonObject(with:header) as? Packet else { return false }
+            guard row["type"] as? String == "session_meta" else { return true } // Older, headerless rollouts.
+            guard let meta = row["payload"] as? Packet else { return false }
+            return CodexCompletion.isMainThread(meta)
+        }
+        header.append(bytes)
+    }
+    return false
 }
 
 private func feed(_ fd: Int32, count: Int, cancelled: ()->Bool,

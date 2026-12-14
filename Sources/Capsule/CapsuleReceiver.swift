@@ -82,6 +82,9 @@ final class LocalService {
     func notify(_ item: Delivery) {
         switch item {
         case .show(let e) where e.kind == .done:
+            // Stop can precede the final record. Acknowledge the hook in receive(),
+            // but let the rollout decide whether this Codex turn actually finished.
+            if monitor.running && e.provider == .codex && e.source == "Hook" { return }
             let key = e.provider.rawValue + "/" + e.session
             let now = ProcessInfo.processInfo.systemUptime
             if let (last,source) = recent[key], source != e.source && now-last < 5 { return }

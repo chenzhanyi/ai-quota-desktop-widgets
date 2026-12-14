@@ -1,6 +1,25 @@
 import Foundation
 import SQLite3
 
+enum CodexCompletion {
+    static func isMainThread(_ fields: Packet) -> Bool {
+        if let source = fields["thread_source"] as? String, source != "user" { return false }
+        if let parent = fields["parent_thread_id"] as? String, !parent.isEmpty { return false }
+        let source = fields["source"]
+        return source as? String != "subagent" && (source as? Packet)?["subagent"] == nil
+    }
+
+    static func isRootTurn(_ fields: Packet, turn: String) -> Bool {
+        isMainThread(fields) && (fields["root_turn_id"] == nil || fields["root_turn_id"] as? String == turn)
+    }
+
+    // Older clients omit the reply. An explicitly empty reply is not a success.
+    static func hasReply(_ value: Any?) -> Bool {
+        guard let message = value else { return true }
+        return (message as? String)?.trimmed.isEmpty == false
+    }
+}
+
 enum HistoryRecord: Encodable {
     case done(String)
     case ask(String,[Question])
@@ -8,6 +27,7 @@ enum HistoryRecord: Encodable {
     case attention(String)
     case resolved(String)
     case codexReply(String,String)
+    case codexChildEnd
     case clear
 
     static func parse(_ data: Data, provider: Service) -> [HistoryRecord] {
@@ -24,9 +44,15 @@ enum HistoryRecord: Encodable {
         switch provider {
         case .codex:
             guard let p = row["payload"] as? Packet, let type = p["type"] as? String else { return [] }
-            if kind == "event_msg" {
-                if type == "task_complete", let turn = p["turn_id"] as? String { return [.done(turn)] }
+            if kind == "event_msg", type == "task_complete" || type == "turn_aborted" {
+                let turn = p["turn_id"] as? String
+                if let turn, !CodexCompletion.isRootTurn(p,turn:turn) { return [.codexChildEnd] }
                 if type == "turn_aborted" { return [.clear] }
+                guard let turn else { return [] }
+                guard CodexCompletion.hasReply(p["last_agent_message"]),
+                      p["error"] == nil || p["error"] is NSNull || p["error"] as? Bool == false
+                else { return [.clear] }
+                return [.done(turn)]
             }
             guard kind == "response_item" else { return [] }
             if type == "function_call", let name = p["name"] as? String {
