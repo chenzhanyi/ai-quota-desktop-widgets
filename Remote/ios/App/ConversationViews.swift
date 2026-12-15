@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConversationListView: View {
     @ObservedObject var store: Conversations
+    let icons: [String: CGImage]
     @State private var search = ""
 
     private var matches: [RemoteSessionDTO] {
@@ -52,11 +53,15 @@ struct ConversationListView: View {
                 ForEach(sessions, id: \.conversationKey) { session in
                     NavigationLink(value: session.conversationKey) {
                         HStack(spacing: 12) {
-                            Image(systemName: "chevron.left.forwardslash.chevron.right")
-                                .font(.callout.bold())
-                                .foregroundStyle(.tint)
-                                .frame(width: 38, height: 38)
-                                .background(.tint.opacity(0.12), in: Circle())
+                            if let icon = icons[session.provider] {
+                                ProviderIcon(image: icon, size: 38)
+                            } else {
+                                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                    .font(.callout.bold())
+                                    .foregroundStyle(.tint)
+                                    .frame(width: 38, height: 38)
+                                    .background(.tint.opacity(0.12), in: Circle())
+                            }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(session.title.isEmpty ? "未命名對話" : session.title)
                                     .font(.headline).lineLimit(2)

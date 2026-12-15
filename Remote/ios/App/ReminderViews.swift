@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor
 struct ReminderListView: View {
     @ObservedObject var store: Reminders
+    let icons: [String: CGImage]
 
     var body: some View {
         NavigationStack {
@@ -33,9 +34,13 @@ struct ReminderListView: View {
         let done = task.kind == "done"
         return Section {
             HStack {
-                Image(systemName: done ? "checkmark.circle.fill" : approval ? "lock.shield" : "bubble.left")
-                    .foregroundStyle(done ? Color.green : approval ? .orange : .accentColor)
-                    .accessibilityHidden(true)
+                if let icon = icons[task.provider] {
+                    ProviderIcon(image: icon, size: 28)
+                } else {
+                    Image(systemName: done ? "checkmark.circle.fill" : approval ? "lock.shield" : "bubble.left")
+                        .foregroundStyle(done ? Color.green : approval ? .orange : .accentColor)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(task.providerTitle.isEmpty ? task.provider : task.providerTitle).font(.headline)
                     if !task.session.isEmpty { Text(task.session).font(.caption).foregroundStyle(.secondary) }

@@ -69,6 +69,7 @@ final class PhoneUITests: XCTestCase {
         tab("額度")
         _ = find("quota-codex-0")
         XCTAssertTrue(find("quota-status-deepseek").label.contains("權限不足"))
+        XCTAssertFalse(app.staticTexts["quota-deepseek-0"].exists)
         capture("05-quota")
         tab("設定")
         let unpair = find("unpair")

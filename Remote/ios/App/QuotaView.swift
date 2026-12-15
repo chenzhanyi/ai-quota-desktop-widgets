@@ -1,5 +1,18 @@
 import SwiftUI
 
+extension RemoteQuotaSnapshot {
+    var redacted: Self {
+        // Resolve duplicate IDs before publishing. A denial overrides every reading for that provider.
+        var denied: [String: RemoteQuotaCard] = [:]
+        for card in cards where card.status.hasPrefix("權限不足") {
+            denied[card.id] = RemoteQuotaCard(id: card.id, title: card.title, status: "權限不足，請前往 Mac 取得權限")
+        }
+        var seen = Set<String>()
+        let unique = cards.filter { seen.insert($0.id).inserted }.map { denied[$0.id] ?? $0 }
+        return Self(updatedAt: updatedAt, cards: unique)
+    }
+}
+
 struct QuotaView: View {
     @ObservedObject var hub: PhoneHub
 
@@ -10,7 +23,7 @@ struct QuotaView: View {
                     List {
                         Section {
                             ForEach(snapshot.cards, id: \.id) { card in
-                                QuotaCardView(card: card)
+                                QuotaCardView(card: card, icon: hub.icons[card.id])
                             }
                         } header: {
                             HStack {
@@ -34,17 +47,13 @@ struct QuotaView: View {
 }
 
 private struct QuotaCardView: View {
-    private let card: RemoteQuotaCard
-
-    init(card: RemoteQuotaCard) {
-        self.card = card.status.hasPrefix("權限不足")
-            ? RemoteQuotaCard(id: card.id, title: card.title, status: card.status)
-            : card
-    }
+    let card: RemoteQuotaCard
+    let icon: CGImage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
+                if let icon { ProviderIcon(image: icon, size: 26) }
                 Text(card.title).font(.headline)
                 if !card.badge.isEmpty && !card.rows.isEmpty {
                     Text(card.badge).font(.caption.weight(.medium)).foregroundStyle(.tint)

@@ -241,6 +241,8 @@ struct RemoteQuotaCard: Codable, Equatable, Sendable {
     var rows: [RemoteQuotaRow] = []
     var footnote: String = ""
     var trend: [Double] = []
+    var stats: [RemoteQuotaRow]? = nil
+    var models: [RemoteQuotaRow]? = nil
 }
 
 struct RemoteQuotaSnapshot: Codable, Equatable, Sendable {
@@ -262,6 +264,7 @@ struct RemoteOutboundMessage: Codable, Sendable {
     var reqId: String? = nil
     var commandsEnabled: Bool? = nil
     var providers: [RemoteProviderCap]? = nil
+    var icons: [String: String]? = nil
     var sessions: [RemoteSessionDTO]? = nil
     var provider: String? = nil
     var sessionId: String? = nil

@@ -44,6 +44,8 @@ jobs:
           done
       - name: Build and test on iPhone Simulator
         run: |
+          export TEST_ICON="$RUNNER_TEMP/tool.png"
+          sips -z 64 64 Remote/ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out "$TEST_ICON"
           node Remote/ios/Tests/ui-relay.mjs &
           relay=$!
           trap 'kill "$relay" 2>/dev/null || true' EXIT

@@ -2,11 +2,13 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { createRelayServer } from '../../server/relay.mjs';
 import { b64uEncode, b64uDecode, generateX25519Keypair, deriveSharedKey,
          encryptEnvelope, decryptEnvelope } from '../../server/crypto-e2ee.mjs';
 
 const adminKey = randomUUID();
+const icons = process.env.TEST_ICON ? {codex: readFileSync(process.env.TEST_ICON, 'base64')} : {};
 const relay = createRelayServer({ adminKey });
 const base = 'http://127.0.0.1:18709';
 relay.listen(18709, '127.0.0.1');
@@ -62,7 +64,7 @@ async function invite() {
     const { kind, reqId, provider } = request;
     if (kind === 'sync') {
       send({ kind: 'hello', macLocked: false, allowLockedReplies: false, pending });
-      send({ kind: 'caps', commandsEnabled: true, providers });
+      send({ kind: 'caps', commandsEnabled: true, providers, icons });
       send({ kind: 'quota', quota: { updatedAt: now, cards: [
         { id: 'codex', title: 'Codex', badge: 'Pro', updatedAt: now, status: '', rows: [
           { label: '每週已用', value: '26%', percent: 26, detail: '週一重置' }
@@ -70,6 +72,9 @@ async function invite() {
         { id: 'claude', title: 'Claude', badge: 'Desktop', updatedAt: now, status: '', rows: [
           { label: '5 小時已用', value: '12%', percent: 12, detail: '' },
           { label: '每週已用', value: '58%', percent: 58, detail: '' }
+        ], footnote: '', trend: [] },
+        { id: 'deepseek', title: 'DeepSeek', badge: '', status: '', rows: [
+          { label: '已撤銷', value: 'USD 987.65', detail: '' }
         ], footnote: '', trend: [] },
         { id: 'deepseek', title: 'DeepSeek', badge: '', status: '權限不足，請前往 Mac 取得權限',
           rows: [], footnote: '', trend: [] }

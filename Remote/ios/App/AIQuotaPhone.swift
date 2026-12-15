@@ -1,5 +1,34 @@
 import SwiftUI
 import UserNotifications
+import ImageIO
+
+struct ProviderIcon: View {
+    let image: CGImage
+    let size: CGFloat
+
+    static func decode(_ payload: [String: String]) -> [String: CGImage] {
+        // Validate the PNG signature and 64×64 IHDR before allocating a bitmap.
+        let header: [UInt8] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13,
+                               73, 72, 68, 82, 0, 0, 0, 64, 0, 0, 0, 64]
+        var icons: [String: CGImage] = [:]
+        for id in ["codex", "claude", "antigravity", "deepseek", "grok"] {
+            guard let encoded = payload[id], encoded.utf8.count <= 12_000,
+                  let data = Data(base64Encoded: encoded), data.starts(with: header),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  CGImageSourceGetCount(source) == 1,
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+                  CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+                  image.width == 64, image.height == 64 else { continue }
+            icons[id] = image
+        }
+        return icons
+    }
+
+    var body: some View {
+        Image(decorative: image, scale: 2).renderingMode(.original).resizable()
+            .frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
 
 @main
 struct AIQuotaPhone: App {
@@ -41,6 +70,7 @@ final class PhoneHub: ObservableObject {
     let reminders = Reminders()
     @Published private(set) var status: LinkStatus = .unpaired
     @Published private(set) var quota: RemoteQuotaSnapshot?
+    @Published private(set) var icons: [String: CGImage] = [:]
     @Published var invitation = ""
     @Published var tab = 0
     @Published var banner: String?
@@ -53,8 +83,11 @@ final class PhoneHub: ObservableObject {
         link.onMessage = { [weak self] data in
             guard let self, let message = try? JSONDecoder().decode(RemoteOutboundMessage.self, from: data) else { return }
             switch message.kind {
-            case "quota": quota = message.quota
-            case "sessions", "caps", "messages", "sendResult": conversations.receive(message)
+            case "quota": quota = message.quota?.redacted
+            case "caps":
+                if let payload = message.icons { icons = ProviderIcon.decode(payload) }
+                conversations.receive(message)
+            case "sessions", "messages", "sendResult": conversations.receive(message)
             default: reminders.receive(message)
             }
         }
@@ -66,6 +99,7 @@ final class PhoneHub: ObservableObject {
         status = state
         if state == .unpaired {
             quota = nil
+            icons = [:]
             conversations.reset()
             reminders.reset()
             tab = 0
@@ -123,9 +157,9 @@ private struct PhoneTabs: View {
 
     var body: some View {
         TabView(selection: $hub.tab) {
-            ConversationListView(store: hub.conversations)
+            ConversationListView(store: hub.conversations, icons: hub.icons)
                 .tabItem { Label("對話", systemImage: "bubble.left.and.bubble.right") }.tag(0)
-            ReminderListView(store: reminders)
+            ReminderListView(store: reminders, icons: hub.icons)
                 .tabItem { Label("提醒", systemImage: "bell") }.badge(reminders.pendingCount).tag(1)
             QuotaView(hub: hub)
                 .tabItem { Label("額度", systemImage: "chart.bar.fill") }.tag(3)
