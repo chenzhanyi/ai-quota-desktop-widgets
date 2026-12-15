@@ -179,10 +179,10 @@ private fun NotificationSettings(hasPending: Boolean) {
             context.openOverlaySettings()
         }
         Setting(Icons.Outlined.BatteryChargingFull, "背景執行",
-            if (xiaomi || vivo) "前往設定" else if (battery) "不受限制" else "系統管理",
+            if (xiaomi) "前往設定" else if (battery) "不受限制" else "系統管理",
             when {
                 xiaomi -> "若背景斷線，選擇「無限制」"
-                vivo -> "若背景斷線，檢查「允許後台使用」"
+                vivo -> "點「允許後台使用」文字，選「無限制」"
                 else -> "減少省電模式造成的斷線"
             }) {
             val batteryPage = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -193,6 +193,12 @@ private fun NotificationSettings(hasPending: Boolean) {
                 .setPackage("com.android.settings"), batteryPage)
             else if (battery) context.openAppSettings(batteryPage)
             else context.openAppSettings(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, uri), batteryPage)
+        }
+        // OriginOS can freeze an app even when Android battery optimization is off.
+        // Only the system battery page is available to third-party apps.
+        if (vivo) Setting(Icons.Outlined.BatterySaver, "後台耗電管理", "前往電池",
+            "捲到底部，為「AI 額度膠囊」選「允許後台耗電」") {
+            context.openAppSettings(Intent(Intent.ACTION_POWER_USAGE_SUMMARY))
         }
         if (xiaomi) Setting(Icons.Outlined.PowerSettingsNew, "自啟動", "應用資訊", "需要背景重啟時開啟") {
             context.openAppSettings()
