@@ -4,15 +4,19 @@ Track AI quotas, token usage and remaining mobile data on your Mac. On Android, 
 
 [繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**　｜　[Changelog](CHANGELOG.md) · [All releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-## Download v1.8.0
+## Download v1.8.1
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| **Mac** | [DMG installer](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.dmg) · [ZIP archive](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.zip) | Apple Silicon, macOS 14 or later. Choose either format. |
-| **Android** | [Release APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-android.apk) | Android 10 or later, paired with a Mac. |
-| **Server** | [Relay and web client ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-server.zip) | Host your own HTTPS relay with Docker Compose or Ubuntu and systemd. |
+| **Mac** | [DMG installer](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.dmg) · [ZIP archive](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.zip) | Apple Silicon, macOS 14 or later. Choose either format. |
+| **Android** | [Release APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 or later, paired with a Mac. |
+| **Server** | [Relay and web client ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | Host your own HTTPS relay with Docker Compose or Ubuntu and systemd. |
 
-[SHA-256 checksums](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/SHA256SUMS-v1.8.0.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
+[SHA-256 checksums](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
+
+**New in v1.8.1**　When your Mac is locked but awake, you can review native questions from session logs on your phone. Select answers now and submit them after unlocking the Mac. This release also fixes a crash when scrolling to the end of the Claude session list and adds previews for all eight Android widgets.
+
+**Upgrading**　Update the Mac and Android apps together. You can keep your pairing and existing relay. If you use the browser client, [update the server and web files](Remote/README.md#升級既有中繼) too.
 
 **For local widgets and reminders, the Mac app is all you need.** Quit the previous version from the menu bar and drag `AI 額度.app` into Applications. This build is locally signed and hasn't been notarized by Apple. Review permissions under **Settings → Access** if prompted after upgrading.
 
@@ -33,14 +37,14 @@ Keep your Mac awake with AIQuota running. Android can show a capsule over other 
 
 | Device | Verified features and limits |
 | --- | --- |
-| **vivo X300 Pro** (V2502A, Android 17, OriginOS 7) | Tested pairing, encrypted conversations and replies, forms, background capsules, quota sync, access revocation, reconnection and home screen widgets with sample data. If background alerts are delayed, check [both battery settings](Remote/README.md#android-app). |
+| **vivo X300 Pro** (V2502A, Android 17, OriginOS 7) | Verified background questions, a single alert for repeated completion events, questions from a locked Mac, Codex replies, Claude list scrolling and all eight widget previews in v1.8.1. Earlier tests covered pairing, quota sync, access revocation, reconnection and widget resizing. If background alerts are delayed, check [both battery settings](Remote/README.md#android-app). |
 | **Xiaomi 10S** (M2102J2SC, Android 13, HyperOS 1.0.4.0) | Tested pairing, conversations and replies, background capsules, forms, completion alerts, reconnection and unpairing in v1.7.0. The new widgets still need verification on this model. |
 
 Other Android 10+ devices, including OPPO phones, have limited test coverage. The app draws its own capsule and requires overlay permission.
 
 ### Quotas and Android home screen widgets
 
-Update both the Mac and Android apps to v1.8.0. You can keep your existing v1.7.0 relay. Open **額度** on the paired phone to see Codex, Claude, Antigravity, DeepSeek, eSIM data, Grok Bot and token totals. The phone uses readings and app icons from your Mac. Grant missing access on the Mac. No provider API keys are needed on the phone.
+Open **額度** on the paired phone to see Codex, Claude, Antigravity, DeepSeek, eSIM data, Grok Bot and token totals. The phone uses readings and app icons from your Mac. Grant missing access on the Mac. No provider API keys are needed on the phone.
 
 Long-press an empty spot on the home screen, open Widgets and find **AI 額度膠囊**. Choose the overview or one of seven individual cards. The dark 4×2 and 2×2 widgets expand to show more detail where supported. Tap a widget for the full quota page. Anyone who can see your home screen can see these readings.
 
@@ -62,7 +66,7 @@ Long-press an empty spot on the home screen, open Widgets and find **AI 額度�
 
 **Using a browser**　On the Mac, set a password of at least 12 characters under **Remote phone → Web access password**. The site stays locked until you set it. Sign in, pair and keep the page open. Sessions last 12 hours. Changing the password signs out all browsers and preserves the pairing.
 
-A Mac pairs with one client at a time. **Generating a new code replaces the existing pairing.** If a test build uses the same Android package name with a different signature, save drafts and unpair before uninstalling it. Uninstalling clears its local data. The Mac release and Dev builds keep separate settings.
+A Mac pairs with one client at a time. **Generating a new code replaces the existing pairing.** Install the APK over the v1.7.0 or v1.8.0 release to keep your pairing. If a test build uses the same Android package name with a different signature, save drafts and unpair before uninstalling it. Uninstalling clears its local data. The Mac release and Dev builds keep separate settings.
 
 <details>
 <summary>Preview web pairing and a question in dark mode</summary>

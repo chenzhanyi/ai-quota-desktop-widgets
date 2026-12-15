@@ -4,15 +4,19 @@
 
 [繁體中文](README.md) · **简体中文** · [English](README.en.md)　｜　[更新日志](CHANGELOG.md) · [历史版本](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-## 下载 v1.8.0
+## 下载 v1.8.1
 
 | 平台 | 下载 | 使用条件 |
 | --- | --- | --- |
-| **Mac** | [DMG 安装映像](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.dmg) · [ZIP 压缩包](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.zip) | Apple Silicon，macOS 14 及以上。任选一个安装包。 |
-| **Android** | [正式版 APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-android.apk) | Android 10 及以上，需要与 Mac 配对。 |
-| **服务端** | [中继服务与网页 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-server.zip) | 自建 HTTPS 中继。支持 Docker Compose 或 Ubuntu 搭配 systemd。 |
+| **Mac** | [DMG 安装映像](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.dmg) · [ZIP 压缩包](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.zip) | Apple Silicon，macOS 14 及以上。任选一个安装包。 |
+| **Android** | [正式版 APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 及以上，需要与 Mac 配对。 |
+| **服务端** | [中继服务与网页 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | 自建 HTTPS 中继。支持 Docker Compose 或 Ubuntu 搭配 systemd。 |
 
-[SHA-256 校验码](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/SHA256SUMS-v1.8.0.txt) · [部署、配对与故障排查](Remote/README.md) · [Mac 任务胶囊指南](Resources/Capsule/CapsuleGuide.md)
+[SHA-256 校验码](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [部署、配对与故障排查](Remote/README.md) · [Mac 任务胶囊指南](Resources/Capsule/CapsuleGuide.md)
+
+**v1.8.1 更新重点**　Mac 锁屏且保持唤醒时，手机可收到会话记录中的原生问卷，先选答案，解锁 Mac 后再提交。修复 Android 滑到 Claude 对话列表底部时的闪退，补齐八款桌面挂件的预览。
+
+**升级方式**　更新 Mac 和 Android，保留现有配对。只用 Android 可沿用原中继。使用浏览器时，请一并[更新服务端和网页](Remote/README.md#升級既有中繼)。
 
 **仅在 Mac 上使用时**，下载 Mac 版即可。先从菜单栏退出旧版，把 `AI 額度.app` 拖入「应用程序」。这个版本使用本地签名，未经 Apple 公证。更新后若系统要求，请在「偏好设置 → 授权中心」重新确认权限。
 
@@ -33,14 +37,14 @@
 
 | 机型 | 实测功能与限制 |
 | --- | --- |
-| **vivo X300 Pro**（V2502A，Android 17，OriginOS 7） | 已用测试数据验证配对、加密对话与回复、问卷、后台胶囊、额度同步、撤销授权、断线重连和桌面挂件。若后台提醒延迟，请检查[两处电池设置](Remote/README.md#android-app)。 |
+| **vivo X300 Pro**（V2502A，Android 17，OriginOS 7） | v1.8.1 已实测后台问卷、主对话只提醒一次、Mac 锁屏时接收问卷、Codex 发送、Claude 列表滚动及八款挂件预览。前版已验证配对、额度同步、撤销授权、重连和挂件缩放。若后台提醒延迟，请检查[两处电池设置](Remote/README.md#android-app)。 |
 | **小米 10S**（M2102J2SC，Android 13，HyperOS 1.0.4.0） | v1.7.0 已实测配对、查看和回复对话、后台胶囊、问卷、完成提醒、断线重连及解除配对。新桌面挂件尚未在此机型上验证。 |
 
 其他 Android 10 及以上机型（包括 OPPO）尚未完成同等实机验证。后台胶囊由 App 绘制，需要悬浮窗权限。
 
 ### 手机额度与 Android 桌面挂件
 
-请将 Mac 和 Android 端都更新至 v1.8.0，可沿用 v1.7.0 中继。配对后，打开手机上的「額度」即可查看 Codex、Claude、Antigravity、DeepSeek、eSIM 流量、Grok Bot 和 Token 总览。读数和工具图标来自 Mac。遇到权限不足时，请在 Mac 上授权，手机无需填写各平台的 API 密钥。
+配对后，打开手机上的「額度」即可查看 Codex、Claude、Antigravity、DeepSeek、eSIM 流量、Grok Bot 和 Token 总览。读数和工具图标来自 Mac。遇到权限不足时，请在 Mac 上授权，手机无需填写各平台的 API 密钥。
 
 长按桌面空白处，在小组件列表中找到「AI 額度膠囊」，选择总览或七张独立卡片之一。深色挂件以 4×2 和 2×2 为主，支持调整大小的桌面可以拉高卡片查看更多信息。点按卡片打开完整额度页。桌面上的用量信息对旁人可见。
 
@@ -62,7 +66,7 @@
 
 **改用网页**　在 Mac「手机远程胶囊 → 网页访问密码」设置至少 12 个字符的密码，在浏览器中登录后再配对。未设置前，公开网址只会显示锁定页。登录有效期为 12 小时。修改密码会让所有浏览器退出登录，保留现有配对。请保持网页打开。
 
-一台 Mac 一次只能配对一个客户端。**生成新配对码会替换旧配对**。如果 Android 测试版和正式版包名相同、签名不同，请先保存草稿并解除配对，再卸载测试版。卸载会清除该应用的本地数据。Mac 正式版和 Dev 的设置各自独立。
+一台 Mac 一次只能配对一个客户端。**生成新配对码会替换旧配对**。Android v1.7.0 和 v1.8.0 正式版可直接覆盖安装。如果 Android 测试版和正式版包名相同、签名不同，请先保存草稿并解除配对，再卸载测试版。卸载会清除该应用的本地数据。Mac 正式版和 Dev 的设置各自独立。
 
 <details>
 <summary>查看网页配对与深色问卷</summary>

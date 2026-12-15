@@ -1,5 +1,35 @@
 # AI 額度更新日誌
 
+## v1.8.1（2026-12-15）
+
+Mac 鎖定但仍保持喚醒時，已配對的手機可以收到會話紀錄中的原生問卷。你可以先在手機選好答案，解鎖 Mac 後再送出。
+
+[Mac DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.dmg) · [Mac ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.zip) · [Android APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) · [服務端與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) · [SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt)
+
+### 遠端問卷與對話
+
+- 在 Mac 開啟「監聽所有對話」與「啟用遠端同步」。鎖屏期間仍能收到紀錄中的問題和完成提醒。只在視窗中顯示的問題須解鎖後讀取。Mac 睡眠或離線時無法即時推送。
+- Android 與網頁會依 Mac 的鎖定狀態及回覆權限啟用送出按鈕。只有開啟鎖屏回覆選項後，才能在鎖屏時直接處理支援的 MCP 或 Hook 任務。
+- 修正 Android 捲到 Claude 列表底部時可能閃退的問題。同一對話若出現在多個專案目錄，Mac 會選最近更新的紀錄。不同對話即使同名也會保留。
+- 從手機接續 Codex 對話失敗時，優先顯示實際錯誤摘要，略過外掛圖示路徑警告。若傳送逾時，請先核對 Mac 上的對話，避免重複傳送。
+
+### Android 桌面與背景提醒
+
+- 八款桌面掛件在選擇器中顯示卡片預覽。預覽使用示例資料，加入桌面後才顯示配對 Mac 的讀數。
+- **vivo X300 Pro**（V2502A，Android 17，OriginOS 7）已實測懸浮窗與自啟動入口分開、背景問卷、鎖屏收題、Codex 傳送、Claude 捲動及八款掛件預覽。測試中，子任務結束沒有觸發完成提醒，同一筆主對話完成紀錄重送後只提醒一次。
+- 若 vivo 背景提醒延遲，請在「背景執行」點「允許後台使用」這行文字，選「無限制」。再從「後台耗電管理」開啟系統電池頁，捲到底部，在同名選單為「AI 額度膠囊」選「允許後台耗電」。放寬限制可能增加耗電。
+- **小米 10S** 的基礎遠端功能在 v1.7.0 已實測，本版未複測。其他 Android 10 以上機型（含 OPPO）尚未完成同等驗證。
+
+### 升級方式
+
+更新 Mac 和 Android 即可保留有效配對，正式 APK 可覆蓋安裝。使用 Android 可沿用現有中繼。使用網頁請一併升級服務端並重新載入頁面，保留原有設定與資料目錄。
+
+Mac 版適用於 Apple Silicon、macOS 14 以上，採用本機簽章，未經 Apple 公證。
+
+[安裝、配對與電池設定](Remote/README.md)
+
+---
+
 ## v1.8.0（2026-12-15）
 
 在 Android 手機查看 Mac 已授權的額度，直接從桌面掌握用量。需同時更新 Mac 與 Android，可沿用 v1.7.0 中繼和有效配對。原正式 APK 可直接覆蓋安裝。

@@ -1,6 +1,6 @@
 # 遠端對話協議 · Android 與 Mac
 
-適用於 AI 額度 v1.8.0。下載、部署、升級及配對見[使用說明](README.md)。網頁版可接收提醒、回答問卷和拒絕單次操作，對話清單及文字指令由原生 App 提供。
+適用於 AI 額度 v1.8.1。下載、部署、升級及配對見[使用說明](README.md)。網頁版可接收提醒、回答問卷和拒絕單次操作，對話清單及文字指令由原生 App 提供。
 
 ## 連線與封包
 
@@ -37,6 +37,7 @@ Mac 在同步與讀數變更時送出 `kind=quota`，`quota` 包含 `updatedAt` 
 ## 對話與分頁
 
 - Mac 讀取 `codex`、`claude`、`antigravity`、`deepseek` 的本機紀錄。Codex 依開頭的工作階段資料排除可辨識的子代理與背景審查。Grok Bot 僅接收任務提醒與問卷，另走 `show` 與 `close`。
+- 不同專案目錄若保留同一個 Claude 會話 ID，Mac 只列出最近更新的檔案。打開及接續對話時也採用同一規則。Android 依平台和會話 ID 去重。
 - Antigravity 合併桌面和 CLI 目錄，排除摘要中有父對話的紀錄，ID 相同時優先讀取 CLI。手機和 Mac 都會拒絕傳送至 `readOnly: true` 的對話。
 - DeepSeek Harness 讀取 v4 JSONL 或 Zstandard 壓縮紀錄，排除繼承、派生和背景任務，僅顯示使用者問題和回合成功結束時的最終回答。
 - Mac 按最近更新排序，`workspace` 僅傳目錄短名。Android 將 `running` 的對話置頂。此旗標只追蹤遠端功能啟動的指令。搜尋只比對已載入的標題、專案和平台。
@@ -51,7 +52,7 @@ Mac 的文字指令開關預設關閉，獨立於鎖屏回覆設定。Android �
 
 | 平台 | Mac 執行方式 |
 | --- | --- |
-| Codex | `codex exec resume`，沿用 CLI 的權限設定。也會尋找 ChatGPT.app 或 Codex.app 內附的 CLI。 |
+| Codex | `codex exec resume --json`，沿用 CLI 的權限設定。失敗時優先讀取 `turn.failed` 或 `error` 事件，略過圖示路徑警告。也會尋找 ChatGPT.app 或 Codex.app 內附的 CLI。 |
 | Claude Code | `claude` 搭配 `--resume` 和 `--permission-mode acceptEdits`。 |
 | Antigravity | `agy` 搭配 `--conversation` 和 `--mode accept-edits`。新版 CLI 的獨立紀錄存於 `~/.gemini/antigravity-cli`。 |
 | DeepSeek Harness | 使用輔助使用功能定位已登入的前景視窗，核對唯一的對話 ID、輸入框、空白草稿和送出按鈕。只向該程式送入文字，再次核對全文和對話後點送出，不使用剪貼簿。鎖屏時停用。 |
