@@ -25,6 +25,14 @@ Mac 以 `X-Relay-Secret` 授權 `POST /v1/pair/create` 及 `POST /v1/web/passwor
 | `messages` | `reqId`, `provider`, `sessionId`, `title`, `items: [{i, role, text, ts?}]`, `from`, `total`, `hasMore`, `unchanged?`, `running`, `error?` |
 | `sendResult` | `reqId`, `provider`, `sessionId`, `state`, `error?` |
 
+## 開發版的工具圖示和額度
+
+沿用端對端加密通道。支援此功能的 Mac 在 `caps` 附上選填的 `icons`，以 `codex`、`claude`、`antigravity`、`deepseek`、`grok` 為鍵，值為每張不超過 12,000 字元的 64×64 PNG 標準 Base64。圖示由 Mac 從對應 App 取得，手機驗證格式和尺寸後才使用。
+
+Mac 在同步與讀數變更時送出 `kind=quota`，`quota` 包含 `updatedAt` 與 `cards`。每張卡包含 `id`、`title`、`badge`、`updatedAt?`、`status`、`rows`、`footnote`、`trend`，可附加 `stats` 和 `models`。每列以 `label`、`value`、`percent?`、`detail` 表示。百分比範圍 0 到 100，標籤會說明已用或剩餘。手機的同步要求不會額外查詢供應商。
+
+每次收到額度時整批取代，拒絕授權的來源僅保留識別碼、名稱及「權限不足，請前往 Mac 取得權限」。同一批若有重複識別碼，以拒絕狀態優先。Mac 匯出前會排除未授權來源的統計、原始錯誤、帳號識別碼、金鑰及查詢網址。
+
 ## 對話與分頁
 
 - Mac 讀取 `codex`、`claude`、`antigravity`、`deepseek` 的本機紀錄。Codex 依開頭的工作階段資料排除可辨識的子代理與背景審查。Grok Bot 僅接收任務提醒與問卷，另走 `show` 與 `close`。

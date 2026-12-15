@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -61,6 +62,11 @@ class RelayForegroundService : Service() {
     private var reconnectDelayMs = 2000L
     private var shuttingDown = false
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        QuotaWidget.refresh(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
         store = PairStore(this)
@@ -107,7 +113,8 @@ class RelayForegroundService : Service() {
             )
         }.getOrNull()
 
-        RemoteStateBus.update { it.copy(profile = loaded, lastRelayUrl = loaded.relayUrl) }
+        val quota = store.quota()
+        RemoteStateBus.update { it.copy(profile = loaded, lastRelayUrl = loaded.relayUrl, quota = quota) }
 
         val notif = notifier.buildKeepaliveNotification(RemoteStateBus.state.value.macOnline, loaded.macName)
         if (Build.VERSION.SDK_INT >= 34) {
@@ -120,6 +127,7 @@ class RelayForegroundService : Service() {
             startForeground(LiveIslandNotifier.NOTIF_KEEPALIVE_ID, notif)
         }
 
+        store.restoreIcons()
         connect()
     }
 
@@ -291,6 +299,13 @@ class RelayForegroundService : Service() {
 
     private fun applyMacPayload(payload: MacInboundPayload) {
         when (payload.kind) {
+            "quota" -> {
+                val id = profile?.pairId ?: return
+                val snapshot = payload.quota?.redacted()
+                store.saveQuota(id, snapshot)
+                RemoteStateBus.update { it.copy(quota = snapshot) }
+                QuotaWidget.refresh(this)
+            }
             "hello" -> {
                 val list = payload.pending ?: emptyList()
                 // Clean up stale alerted IDs no longer in pending
@@ -357,6 +372,11 @@ class RelayForegroundService : Service() {
                 }
             }
             "caps" -> {
+                val id = profile?.pairId ?: return
+                if (store.saveIcons(id, payload.icons.orEmpty())) {
+                    overlay.refreshIcon()
+                    QuotaWidget.refresh(this)
+                }
                 RemoteStateBus.update {
                     it.copy(
                         commandsEnabled = payload.commandsEnabled ?: it.commandsEnabled,
@@ -452,6 +472,7 @@ class RelayForegroundService : Service() {
         alertedTaskIds.clear()
         TaskDrafts.retain(emptySet())
         store.clear()
+        QuotaWidget.refresh(this)
         profile = null
         symmetricKey = null
         sequences = null

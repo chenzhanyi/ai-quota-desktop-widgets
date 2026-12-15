@@ -226,7 +226,11 @@ enum AuditRepairTests {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [TrafficFixture.self]
         let balance = DeepSeekService(ephemeral: true, configuration: config, readKey: { _, _ in "fixture" })
-        let result = await balance.fetchBalance(account: DeepSeekAccountConfig(name: "Test", maskedKey: "fixture"))
+        let account = DeepSeekAccountConfig(name: "Test", maskedKey: "fixture")
+        let missing = DeepSeekService(ephemeral: true, configuration: config, readKey: { _, _ in nil })
+        let rejected = await missing.fetchBalance(account: account)
+        precondition(rejected.credentialRejected == true && !rejected.hasBalanceReading)
+        let result = await balance.fetchBalance(account: account)
         precondition(result.hasBalanceReading && result.currency == "CNY" && result.totalBalance == 4.83)
         precondition(result.otherWallets?.first?.currency == "USD" && result.otherWallets?.first?.total == 100)
         let fetcher = TrafficFetcher(configuration: config)
@@ -460,7 +464,7 @@ enum AuditRepairTests {
         state.settings.deepSeekAccounts = [DeepSeekAccountConfig(name: "Test", maskedKey: "fixture")]
         await state.refreshClaudeOnly()
         await state.refreshDeepSeekOnly()
-        precondition(state.claudeQuotaError != nil && state.claudeRetryAt == nil)
+        precondition(state.claudeQuotaError != nil && state.claudeRetryAt == nil && state.claudeAccessDenied)
         precondition(state.deepSeekSnapshot.needsKeychainAccess == true && !state.deepSeekSnapshot.hasBalanceReading)
         await state.refreshWidget(for: .deepseek)
         precondition(state.deepSeekSnapshot.hasBalanceReading && state.claudeRetryAt == nil && state.lastRefreshAt == nil)
@@ -468,7 +472,7 @@ enum AuditRepairTests {
         await state.refreshWidget(for: .claude)
         guard let deadline = state.claudeRetryAt else { preconditionFailure("429 must defer further queries") }
         precondition(deadline.timeIntervalSince(start) >= 120 && deadline.timeIntervalSinceNow <= 120)
-        precondition(state.claudeCardQuota.windows.last?.usedPercent == 100)
+        precondition(!state.claudeAccessDenied && state.claudeCardQuota.windows.last?.usedPercent == 100)
 
         let relaunched = AppState(ephemeralShotMode: true, scanner: LocalLogScanner(home: home),
                                   claudeRunning: { true }, requestClaude: { _, _ in

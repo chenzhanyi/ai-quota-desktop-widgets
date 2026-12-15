@@ -126,6 +126,28 @@ internal class FloatingCapsuleOverlay(private val context: Context) {
         render()
     }
 
+    fun refreshIcon() {
+        val item = shown ?: return
+        view?.findViewById<ImageView>(android.R.id.icon)?.bindIcon(item)
+    }
+
+    private val CapsuleItem.tint get() = when (kind) {
+        "done" -> 0xFF6AE2BC.toInt()
+        "running", "test" -> 0xFFA7C7FF.toInt()
+        else -> 0xFFFFCF88.toInt()
+    }
+
+    private fun ImageView.bindIcon(item: CapsuleItem) {
+        val bitmap = ProviderIcons.get(item.provider)
+        if (bitmap == null) {
+            setImageResource(R.drawable.ic_stat_capsule)
+            setColorFilter(item.tint)
+        } else {
+            clearColorFilter()
+            setImageBitmap(bitmap)
+        }
+    }
+
     private fun pill(item: CapsuleItem) = LinearLayout(context).apply {
         gravity = Gravity.CENTER
         minimumHeight = dp(46)
@@ -136,14 +158,9 @@ internal class FloatingCapsuleOverlay(private val context: Context) {
             cornerRadius = dp(36).toFloat()
             setStroke(dp(1), 0xFF334156.toInt())
         }
-        val color = when (item.kind) {
-            "done" -> 0xFF6AE2BC.toInt()
-            "running", "test" -> 0xFFA7C7FF.toInt()
-            else -> 0xFFFFCF88.toInt()
-        }
         addView(ImageView(context).apply {
-            setImageResource(R.drawable.ic_stat_capsule)
-            setColorFilter(color)
+            id = android.R.id.icon
+            bindIcon(item)
         }, dp(22), dp(22))
         fun label(value: String, tint: Int) = TextView(context).apply {
             text = value
@@ -156,7 +173,7 @@ internal class FloatingCapsuleOverlay(private val context: Context) {
             maxWidth = dp(130)
         }
         addView(label(providerLabel(item.provider), android.graphics.Color.WHITE))
-        addView(label(item.label + if (item.count > 1) " · ${item.count}" else "", color))
+        addView(label(item.label + if (item.count > 1) " · ${item.count}" else "", item.tint))
         contentDescription = "${providerLabel(item.provider)}，${item.label}"
         setOnClickListener { if (shown == item) open(item) }
         var down = 0f

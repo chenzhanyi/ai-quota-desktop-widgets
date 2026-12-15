@@ -483,6 +483,11 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         sendEncrypted(msg, expires: Int(Date().timeIntervalSince1970) + 30)
     }
 
+    func pushQuota(_ snapshot: RemoteQuotaSnapshot) {
+        guard state == .connected else { return }
+        sendEncrypted(RemoteOutboundMessage(kind: "quota", quota: snapshot), expires: snapshot.updatedAt + 30)
+    }
+
     /// Chat replies expire after 30 s so they never crowd out task alerts in the relay's offline queue.
     func pushChat(_ msg: RemoteOutboundMessage) {
         sendEncrypted(msg, expires: Int(Date().timeIntervalSince1970) + 30)

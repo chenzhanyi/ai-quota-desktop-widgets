@@ -18,6 +18,7 @@ final class CapsuleController: NSObject {
     private let grokQueue = DispatchQueue(label:"local.aiquota.grok.form",qos:.userInitiated)
     private let inbox = Inbox()
     private let remoteBridge: CapsuleRemoteBridge
+    private var lastPhoneQuota: RemoteQuotaSnapshot?
     private let remoteChat = RemoteChatService()
     private lazy var sounds = IslandSounds(legacy:UserDefaults(suiteName:"local.aiquota.island")) { [weak self] in
         self?.active == true && self?.awake == true && self?.hidden == false && consoleUnlocked()
@@ -85,6 +86,11 @@ final class CapsuleController: NSObject {
             .receive(on:RunLoop.main)
             .sink { [weak self] enabled in self?.setActive(enabled) }
             .store(in:&cancellables)
+        state?.objectWillChange
+            .filter { [weak self] in self?.remoteBridge.state == .connected }
+            .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
+            .sink { [weak self] in self?.publishPhoneQuota(sync: false) }
+            .store(in: &cancellables)
         if state == nil { setActive(true) }
     }
 
@@ -797,7 +803,24 @@ final class CapsuleController: NSObject {
 
     // MARK: - Remote Phone Bridge
 
-    private func bindRemoteBridge() {
+    @MainActor private func publishPhoneQuota(sync: Bool) {
+        guard active, remoteBridge.state == .connected, let state else { return }
+        let snapshot = CapsuleRemoteQuota(
+            settings: state.settings, usage: state.usage, codex: state.codexQuota,
+            codexVerified: state.codexOfficialSyncSucceeded, localCodex: state.codexLocalQuota,
+            claude: state.claudeCardQuota, localClaude: state.claudeQuota,
+            claudeFailed: state.claudeQuotaError != nil, claudeOnline: state.isClaudeDesktopRunning,
+            antigravity: state.antigravityQuota, deepSeek: state.deepSeekSnapshot,
+            traffic: state.trafficSnapshot, grok: state.grokBotSnapshot,
+            codexDenied: state.codexAccessDenied, claudeDenied: state.claudeAccessDenied
+        ).snapshot()
+        // Initial presence and the client's sync request can arrive together.
+        if let last = lastPhoneQuota, last.cards == snapshot.cards, !sync || last.updatedAt == snapshot.updatedAt { return }
+        lastPhoneQuota = snapshot
+        remoteBridge.pushQuota(snapshot)
+    }
+
+    @MainActor private func bindRemoteBridge() {
         syncRemoteModel(
             state: remoteBridge.state,
             cfg: remoteBridge.currentConfig,
@@ -808,7 +831,17 @@ final class CapsuleController: NSObject {
             self?.syncRemoteModel(state: st, cfg: cfg, pairCode: pairCode, error: err)
         }
         let chat = remoteChat
-        remoteBridge.capsProvider = { enabled in chat.caps(commandsEnabled: enabled) }
+        var icons: [String: String]?
+        remoteBridge.capsProvider = { enabled in
+            if icons == nil {
+                icons = Dictionary(uniqueKeysWithValues: Service.allCases.compactMap { item in
+                    AppIconLoader.shared.phoneIcon(for: item.provider, bundleID: item.bundleID).map { (item.rawValue, $0) }
+                })
+            }
+            var message = chat.caps(commandsEnabled: enabled)
+            message.icons = icons
+            return message
+        }
         remoteBridge.onRemoteAction = { [weak self] action in
             self?.handleRemoteAction(action)
         }
@@ -820,6 +853,7 @@ final class CapsuleController: NSObject {
         pairCode: CapsuleRemotePairCode?,
         error: String?
     ) {
+        if state != .connected { lastPhoneQuota = nil }
         let m = model
         m.remoteEnabled = cfg.enabled
         m.remoteRelayURL = cfg.relayURL
@@ -859,6 +893,7 @@ final class CapsuleController: NSObject {
             // A completed card stays on screen briefly after the phone received its close.
             let pending = inbox.cards.filter { !$0.event.expired && !(mode.isResult && inbox.first === $0) }
             remoteBridge.pushSnapshot(cards: pending, macLocked: !unlocked)
+            Task { @MainActor [weak self] in self?.publishPhoneQuota(sync: true) }
         case .dismiss(let taskId):
             if inbox.first?.event.id == taskId {
                 dismiss(.normal)

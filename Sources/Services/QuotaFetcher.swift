@@ -4,8 +4,16 @@ import Security
 enum QuotaFetchResult: Sendable {
     case success(ProviderQuotaSnapshot)
     case authExpired(String)
+    case accessDenied(String)
     case unavailable(String)
     case rateLimited(String, retryAfter: Date?)
+
+    var isAccessDenied: Bool {
+        switch self {
+        case .authExpired, .accessDenied: return true
+        default: return false
+        }
+    }
 }
 
 /// The only persisted state is a retry deadline and backoff level, never account or token data.
@@ -68,11 +76,11 @@ final class QuotaFetcher: Sendable {
             guard let parsed = Self.claudeCredential(data) else { throw QuotaKeychain.ReadError.missing }
             cred = parsed
         } catch QuotaKeychain.ReadError.needsPermission {
-            return .unavailable(L("點 ↻ 授權 Claude Code 鑰匙圈存取", "点 ↻ 授权访问 Claude Code 钥匙串", "Click ↻ to allow Claude Code Keychain access."))
+            return .accessDenied(L("點 ↻ 授權 Claude Code 鑰匙圈存取", "点 ↻ 授权访问 Claude Code 钥匙串", "Click ↻ to allow Claude Code Keychain access."))
         } catch QuotaKeychain.ReadError.missing {
             return .authExpired(L("尚未登入 Claude Code，可使用 Desktop 紀錄", "尚未登录 Claude Code，可使用 Desktop 记录", "Sign in to Claude Code or use Desktop history."))
         } catch {
-            return .unavailable(L("無法讀取 Claude Code 鑰匙圈項目", "无法读取 Claude Code 钥匙串项目", "Cannot read Claude Code Keychain item."))
+            return .accessDenied(L("無法讀取 Claude Code 鑰匙圈項目", "无法读取 Claude Code 钥匙串项目", "Cannot read Claude Code Keychain item."))
         }
         guard shouldContinue() else {
             return .unavailable(L("Claude 桌面版已關閉", "Claude 桌面版已关闭", "Claude Desktop closed"))
@@ -200,7 +208,7 @@ final class QuotaFetcher: Sendable {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tokens = json["tokens"] as? [String: Any],
               let accessToken = tokens["access_token"] as? String, !accessToken.isEmpty else {
-            return .unavailable(L("未找到本機 Codex 登入資訊", "未找到本地 Codex 登录信息", "Local Codex credentials not found"))
+            return .accessDenied(L("未找到本機 Codex 登入資訊", "未找到本地 Codex 登录信息", "Local Codex credentials not found"))
         }
 
         let accountId = tokens["account_id"] as? String

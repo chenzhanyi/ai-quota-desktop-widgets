@@ -64,6 +64,10 @@ echo "  -> 遠程對話目錄、分頁讀取與安全指令檢查"
 compile capsule-remote-chat -framework CryptoKit -framework Security $C/Capsule{Model,RemoteCrypto,RemoteBridge,RemoteSessions,HarnessChat}.swift Tests/Capsule/RemoteChatChecks.swift "$ZSTD_LIB"
 "$OUT_DIR/capsule-remote-chat"
 
+echo "  -> 手機額度、授權與隱私"
+compile capsule-remote-quota Sources/Services/UsageAnalytics.swift $C/Capsule{Model,RemoteCrypto,RemoteQuota}.swift Tests/Capsule/RemoteQuotaChecks.swift
+"$OUT_DIR/capsule-remote-quota"
+
 if [[ -n "$APP_PATH" ]]; then
   echo "  -> 提示音（封裝的 WAV、去重、優先順序、靜音記錄器）"
   compile capsule-sound $C/Capsule{Sounds,Model}.swift Tests/Capsule/IslandSoundChecks.swift

@@ -114,10 +114,12 @@ final class DeepSeekService: Sendable {
             snap.errorMessage = L("點 ↻ 授權讀取鑰匙圈。選「永遠允許」可記住授權。", "点 ↻ 授权读取钥匙串。选「始终允许」可记住授权。", "Click ↻ for Keychain access. Choose Always Allow to remember.")
             return snap
         } catch {
+            snap.credentialRejected = true
             snap.errorMessage = L("無法讀取 DeepSeek 鑰匙圈項目", "无法读取 DeepSeek 钥匙串项目", "Cannot read the DeepSeek Keychain item.")
             return snap
         }
         guard let apiKey = key, !apiKey.isEmpty else {
+            snap.credentialRejected = true
             snap.errorMessage = L("在系統鑰匙圈找不到此帳號的 API Key，請重新貼上儲存", "在系统钥匙串找不到此账号的 API Key，请重新粘贴保存", "API Key not found in Keychain. Please paste and save again.")
             return snap
         }
@@ -139,6 +141,7 @@ final class DeepSeekService: Sendable {
                 return snap
             }
             if http.statusCode == 401 || http.statusCode == 403 {
+                snap.credentialRejected = true
                 snap.errorMessage = L("DeepSeek API Key 無效或已失效（HTTP \(http.statusCode)）", "DeepSeek API Key 无效或已失效（HTTP \(http.statusCode)）", "Invalid or expired DeepSeek API Key (HTTP \(http.statusCode))")
                 return snap
             }

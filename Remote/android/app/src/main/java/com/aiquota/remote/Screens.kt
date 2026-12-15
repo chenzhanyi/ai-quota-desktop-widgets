@@ -119,11 +119,15 @@ fun SettingsScreen(state: RemoteUiState, onReconnect: () -> Unit) {
 }
 
 private val xiaomi = Build.MANUFACTURER.equals("xiaomi", true)
+private val vivo = Build.MANUFACTURER.equals("vivo", true)
 
-internal fun Context.permissionPage() = if (xiaomi) {
-    Intent("miui.intent.action.APP_PERM_EDITOR").setPackage("com.miui.securitycenter")
+internal fun Context.permissionPage() = when {
+    xiaomi -> Intent("miui.intent.action.APP_PERM_EDITOR").setPackage("com.miui.securitycenter")
         .putExtra("extra_pkgname", packageName)
-} else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+    vivo -> Intent("permission.intent.action.softPermissionDetail").setPackage("com.vivo.permissionmanager")
+        .putExtra("packagename", packageName)
+    else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+}
 
 // Vendor shortcuts vary by OS version. Keep the standard settings page as the fallback.
 internal fun Context.openAppSettings(vararg targets: Intent) {
@@ -152,7 +156,8 @@ private fun NotificationSettings(hasPending: Boolean) {
     fun status(ok: Boolean) = if (ok) "已開啟" else "未開啟"
     SectionLabel("權限快捷設定")
     Column(Modifier.fillMaxWidth().surfaceCard()) {
-        Setting(Icons.Outlined.Notifications, "系統通知", status(allowed && !muted), "接收問題和完成提醒") {
+        Setting(Icons.Outlined.Notifications, "系統通知", status(allowed && !muted),
+            if (vivo) "可另選懸浮通知與提示音" else "接收問題和完成提醒") {
             if (allowed && muted) context.openAppSettings(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                 .putExtra(Settings.EXTRA_CHANNEL_ID, LiveIslandNotifier.CHANNEL_TASKS), notif)
@@ -162,26 +167,37 @@ private fun NotificationSettings(hasPending: Boolean) {
             when {
                 floating -> "點一下回覆，上滑收起"
                 xiaomi -> "其他權限 → 顯示懸浮窗"
+                vivo -> "在權限頁允許「懸浮窗」"
                 else -> "選擇「AI 額度膠囊」並允許顯示"
             }) {
             val overlay = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, uri)
-            if (xiaomi) context.openAppSettings(context.permissionPage(), overlay)
+            if (xiaomi || vivo) context.openAppSettings(context.permissionPage(), overlay)
             else context.openAppSettings(overlay)
         }
         Setting(Icons.Outlined.BatteryChargingFull, "背景執行",
-            if (xiaomi) "前往設定" else if (battery) "不受限制" else "系統管理",
-            if (xiaomi) "若背景斷線，選擇「無限制」" else "減少省電模式造成的斷線") {
+            if (xiaomi || vivo) "前往設定" else if (battery) "不受限制" else "系統管理",
+            when {
+                xiaomi -> "若背景斷線，選擇「無限制」"
+                vivo -> "若背景斷線，檢查「允許後台使用」"
+                else -> "減少省電模式造成的斷線"
+            }) {
             val batteryPage = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
             if (xiaomi) context.openAppSettings(Intent("miui.intent.action.HIDDEN_APPS_CONFIG_ACTIVITY")
                 .setPackage("com.miui.powerkeeper").putExtra("package_name", context.packageName)
                 .putExtra("package_label", context.applicationInfo.loadLabel(context.packageManager).toString()), batteryPage)
+            else if (vivo) context.openAppSettings(Intent("android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL", uri)
+                .setPackage("com.android.settings"), batteryPage)
             else if (battery) context.openAppSettings(batteryPage)
             else context.openAppSettings(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, uri), batteryPage)
         }
         if (xiaomi) Setting(Icons.Outlined.PowerSettingsNew, "自啟動", "應用資訊", "需要背景重啟時開啟") {
             context.openAppSettings()
         }
-        if (Build.VERSION.SDK_INT >= 36) {
+        if (vivo) Setting(Icons.Outlined.PowerSettingsNew, "自啟動", "權限設定", "需要背景重啟時開啟") {
+            context.openAppSettings(context.permissionPage())
+        }
+        // On OriginOS 7 the promotion intent opens ordinary notification settings.
+        if (Build.VERSION.SDK_INT >= 36 && (!vivo || live)) {
             Setting(Icons.Outlined.NotificationsActive, "即時更新", status(live)) {
                 context.openAppSettings(Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName), notif)
@@ -208,20 +224,34 @@ fun PairingCard(
 ) {
     var manual by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(pairCode, error) { if (pairCode.isNotBlank() || error != null) manual = true }
-    val fieldModifier = Modifier.fillMaxWidth().padding(top = 10.dp)
     val shape = RoundedCornerShape(14.dp)
-    Box(Modifier.fillMaxSize().background(Ink.Bg).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("AI 額度  /  遠端膠囊", color = Ink.TextDim, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(if (manual) 16.dp else 54.dp))
-            LinkIllustration(Modifier.fillMaxWidth().height(if (manual) 100.dp else 168.dp))
-            Spacer(Modifier.height(if (manual) 12.dp else 26.dp))
-            Text("連接你的 Mac", color = Ink.Text, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
-            Text("在 Mac 上開啟「AI 額度」偏好設定，\n到「任務膠囊」產生配對 QR Code。", textAlign = TextAlign.Center,
-                color = Ink.TextDim, fontSize = 16.sp, lineHeight = 25.sp)
-            Spacer(Modifier.height(24.dp))
+    BoxWithConstraints(Modifier.fillMaxSize().background(Ink.Bg).safeDrawingPadding(),
+        contentAlignment = if (manual) Alignment.Center else Alignment.TopCenter) {
+        val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f
+        val compact = maxWidth < 360.dp || maxHeight < 740.dp || largeText
+        val formOnly = manual && (maxHeight < 500.dp || largeText)
+        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth()
+            .then(if (manual) Modifier else Modifier.verticalScroll(rememberScrollState()))
+            .padding(if (compact) 12.dp else 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (!formOnly) {
+                if (!manual) {
+                    Text("AI 額度  /  遠端膠囊", color = Ink.TextDim, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(if (compact) 24.dp else 54.dp))
+                }
+                LinkIllustration(Modifier.fillMaxWidth().height(when {
+                    manual -> if (compact) 68.dp else 100.dp
+                    compact -> 124.dp
+                    else -> 168.dp
+                }))
+                Spacer(Modifier.height(if (manual) 10.dp else 24.dp))
+                Text("連接你的 Mac", color = Ink.Text, fontSize = if (compact) 24.sp else 30.sp, fontWeight = FontWeight.Bold)
+                if (!manual) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("在 Mac 上開啟「AI 額度」偏好設定，\n到「任務膠囊」產生配對 QR Code。", textAlign = TextAlign.Center,
+                        color = Ink.TextDim, fontSize = 16.sp, lineHeight = 25.sp)
+                }
+                Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
+            }
             if (!manual) {
                 Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = shape) {
                     Icon(Icons.Outlined.QrCodeScanner, null)
@@ -231,31 +261,32 @@ fun PairingCard(
                 Spacer(Modifier.height(6.dp))
                 TextButton(onClick = { manual = true }) { Text("手動輸入配對碼", fontSize = 15.sp) }
             } else {
-                Column(Modifier.fillMaxWidth().surfaceCard().padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("配對資料", color = Ink.Text, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = onScanQr, enabled = !busy) { Text("重新掃碼") }
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).surfaceCard().padding(if (compact) 12.dp else 16.dp)) {
+                    // Let fields scroll above the keyboard without scrolling the confirmation button away.
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("配對資料", color = Ink.Text, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                            TextButton(onClick = onScanQr, enabled = !busy) { Text("重新掃碼") }
+                        }
+                        OutlinedTextField(relayUrl, onRelayUrlChange, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
+                            shape = shape, label = { Text("中繼網址或配對連結") }, placeholder = { Text("https://relay.example.com") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                        OutlinedTextField(pairCode, onPairCodeChange, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
+                            shape = shape, label = { Text("8 碼配對碼") }, placeholder = { Text("ABCD-2345") },
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii))
+                        OutlinedTextField(phoneName, onPhoneNameChange, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
+                            shape = shape, label = { Text("手機名稱") })
+                        if (error != null) StatusNote(error, Ink.Red)
                     }
-                    OutlinedTextField(relayUrl, onRelayUrlChange, fieldModifier, enabled = !busy, singleLine = true,
-                        shape = shape, label = { Text("中繼網址或配對連結") }, placeholder = { Text("https://relay.example.com") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-                    OutlinedTextField(pairCode, onPairCodeChange, fieldModifier, enabled = !busy, singleLine = true,
-                        shape = shape, label = { Text("8 碼配對碼") }, placeholder = { Text("ABCD-2345") },
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Ascii))
-                    OutlinedTextField(phoneName, onPhoneNameChange, fieldModifier, enabled = !busy, singleLine = true,
-                        shape = shape, label = { Text("手機名稱") })
-                    if (error != null) {
-                        Spacer(Modifier.height(12.dp))
-                        StatusNote(error, Ink.Red)
-                    }
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
                     Button(onClick = onPair, enabled = !busy && relayUrl.isNotBlank() && pairCode.isNotBlank(),
                         shape = shape, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                         Text(if (busy) "正在連線…" else "確認配對", fontSize = 16.sp)
                     }
                 }
             }
-            Row(Modifier.padding(top = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!formOnly) Row(Modifier.padding(top = if (compact) 14.dp else 28.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Lock, null, tint = Ink.TextDim, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("對話與回覆皆採用端對端加密", color = Ink.TextDim, fontSize = 13.sp)

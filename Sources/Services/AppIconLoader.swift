@@ -7,6 +7,19 @@ final class AppIconLoader {
     private var cache: [ProviderKind: NSImage] = [:]
     private var desktopIcons: [String:NSImage] = [:]
 
+    /// The combined ChatGPT client ships Codex's own Dock icon separately.
+    func phoneIcon(for provider: ProviderKind, bundleID: String) -> String? {
+        var image: NSImage?
+        if provider == .codex, let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+           let codex = NSImage(contentsOf: app.appendingPathComponent("Contents/Resources/icon-codex-light.png")) {
+            image = rasterizeIfNonEmpty(codex, size: 64)
+        }
+        image = image ?? desktopIcon(bundleID: bundleID) ?? nsImage(for: provider)
+        guard let rep = image?.representations.first as? NSBitmapImageRep,
+              let png = rep.representation(using: .png, properties: [:]), png.count <= 9_000 else { return nil }
+        return png.base64EncodedString()
+    }
+
     /// Resolve the actual client, including ChatGPT.app hosting Codex and DeepSeek Harness.
     /// Keep only one 64-pixel raster per client, never a full-size application icon.
     func desktopIcon(bundleID:String) -> NSImage? {

@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 @Serializable
 data class RemoteChoice(
@@ -77,6 +79,7 @@ data class ChatProviderCap(
 @Serializable
 data class MacInboundPayload(
     val kind: String,
+    val quota: RemoteQuotaSnapshot? = null,
     val macName: String? = null,
     val macLocked: Boolean? = null,
     val allowLockedReplies: Boolean? = null,
@@ -99,6 +102,7 @@ data class MacInboundPayload(
     val error: String? = null,
     val commandsEnabled: Boolean? = null,
     val providers: List<ChatProviderCap>? = null,
+    val icons: Map<String, String>? = null,
 )
 
 @Serializable
@@ -152,6 +156,7 @@ data class PairedProfile(
 
 data class RemoteUiState(
     val profile: PairedProfile? = null,
+    val quota: RemoteQuotaSnapshot? = null,
     val lastRelayUrl: String = "",
     val socketConnected: Boolean = false,
     val capsuleInsetDp: Int = 0,
@@ -215,6 +220,14 @@ internal class EnvelopeSequence(
     }
 }
 
+internal object QuotaCache {
+    fun load(context: Context): RemoteQuotaSnapshot? = runCatching {
+        val store = PairStore(context)
+        store.restoreIcons()
+        store.quota()
+    }.getOrNull()
+}
+
 class PairStore(context: Context) {
     private val prefs by lazy {
         val master = MasterKey.Builder(context)
@@ -242,7 +255,8 @@ class PairStore(context: Context) {
     fun save(p: PairedProfile) {
         val edit = prefs.edit()
         if (prefs.getString("pairId", null) != p.pairId) {
-            edit.putInt("reservedThrough", 0).putInt("lastReceived", 0)
+            ProviderIcons.clear()
+            edit.putInt("reservedThrough", 0).putInt("lastReceived", 0).remove("quota").remove("icons")
         }
         edit
             .putString("relayUrl", p.relayUrl)
@@ -252,6 +266,34 @@ class PairStore(context: Context) {
             .putString("macPub", p.macPublicKeyB64u)
             .putString("macName", p.macName)
             .apply()
+    }
+
+    internal fun restoreIcons() {
+        if (ProviderIcons.loaded) return
+        val icons = runCatching {
+            prefs.getString("icons", null)?.let { Json.decodeFromString<Map<String, String>>(it) }
+        }.getOrNull()
+        ProviderIcons.replace(icons.orEmpty())
+    }
+
+    internal fun saveIcons(pairId: String, icons: Map<String, String>): Boolean {
+        if (prefs.getString("pairId", null) != pairId) return false
+        val accepted = ProviderIcons.replace(icons) ?: return false
+        prefs.edit().putString("icons", accepted.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) }).apply()
+        return true
+    }
+
+    internal fun quota(): RemoteQuotaSnapshot? {
+        if (load() == null) return null
+        val raw = prefs.getString("quota", null) ?: return null
+        return runCatching { Json.decodeFromString(RemoteQuotaSnapshot.serializer(), raw) }.getOrNull()
+    }
+
+    internal fun saveQuota(pairId: String, snapshot: RemoteQuotaSnapshot?) {
+        if (prefs.getString("pairId", null) != pairId) return
+        prefs.edit().putString("quota", snapshot?.let {
+            Json.encodeToString(RemoteQuotaSnapshot.serializer(), it)
+        }).apply()
     }
 
     internal fun sequences(pairId: String): EnvelopeSequence {
@@ -273,6 +315,7 @@ class PairStore(context: Context) {
     }
 
     fun clear() {
+        ProviderIcons.clear()
         prefs.edit().clear().apply()
     }
 }

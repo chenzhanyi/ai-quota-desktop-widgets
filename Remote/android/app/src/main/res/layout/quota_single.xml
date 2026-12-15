@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <TextView
+        android:id="@+id/quota_placeholder"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:background="@drawable/quota_widget_panel"
+        android:theme="@android:style/Theme.DeviceDefault.DayNight"
+        android:textColor="?android:attr/textColorPrimary"
+        android:text="AI 額度"
+        android:textStyle="bold" />
+    <ImageView
+        android:id="@+id/quota_canvas"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY" />
+</FrameLayout>

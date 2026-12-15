@@ -141,6 +141,7 @@ private fun PairingScreen(state: RemoteUiState, incoming: Intent?, consume: () -
                     try {
                         val profile = Pairing.claim(scanned ?: PairInvite(relay, normalized), phone)
                         PairStore(context).save(profile)
+                        QuotaWidget.refresh(context)
                         RemoteStateBus.update { RemoteUiState(profile = profile, lastRelayUrl = relay) }
                         RelayForegroundService.start(context)
                     } catch (e: CancellationException) {
@@ -170,7 +171,7 @@ private fun RequestNotifications() {
     }
 }
 
-internal enum class Tab(val label: String) { Chats("對話"), Tasks("提醒"), Settings("設定") }
+internal enum class Tab(val label: String) { Chats("對話"), Tasks("提醒"), Quota("額度"), Settings("設定") }
 
 @Composable
 internal fun RemoteHome(state: RemoteUiState, initial: Tab = Tab.Chats, incoming: Intent? = null,
@@ -181,7 +182,10 @@ internal fun RemoteHome(state: RemoteUiState, initial: Tab = Tab.Chats, incoming
     val holder = rememberSaveableStateHolder()
     LaunchedEffect(incoming) {
         val request = incoming?.getStringExtra(LiveIslandNotifier.ACTIVE_REQUEST)
-        if (request != null) {
+        if (incoming?.action == "com.aiquota.remote.OPEN_QUOTA") {
+            openKey = null
+            tab = Tab.Quota
+        } else if (request != null) {
             openKey = state.chats.entries.firstOrNull { it.value.sendReqId == request }?.key
             tab = Tab.Chats
         } else if (incoming?.hasExtra("task_id") == true) {
@@ -259,6 +263,9 @@ private fun HomeTabs(
                 when (tab) {
                     Tab.Tasks -> TasksScreen(state, onChats = { onTab(Tab.Chats) })
                     Tab.Chats -> SessionsScreen(state, onOpen = onOpen)
+                    Tab.Quota -> QuotaScreen(state.quota, state.macOnline, onRefresh = {
+                        RemoteStateBus.onSendAction?.invoke(PhoneOutboundPayload(kind = "sync"))
+                    })
                     Tab.Settings -> SettingsScreen(state, onReconnect = reconnect)
                 }
             }
@@ -270,6 +277,7 @@ private fun HomeTabs(
                 val icon = when (item) {
                     Tab.Tasks -> Icons.Outlined.Notifications
                     Tab.Chats -> Icons.Outlined.Forum
+                    Tab.Quota -> Icons.Outlined.BarChart
                     Tab.Settings -> Icons.Outlined.Settings
                 }
                 NavigationBarItem(selected = selected, onClick = { onTab(item) },

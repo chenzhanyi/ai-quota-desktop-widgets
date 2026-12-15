@@ -51,6 +51,7 @@ final class AppState: ObservableObject {
     @Published private(set) var claudeOfficialQuota: ProviderQuotaSnapshot?
     @Published private(set) var claudeLastCheckedAt: Date?
     @Published private(set) var claudeQuotaError: String?
+    private(set) var claudeAccessDenied = false
     @Published private var activeClaudeQuotaTask: Task<Void, Never>?
     private var claudeManualRefreshPending = false
     private var claudeCodeOrgId: String?
@@ -151,6 +152,9 @@ final class AppState: ObservableObject {
     @Published var claudeReadySnapshot: ClaudeReadySnapshot = ClaudeReadySnapshot()
     // A local quota snapshot cannot attest to a successful official sync.
     @Published private(set) var codexOfficialSyncSucceeded: Bool?
+    private(set) var codexAccessDenied = false
+    // Keep local readings separate so disabling official sync cannot expose its last result.
+    private(set) var codexLocalQuota: ProviderQuotaSnapshot?
     @Published var codexQuota: ProviderQuotaSnapshot = ProviderQuotaSnapshot(provider: .codex)
     @Published private var refreshingDeepSeekAccount: DeepSeekAccountConfig?
     var isRefreshingDeepSeek: Bool { refreshingDeepSeekAccount != nil }
@@ -324,6 +328,7 @@ final class AppState: ObservableObject {
         if !usesClaudeCode {
             claudeOfficialQuota = nil
             claudeQuotaError = nil
+            claudeAccessDenied = false
             claudeCodeOrgId = nil
             claudeDesktopWeeklyReset = nil
             claudeLastCheckedAt = nil
@@ -445,6 +450,7 @@ final class AppState: ObservableObject {
             self.sessions = (nonClaudeSessions + frozenClaudeSessions).sorted { $0.lastActivityAt > $1.lastActivityAt }
         }
 
+        codexLocalQuota = localResult.codexLocalQuota
         if let localCodexQuota = localResult.codexLocalQuota {
             if !settings.allowOfficialQuotaFetch || codexQuota.windows.isEmpty {
                 self.codexQuota = localCodexQuota
@@ -469,6 +475,7 @@ final class AppState: ObservableObject {
                 self.antigravityQuota = agRes
             }
 
+            codexAccessDenied = cxRes.isAccessDenied
             switch cxRes {
             case .success(let snap):
                 codexOfficialSyncSucceeded = true
@@ -482,7 +489,7 @@ final class AppState: ObservableObject {
                 } else {
                     self.codexQuota = ProviderQuotaSnapshot(provider: .codex, isStale: true, staleReason: msg)
                 }
-            case .unavailable(let msg), .rateLimited(let msg, _):
+            case .accessDenied(let msg), .unavailable(let msg), .rateLimited(let msg, _):
                 codexOfficialSyncSucceeded = false
                 if let fallback = localResult.codexLocalQuota {
                     self.codexQuota = fallback
@@ -765,6 +772,7 @@ final class AppState: ObservableObject {
             claudeOfficialQuota = nil
             claudeDesktopWeeklyReset = nil
             claudeQuotaError = nil
+            claudeAccessDenied = false
         }
         if claudeDesktopWeeklyReset == nil {
             claudeDesktopWeeklyReset = storedWeeklyReset(for: activeOrgId)
@@ -795,6 +803,7 @@ final class AppState: ObservableObject {
             applyClaudeLocalQuota(nil, activeOrgId: activeOrgId)
         }
         claudeLastCheckedAt = Date()
+        claudeAccessDenied = result.isAccessDenied
         switch result {
         case .success(var snapshot):
             saveBackoff(nil)
@@ -812,7 +821,7 @@ final class AppState: ObservableObject {
         case .authExpired(let message):
             claudeQuotaError = message
             claudeOfficialQuota = nil
-        case .unavailable(let message), .rateLimited(let message, _):
+        case .accessDenied(let message), .unavailable(let message), .rateLimited(let message, _):
             if case .rateLimited(_, let after) = result {
                 saveBackoff(.next(after: claudeBackoff, retryAfter: after))
                 claudeQuotaError = nil
@@ -979,6 +988,7 @@ final class AppState: ObservableObject {
             prev.accountName = active.name.isEmpty ? "DeepSeek" : active.name
             prev.lowBalanceThreshold = active.lowBalanceAlert
             prev.needsKeychainAccess = fetched.needsKeychainAccess
+            prev.credentialRejected = fetched.credentialRejected
             prev.isStale = true
             prev.errorMessage = fetched.errorMessage
             self.deepSeekSnapshot = prev

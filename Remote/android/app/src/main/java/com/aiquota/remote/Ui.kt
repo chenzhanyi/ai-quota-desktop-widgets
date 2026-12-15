@@ -1,6 +1,7 @@
 package com.aiquota.remote
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -18,6 +19,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -105,6 +107,11 @@ fun Modifier.surfaceCard(radius: Dp = 22.dp): Modifier = this
 
 @Composable
 fun ProviderMark(provider: String, size: Dp = 42.dp) {
+    val image = ProviderIcons.get(provider)
+    if (image != null) {
+        Image(image.asImageBitmap(), contentDescription = null, modifier = Modifier.size(size))
+        return
+    }
     val tint = providerColor(provider)
     val symbol = when (provider.lowercase()) {
         "codex" -> Icons.Default.Code

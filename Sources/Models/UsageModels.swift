@@ -299,6 +299,7 @@ struct DeepSeekSnapshot: Codable, Equatable {
 
     var otherWallets: [DeepSeekWallet]? = nil
     var needsKeychainAccess: Bool?
+    var credentialRejected: Bool? = nil
 
     var hasBalanceReading: Bool { isConfigured && updatedAt != nil }
     var pendingBalanceLabel: String {

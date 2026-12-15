@@ -118,6 +118,7 @@ class LiveIslandNotifier(private val context: Context) {
             .setAutoCancel(!isInteractiveOngoing)
             .setOngoing(isInteractiveOngoing)
 
+        ProviderIcons.get(task.provider)?.let { builder.setLargeIcon(it) }
         if (isInteractiveOngoing && pendingCount > 1) {
             builder.setSubText("共 $pendingCount 項待處理")
         }
@@ -168,6 +169,7 @@ class LiveIslandNotifier(private val context: Context) {
             .setContentIntent(PendingIntent.getActivity(context, 0, open, flags))
             .addAction(Notification.Action.Builder(null, "停止追蹤", unpin).build())
             .setOngoing(true)
+        ProviderIcons.get(provider)?.let { builder.setLargeIcon(it) }
         if (Build.VERSION.SDK_INT >= 36) {
             builder.setShortCriticalText("執行中")
             // API 36.0 accepts the key but does not export the constant in android.jar.
