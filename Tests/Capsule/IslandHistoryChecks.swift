@@ -6,7 +6,8 @@ import Foundation
         let fm=FileManager.default
         let root=URL(fileURLWithPath:"/private/tmp",isDirectory:true).appendingPathComponent("aq-logs-"+UUID().uuidString)
         let folders=[".codex/sessions/2026/12/13", ".claude/projects/demo", ".dsh/sessions/test/id",
-                     ".gemini/antigravity/conversations"].map { root.appendingPathComponent($0) }
+                     ".gemini/antigravity/conversations", ".gemini/antigravity-cli/conversations"]
+            .map { root.appendingPathComponent($0) }
         for folder in folders { try fm.createDirectory(at:folder,withIntermediateDirectories:true) }
         defer { try? fm.removeItem(at:root) }
         let watcher=HistorySignals()

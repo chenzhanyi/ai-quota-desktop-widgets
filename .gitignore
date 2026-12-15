@@ -12,3 +12,12 @@ build/
 # Local temp / test shots
 shot_*.png
 *.log
+Remote/server/.env
+Remote/server/data/
+relay-admin.json
+*.jks
+*.keystore
+*.p12
+Remote/android/.gradle/
+Remote/android/.kotlin/
+Remote/android/local.properties

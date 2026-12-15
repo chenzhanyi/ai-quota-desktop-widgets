@@ -50,11 +50,13 @@ private struct HistorySource {
     }
 }
 
+private let antigravityCLI = ".gemini/antigravity-cli/conversations"
 private let histories = [
     HistorySource(service:.codex,root:".codex/sessions",depth:3),
     HistorySource(service:.claude,root:".claude/projects",depth:1),
     HistorySource(service:.deepseek,root:".dsh/sessions",depth:2),
-    HistorySource(service:.antigravity,root:".gemini/antigravity/conversations",depth:0)
+    HistorySource(service:.antigravity,root:".gemini/antigravity/conversations",depth:0),
+    HistorySource(service:.antigravity,root:antigravityCLI,depth:0)
 ]
 
 final class HistoryReader {
@@ -162,12 +164,13 @@ final class HistoryReader {
         let first = !started || replaced
         if replaced { clear(path,into:&out) }
         if provider == .antigravity {
-            // A small conversation is copied at once; the copy is checked against the
-            // snapshot below. A large one waits for writes to settle to avoid repeated copies.
+            // Let the CLI finish appending tool steps before interpreting a planner response.
+            // Large desktop conversations also wait to avoid repeated copies.
+            let cli = path.hasPrefix(home + "/" + antigravityCLI + "/")
             let small = sig.main.size + (sig.wal?.size ?? 0) <= 16<<20
-            if !first && !small && waiting[path] != sig { waiting[path] = sig; return }
+            if !first && (cli || !small) && waiting[path] != sig { waiting[path] = sig; return }
             waiting.removeValue(forKey:path)
-            let row = try Trajectory.tail(path,session:sid)
+            let row = try Trajectory.tail(path,session:sid,cli:cli)
             guard Snapshot(path,database:true) == sig else { waiting[path] = sig; return }
             let fingerprint = Wire.sha(try JSONEncoder().encode(row))
             index[path] = Cursor(stamp:sig,fingerprint:fingerprint)

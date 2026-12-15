@@ -1,0 +1,33 @@
+services:
+  relay:
+    build: .
+    container_name: aiquota-relay
+    restart: unless-stopped
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      DATA_FILE: "/data/relay-state.json"
+      # Shared with trusted Macs only. The browser password is managed from the Mac.
+      AIQUOTA_RELAY_SECRET: "${AIQUOTA_RELAY_SECRET:?Set AIQUOTA_RELAY_SECRET before starting the relay}"
+    volumes:
+      - ./data:/data
+    expose:
+      - "8787"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: aiquota-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - relay
+
+volumes:
+  caddy_data:
+  caddy_config:

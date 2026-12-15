@@ -1,0 +1,6 @@
+# Replace relay.example.com with your domain pointed to your Ubuntu VPS IP.
+# Use HTTPS for the Mac, Android and browser clients.
+relay.example.com {
+    encode gzip
+    reverse_proxy relay:8787
+}

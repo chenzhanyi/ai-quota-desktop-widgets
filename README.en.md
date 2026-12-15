@@ -1,204 +1,121 @@
-<div align="center">
-
 # AIQuota · AI 額度
 
-**Native macOS Desktop Widgets — Monitor AI Quotas, API Balances, eSIM Traffic & Local Token Usage at a Glance**
+Track AI quotas, token usage and remaining mobile data on your Mac. Away from your desk, get completion alerts on Android, answer questions or continue a coding session from your phone.
 
-![macOS 14+](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&logo=apple&logoColor=white)
-![SwiftUI + AppKit](https://img.shields.io/badge/SwiftUI%20%2B%20AppKit-No%20Xcode%20Required-F05138?style=flat-square&logo=swift&logoColor=white)
-![Version](https://img.shields.io/badge/version-v1.6.8-4D6BFE?style=flat-square)
-![Languages](https://img.shields.io/badge/i18n-%E7%B9%81%E9%AB%94%20%7C%20%E7%AE%80%E4%BD%93%20%7C%20English-10A37F?style=flat-square)
-![License: MIT](https://img.shields.io/badge/license-MIT-10A37F?style=flat-square)
+[繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**　｜　[Changelog](CHANGELOG.md) · [All releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-[繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**
+## Download v1.7.0
 
-<a href="https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.6.8/AIQuota-v1.6.8-macOS-arm64.dmg"><img src="https://img.shields.io/badge/Download-v1.6.8%20%C2%B7%20DMG-4D6BFE?style=for-the-badge&logo=apple&logoColor=white" alt="Download" /></a>
+| Platform | Download | Requirements |
+| --- | --- | --- |
+| **Mac** | [DMG installer](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-macOS-arm64.dmg) · [ZIP archive](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-macOS-arm64.zip) | Apple Silicon, macOS 14 or later. Choose either format. |
+| **Android** | [Release APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-android.apk) | Android 10 or later, paired with a Mac. |
+| **Server** | [Relay and web client ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-server.zip) | Host your own HTTPS relay with Docker Compose or Ubuntu and systemd. |
 
-[All releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases) · [Supported Providers](#supported-widgets) · [Screenshots](#screenshots) · [Installation](#installation) · [Privacy & Data Sources](#data-sources--privacy) · [Changelog](CHANGELOG.md)
+[SHA-256 checksums](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/SHA256SUMS-v1.7.0.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
 
-<br/>
+**For local widgets and reminders, the Mac app is all you need.** Quit the previous version from the menu bar and drag `AI 額度.app` into Applications. This build is locally signed and hasn't been notarized by Apple. Review permissions under **Settings → Access** if prompted after upgrading.
 
-<img src="docs/images/en/overview-desktop.png" alt="AIQuota Desktop Overview" width="92%" />
+![AIQuota widgets on the Mac desktop](docs/images/en/overview-desktop.png)
 
-</div>
+## Task Capsule on your phone
 
----
-
-## ✦ Task Capsule: your AIs report back from the notch
+Keep your Mac awake with AIQuota running. Android can show a capsule over other apps. Tap it to open the matching question or swipe up to dismiss it. You can also use a browser to receive alerts and answer questions.
 
 <p align="center">
-  <img src="docs/images/capsule/capsule-demo.gif" alt="Task Capsule motion: done reminders, answering in the capsule, deny once" width="720" />
+  <img src="docs/images/remote/sessions-light.png" width="23%" alt="Find conversations by tool or project" />
+  <img src="docs/images/remote/tasks-dark.png" width="23%" alt="Pending questions and completion alerts" />
+  <img src="docs/images/remote/chat-light.png" width="23%" alt="Continue a conversation" />
+  <img src="docs/images/remote/settings-dark.png" width="23%" alt="Notification, overlay and background permission shortcuts" />
 </p>
 
-<p align="center"><sub>Rendered frame by frame offscreen from the app's own SwiftUI views with synthetic demo data. No real conversation or desktop was recorded.</sub></p>
+**Fully tested Android device**　Xiaomi 10S (M2102J2SC, Android 13, HyperOS 1.0.4.0). We verified pairing, reading and replying to conversations, background capsules, forms, completion alerts, reconnection and unpairing on this configuration. Other Android 10+ devices, including OPPO and vivo phones, support the standard Android features but haven't completed the same test run. The app draws its own capsule and requires overlay permission.
 
-Running Claude, Codex, DeepSeek, Antigravity and Grok at once? Stop tab-hopping to check on them. The Task Capsule lives under the notch and drops down whenever one of them needs you:
+### First pairing
 
-- **⚡ Done, instantly**: a black capsule slides out of the notch with a chime, then gets pulled back in after about 3.5 s. It never steals focus. With **Watch all conversations** enabled, Codex sends one alert per turn when the main conversation receives its final reply. Subagents and background reviews finish silently.
-- **📝 Answer right in the capsule**: when an AI asks you something (single choice, multiple choice, free text), the capsule expands into a form and sends your answer back to the original chat. Recommended options are marked, never preselected.
-- **🛡 Deny-only approvals**: for command approvals the capsule offers only "Deny this once" or a jump back to the app. **It never auto-approves.** Locked screen, timeout, replay or already-handled on the desktop all stop a submission.
-- **🎬 Hand-tuned motion**: appear, expand, submit-and-fold and the cancel "genie" are all tuned frame by frame at 60 fps, and fall back to a fade with Reduce Motion.
-- **🔊 Four sounds**: done, needs review, waiting for answers, submitted. Toggle, preview and set the volume of each without touching system volume.
-- **🔒 Local only**: a same-user local Unix socket. No vendor Remote Control, no cloud, no credentials, no uploads.
+1. **Server**　Follow the [deployment guide](Remote/README.md) to configure a domain, HTTPS and WebSocket support. Have your relay URL and admin key ready.
+2. **Mac**　Open **Settings → Task Capsule**, enable the capsule, then select **Remote phone → Enable remote sync**. Enter the relay URL and admin key and click **Generate Pairing QR**.
+3. **Android**　Scan the QR code or enter the eight-character code within two minutes. Confirm the device name. Use the permission shortcuts in Settings to enable notifications, overlays and background activity as needed.
+4. **Test**　Return to the phone's home screen. On the Mac, choose **Pending & demos → One question**. Tap the capsule on your phone, answer and check that the pending task disappears on both devices.
 
-Everything is configured in Preferences → Task Capsule.
+**Using a browser**　On the Mac, set a password of at least 12 characters under **Remote phone → Web access password**. The site stays locked until you set it. Sign in, pair and keep the page open. Sessions last 12 hours. Changing the password signs out all browsers and preserves the pairing.
 
----
-
-## Highlights
-
-- **True Native macOS Experience**: Built in pure SwiftUI + AppKit. Widgets sit directly on the desktop icon layer with a menu-bar-only footprint (no Dock icon), supporting multi-display placement, cross-screen drag & drop, and `16pt` magnetic edge/neighbor snapping with trackpad haptic feedback.
-- **Liquid Glass & Segmented HUD Design**: Defaults to native `.behindWindow` dark frosted glass (stays color-neutral even on bright wallpapers, with a single crisp hairline border) plus an instant Solid Dark surface toggle. Every quota bar uses unified segmented LED cells (or Solid Bar mode) that automatically turn warning red at **≥ 85%**.
-- **Privacy-First & Strictly Read-Only**: Most metrics are parsed read-only from local logs and caches; DeepSeek API keys are encrypted in macOS Keychain; when Claude Desktop closes, all Claude local & API reads pause immediately and values freeze cleanly.
-- **Live Multilingual Switching (繁體中文 / 简体中文 / English)**: Built-in localization engine with instant live switching (no restart needed) in **Settings → General → Language**, covering every widget, popover, summary chart, menu bar item, date/countdown formatter, and service status.
-- **Zero-Xcode Build & Built-in GitHub Updater**: Install directly from DMG or compile in seconds using system `swiftc`, with built-in commit comparison and background hot updates.
-
----
-
-## Supported Widgets
-
-| Widget | What It Monitors | Data Source |
-|---|---|---|
-| **Antigravity** | **Gemini / Claude & GPT** 4-way Weekly & 5h remaining quotas, reset countdowns, plus local 7-day / today tokens, active sessions & model share | Local logs + official `agy usage --json` |
-| **Claude** | **5h Limit**, **Weekly Limit**, per-model weekly limits (Opus / Sonnet / Fable), reset countdown, depletion pace & 7-day tokens.<br>**Safety rule**: pauses all reads & dims/freezes immediately when Claude Desktop quits | Local cache + optional read-only OAuth sync |
-| **Claude Ready** | **Local Network Safety Guard (Zero Third-Party Websites)**: 0–100 safety score, egress region compliance, Residential vs Datacenter ASN classification, Cloudflare shield probe, Web/API split-tunnel check, local IPv6/DNS leak check, egress drift sentinel & `NWPathMonitor` auto-check on network change | Direct `claude.ai` probes + standard DNS (Team Cymru / DNSBL) / RIR RDAP + local OS diagnostics |
-| **Codex** | **Plan-adaptive layout**: Plus shows **5h + Weekly** dual quota rows (matching Claude); Pro single-window mode adds a 7-day sparkline and three-part footer automatically | Local `~/.codex/sessions` + optional official sync |
-| **DeepSeek** | Separate balances and spending histories for `CNY ¥` and `USD $`, with automatic migration of existing ledgers, **Top-up / Granted dual-color segmented gauge**, customizable low-balance alert, and a local **30-day daily spend chart** (tap any bar on Large for daily breakdown); also indexes **DeepSeek Harness** local sessions & tokens | Keychain key → `/user/balance` + local ledger & Harness logs |
-| **Grok Bot** | Shared Cursor **Premium Weekly Limit**, reset countdown, depletion estimate, **7-day daily activity chart**, and **Top Active Bots**; **adaptive Bonus Trial Credits** (auto-shown while active, auto-hidden once expired, depleted, or absent) | **100% Local Offline** read-only `sand-client-persistence` |
-| **Traffic (eSIM)** | Paste any custom usage URL (native BillionConnect / Trip support such as `flow-consumer-center.billionconnect.com/usageq/trip/...`, plus generic JSON/HTML GB fallback) to track data used, plan cap, remaining validity & daily regional breakdown | Queries only the user-provided URL |
-| **Token Overview** | Aggregates 7-day tokens across Antigravity, Claude, Codex & DeepSeek Harness with multi-color share & donut ring; click the top-left icon to open the full **AI Usage Summary** dashboard | 100% Local aggregation |
-
----
-
-## Screenshots
-
-### Claude Ready Network Safety Guard (Local Standards · Zero Third-Party Websites)
-
-Probes `claude.ai/cdn-cgi/trace` and Cloudflare challenge headers directly, combined with standard DNS (Team Cymru ASN / DNSBL), local `getifaddrs` IPv6/TUN inspection, system DNS checks, and pinned egress drift detection with automatic `NWPathMonitor` re-checks on network switch.
-
-<p align="center">
-  <img src="docs/images/en/claude-ready-sizes.png" alt="Claude Ready Widget Sizes" width="88%" />
-</p>
-
-### DeepSeek Balance & 30-Day Spend Trend
-
-Small displays available balance and alert threshold; Medium combines a 30-day spend bar chart with a dual-color top-up/granted gauge (automatically switches to a clean breakdown layout before any spend is recorded); Large lists Today / 7d / 30d spend with clickable daily bars.
-
-<p align="center">
-  <img src="docs/images/en/deepseek-sizes.png" alt="DeepSeek Widget Sizes" width="88%" />
-</p>
-
-### Grok Bot Shared Weekly Quota & Activity (100% Local Offline)
-
-Reads local Grok Bot persistence blobs with zero network calls to show shared weekly usage, reset countdown, and 7-day bot leaderboard. When unexpired bonus trial credits are present, all three sizes automatically surface bonus progress and expiry, collapsing back cleanly once expired or depleted.
-
-<p align="center">
-  <img src="docs/images/en/grokbot-sizes.png" alt="Grok Bot Widget Sizes" width="88%" />
-</p>
-
-### Full Widget Matrix (Small `164×164` · Medium `344×164` · Large `344×Auto`)
+A Mac pairs with one client at a time. **Generating a new code replaces the existing pairing.** If you're switching from an Android test build, save any drafts you need and unpair first. The release APK uses a different signature, so uninstall the test build before installing the release. This clears the app's local data on the phone. The Mac release and Dev builds keep separate settings.
 
 <details>
-<summary>Expand to view all 8 widgets × 3 sizes (24 cards)</summary>
-<br/>
+<summary>Preview web pairing and a question in dark mode</summary>
 <p align="center">
-  <img src="docs/images/en/all-sizes.png" alt="All Widget Sizes" width="92%" />
+  <img src="docs/images/remote/web-pair.png" width="35%" alt="Web pairing" />
+  <img src="docs/images/remote/web-task-dark.png" width="35%" alt="Web form in dark mode" />
 </p>
 </details>
 
-### Widget Gallery, Edit Mode & Usage Summary
+### Supported tools on Android
 
-| Widget Gallery (Target Display Picker) | Desktop Edit Mode (Snapping & Resize) |
-| :---: | :---: |
-| <img src="docs/images/en/gallery.png" alt="Widget Gallery" width="100%" /> | <img src="docs/images/en/edit-mode.png" alt="Desktop Edit Mode" width="100%" /> |
+| Tool | Conversations and actions |
+| --- | --- |
+| Codex, Claude Code | Search existing conversations and load earlier messages. Enable text commands to resume through the corresponding CLI. |
+| Antigravity | Browse local conversations. To resume a session, `agy` must recognize it. Some desktop-only sessions are read-only. |
+| DeepSeek Harness | Read local history. To send a message, unlock the Mac, grant Accessibility permission and bring the signed-in Harness window to the foreground with the same chat open and the input empty. No extra API key is required. |
+| Grok Bot | Receive alerts and answer supported forms. Private chats and bot conversations stay off the remote conversation list. |
 
-| Usage Summary (Yearly Heatmap & Stacked Chart) | Session Inspector & Token Breakdown |
-| :---: | :---: |
-| <img src="docs/images/en/summary-usage.png" alt="Usage Summary" width="100%" /> | <img src="docs/images/en/summary-sessions.png" alt="Sessions Inspector" width="100%" /> |
+**Allow phone to send text commands** is off by default. Enabling it may allow commands to change files on your Mac. The lock-screen reply setting only controls eligible MCP and hook tasks. It doesn't restrict conversation access or CLI commands. Pair only trusted devices. See the [protocol and command requirements](Remote/PROTOCOL-chat.md).
 
-### Settings & In-App GitHub Updater
+## Task Capsule on Mac
 
-The Settings window smoothly animates its height per tab. The **Updates** tab compares the embedded `GitCommitSHA` against GitHub `main` first, and only pulls, compiles, and atomically relaunches when a newer commit exists.
+![Task Capsule notifications and replies](docs/images/capsule/capsule-demo.gif)
 
-<p align="center">
-  <img src="docs/images/en/settings-update.png" alt="Updates Settings Tab" width="76%" />
-</p>
+- **Final answers only**　Enable **Settings → Task Capsule → Watch all conversations** for a single Codex alert per turn when the main conversation receives its final answer. Subagents, background reviews, interrupted turns and empty replies finish silently.
+- **Answer in place**　Choose one or more options or enter text. Collapsing the capsule preserves the draft. Press `⌘↩` to submit. You can deny an approval request once. To grant permission, return to the original app.
+- **Connect apps**　Preview and install hooks or MCP configuration. For native forms, grant Accessibility permission under **Access**. See [platform differences and command-line examples](Resources/Capsule/CapsuleGuide.md).
 
----
+## Desktop widgets and data sources
 
-## Installation
+Add widgets from the menu bar. In edit mode, move or resize them and choose a display. Open the token overview to explore usage by date, tool or session. See **Settings → Sources** for details.
 
-### Option 1: Direct DMG Install (Recommended)
+| Widget | Readings and sources |
+| --- | --- |
+| Claude | Five-hour, weekly and model limits. Uses the Desktop cache first, with optional official sync. |
+| Codex | Plan-specific five-hour and weekly limits, reset times and recent token usage. Reads local sessions with optional official sync. |
+| Antigravity | Quotas, reset times, models and token distribution from local records and `agy usage --json`. |
+| DeepSeek | Balance, low-balance alerts and 30-day spending. Balance queries use an API key in Keychain. Harness usage comes from local records. |
+| Grok Bot | Shared weekly quota, reset times, bonus credits and activity trends from the local cache. |
+| Claude Ready | Checks outbound routing, DNS, IPv6 and proxies. Contacts relevant services and network diagnostic endpoints. |
+| eSIM data | Usage, remaining validity and regional breakdown from a URL you supply. |
+| Token overview | Local usage across Claude, Codex, Antigravity and DeepSeek Harness. |
 
-1. Download the latest `AIQuota-v1.6.8-macOS-arm64.dmg` from [GitHub Releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/latest) (Apple Silicon, macOS 14+).
-2. Open the DMG and drag **`AI 額度.app`** into `Applications`, then launch (quit any previous version from the menu bar before upgrading).
+<details>
+<summary>View three widget sizes, desktop editing and usage reports</summary>
 
-### Option 2: Build from Source (No Xcode Required)
+![All eight widgets in three sizes](docs/images/en/all-sizes.png)
 
-Requires macOS 14+ (Apple Silicon) and Apple Command Line Tools (`swiftc` & `git`):
+| Edit mode | Usage summary | Session details |
+| --- | --- | --- |
+| ![Edit mode](docs/images/en/edit-mode.png) | ![Usage summary](docs/images/en/summary-usage.png) | ![Session details](docs/images/en/summary-sessions.png) |
+
+</details>
+
+## Privacy and updates
+
+Remote sync is off by default. When enabled, the Mac and phone use X25519, HKDF-SHA256 and AES-256-GCM to encrypt tasks and conversations. The relay sees device names, public keys, pairing and connection metadata, and briefly buffers encrypted messages. Browsers store pairing credentials locally. On shared devices, unpair before signing out.
+
+**Settings → Updates** compares your build with GitHub `main` and compiles updates locally. For custom signing, see the [signing and verification guide](docs/AI額度-1.6.4-簽章與原生問卷驗收.md).
+
+## Build from source
+
+On a Mac with Command Line Tools installed, run these commands from the repository root.
 
 ```bash
-git clone https://github.com/chenzhanyi/ai-quota-desktop-widgets.git
-cd ai-quota-desktop-widgets
-chmod +x build.sh
-
-# Compile, install to /Applications/AI 額度.app, and launch
-./build.sh --install
+bash build.sh
+open "build/AI 額度.app"
+bash test.sh
 ```
 
-For source builds, you can pin a code signing identity from your login Keychain by saving its 40-character hexadecimal certificate fingerprint in `~/Library/Application Support/AIQuota/signing-identity.sha1`. Only the public fingerprint belongs in this file. A missing or mismatched pinned identity stops the build. The updater checks the current certificate requirement on the new app and its staged copy.
-
----
-
-## Usage & Settings
-
-- **Connect apps**　In **Settings → Task Capsule → Connect apps**, select the clients and click **Install selected**. Reload the clients and review Codex hooks. The sheet also supports undo. For a dry run, use `"/Applications/AI 額度.app/Contents/MacOS/AIQuota" --setup install all`. Append `--yes` to apply the changes.
-- **Task Capsule**　Open **Settings → Task Capsule** and turn on the capsule and **Watch all conversations** for events exposed by Claude Code, Codex, DeepSeek Harness, Antigravity and Grok Bot. The app remembers these choices. Codex Desktop native questions, conversation navigation, Grok Bot and native approval alerts require Accessibility. Codex needs one window with a uniquely identifiable sidebar entry and matching question controls. Screenshots and remote desktop sharing are opt-in and remembered. Sharing may expose drafts. Direct replies depend on the integration. Some alerts open the original app. [Setup and platform details (Traditional Chinese)](Resources/Capsule/CapsuleGuide.md)
-
-- **Desktop Controls**: Drag any widget directly without entering Edit Mode; widgets snap magnetically to screen edges and neighbors (hold `⌥ Option` to temporarily unsnap). Right-click any card to resize, move to another display, or switch between **Segmented / Solid Bar** and **Glass / Solid**.
-- **Official Quota Sync (Optional)**: Enable under **Menu Bar → Settings → Access** (off by default; strictly read-only, never stores or refreshes credentials).
-  - **Claude** In Official Quota Sync, Auto reads Desktop history for your active organization first. Background checks skip Claude Code when both the 5-hour and weekly readings are under 20 minutes old. Missing readings, older samples or a confirmed weekly reset trigger a fallback check. After a successful Claude Code check, timed refreshes wait 15 minutes before checking again. Click `↻` on the Claude card to check manually. During a rate limit, the app only reloads local data and shows the deadline in details. Desktop only skips Claude Code Keychain access and online quota checks. If Desktop history lags, check Settings → Usage in Claude.
-  - **Antigravity**: Install and sign in to the official CLI (`curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`) to display all four model remaining quotas.
-- **Keychain access** Startup and background checks are silent. Under **Access**, check each account or choose **Check both**. The app tries existing grants first. Verify the app and item names before choosing Always Allow to remember access. Claude Code and DeepSeek have separate items. An ad hoc signed update may need new approval.
-- **DeepSeek API Key**: **Settings → DeepSeek** and paste `sk-...` (stored encrypted in macOS Keychain) with optional full-bar reference and low-balance alert threshold.
-- **Traffic Link**: **Settings → Traffic** and paste your eSIM / roaming usage URL with optional plan cap (GB).
-- **Language Switching**: Choose **Auto / 简体中文 / 繁體中文 / English** in **Settings → General → Language** — takes effect instantly with no restart.
-- **In-App Updates**: **Menu Bar → Check for Updates…** compares against GitHub `main` and builds/relaunches in the background when a new commit is available (custom fork URLs supported).
-
----
-
-## Data Sources & Privacy
-
-Every source and network behavior is transparently documented inside **Settings → Sources**:
-
-- **Antigravity**: Read-only `~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl` & `conversation_summaries.db`; runs `agy usage --json` only when enabled and installed.
-- **Claude** reads `~/.claude/projects/**/*.jsonl` and checks the active organization in Claude Desktop’s `config.json` to select records from `plan-usage-history.json`. Only while Desktop is running with official sync enabled in Auto mode does the app query OAuth usage and read the organization ID from `~/.claude.json`. The local ID helps match the CLI reading to Desktop if the response omits it. Closing Desktop stops these reads.
-- **Claude Ready**: Inspects local IPv6, DNS, proxy/TUN, shell env & timezone on-device with baseline history stored at `~/Library/Application Support/AIQuota/claude-ready-history.json`; zero third-party aggregator websites — probes only `claude.ai`, `api.anthropic.com`, `1.1.1.1`, `status.anthropic.com`, plus standard DNS & RIR RDAP.
-- **Codex**: Read-only `~/.codex/sessions/**/*.jsonl` (tokens & `rate_limits`); optional read-only official sync.
-- **DeepSeek**: Harness sessions & tokens read-only from `~/.dsh/sessions/` (supports `DSH_HOME`); API key stored in macOS Keychain (`com.local.aiquota.deepseek`) for read-only `GET https://api.deepseek.com/user/balance`; daily delta ledger stored locally at `~/Library/Application Support/AIQuota/deepseek-ledger.json`.
-- **Grok Bot**: 100% local read-only `~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob` (weekly cache, bot roster & transcripts). **Zero network requests; never reads credentials or cookies.**
-- **Traffic**: URL saved locally in `~/Library/Application Support/AIQuota/settings.json`; sends read-only queries strictly to the URL you provide.
-
----
-
-## Developer Tests & Offscreen Screenshot Self-Check
+Use `AIQUOTA_VARIANT=dev bash build.sh` for a separate development build. Android requires JDK 17, Gradle 8.11.1 or a compatible later version, and Android SDK 36. Relay tests use Node.js 26.
 
 ```bash
-# Run all unit & regression suites (build.sh syntax check, Claude Ready, Grok Bot, DeepSeek Harness & regression tests)
-./test.sh
-
-# Offscreen visual checks (supports lang=zh-Hant|zh-Hans|en without touching real desktop/settings)
-BIN="build/AI 額度.app/Contents/MacOS/AIQuota"
-QUOTA_SHOT="out_desktop.png demo lang=en" "$BIN"
-QUOTA_SHOT="out_sizes.png demo sizes=all lang=en" "$BIN"
-QUOTA_SHOT="out_gallery.png demo gallery lang=en" "$BIN"
-QUOTA_SHOT="out_summary.png demo summary=usage:30d lang=en" "$BIN"
-
-# Scenario simulations: Low DeepSeek / Codex Plus / Codex Pro / Grok Bot Regular (no bonus)
-QUOTA_SHOT="out_ds_low.png demo sizes=deepseek do=lowdeepseek lang=en" "$BIN"
-QUOTA_SHOT="out_codex_plus.png demo sizes=codex do=codexplus lang=en" "$BIN"
-QUOTA_SHOT="out_codex_pro.png demo sizes=codex do=codex1win lang=en" "$BIN"
-QUOTA_SHOT="out_grokbot_regular.png demo sizes=grokbot do=grokbotregular lang=en" "$BIN"
+(cd Remote/android && gradle testDebugUnitTest assembleDebug)
+node --test Remote/server/*.test.mjs
 ```
 
 ## License

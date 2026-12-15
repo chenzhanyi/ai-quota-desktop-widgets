@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="AI 額度"
 EXEC_NAME="AIQuota"
 BUNDLE_ID="com.local.aiquota"
-APP_VERSION="1.6.8"
+APP_VERSION="1.7.0"
 # AIQUOTA_VARIANT=dev 產生可與正式版並存的開發驗收版：獨立 Bundle ID、設定資料夾與任務膠囊通道，
 # 不執行線上更新，也不支援 --install（避免替換 /Applications 內使用中的正式版）。
 VARIANT="${AIQUOTA_VARIANT:-}"
@@ -115,6 +115,8 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -framework SwiftUI \
   -framework Combine \
   -framework CoreGraphics \
+  -framework CoreImage \
+  -framework CryptoKit \
   -framework Network \
   -framework Security \
   -lsqlite3 \
@@ -150,7 +152,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>24</string>
+    <string>25</string>
     <key>GitCommitSHA</key>
     <string>${GIT_SHA_FULL}</string>
     <key>GitRepoURL</key>

@@ -1,4 +1,36 @@
-# 更新日誌 (Changelog)
+# AI 額度更新日誌
+
+## v1.7.0（2026-12-15）
+
+**手機遠端膠囊正式推出。** 在 Mac 上執行任務，離開桌面後用 Android 接收提醒、回答問卷或接續對話。只需要桌面小工具時，照常安裝 Mac 版即可，手機同步預設關閉。
+
+[Mac DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-macOS-arm64.dmg) · [Mac ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-macOS-arm64.zip) · [Android APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-android.apk) · [服務端與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-server.zip) · [部署與升級指南](Remote/README.md)
+
+### Mac
+
+- 「偏好設定 → 任務膠囊」新增手機遠端同步。可產生兩分鐘有效的配對碼、設定網頁訪問密碼，以及分別控制鎖屏作答與文字指令權限。
+- 同步 Codex、Claude Code、Antigravity 和 DeepSeek Harness 的近期對話。Harness 透過已登入的前景視窗接續，不需要另外提供 API 金鑰。Grok Bot 支援任務提醒和可辨識問卷。
+- 保留 v1.6.8 的 Codex 主對話完成判定。改善 Antigravity CLI 結束時的完成提醒，略過子任務、錯誤及重複回覆。
+
+### Android
+
+- 新增對話、提醒與設定分頁，跟隨系統深淺色。可搜尋專案、篩選平台、載入更早訊息，並在 Mac 授權後接續現有對話。
+- App 在背景時也能顯示懸浮膠囊。完成通知不會蓋掉待答問卷，鎖屏時隱藏懸浮內容。首次配對後可從同一頁前往系統通知、懸浮與背景執行設定。
+- **已全量適配小米 10S**（M2102J2SC，Android 13，HyperOS 1.0.4.0）。實機驗證涵蓋配對、對話讀取與回覆、背景膠囊、問卷、完成提醒、重連和解除配對。其餘 Android 10 以上機型使用通用實作，OPPO、vivo 等尚未完成同等實機驗收。
+
+### 服務端與網頁
+
+- 提供自架中繼、Docker Compose 與 Ubuntu 安裝腳本。任務與對話內容以端對端加密傳送。管理密鑰用於建立配對碼及變更網頁密碼。
+- 重新設計登入、配對與提醒頁，支援手機、桌面及深淺色。未設定密碼前網頁保持鎖定。改密碼會登出所有瀏覽器並保留裝置配對。
+- 修正網頁重整後第二次作答無法送達，以及打開新配對連結時仍反覆重連舊裝置的問題。
+
+### 升級前請留意
+
+- 自架用戶先備份服務端資料及環境檔，更新中繼後再更新用戶端。Mac 正式版和 Dev 使用獨立設定，從 Dev 切換時需重新配置管理密鑰與配對。
+- Android 正式版使用獨立簽章。安裝過測試版的用戶，請先送出需要保留的草稿、解除配對，再移除測試版並安裝正式 APK。移除測試版會清除該 App 的本機資料。
+- 每台 Mac 同時配對一個用戶端。產生新碼會取代原配對，單獨修改網頁密碼不需要重新配對。
+
+---
 
 ## v1.6.8（2026-12-15）
 

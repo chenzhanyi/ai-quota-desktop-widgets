@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="theme-color" media="(prefers-color-scheme:light)" content="#f3f6fb">
+  <meta name="theme-color" media="(prefers-color-scheme:dark)" content="#0f141f">
+  <meta name="referrer" content="no-referrer">
+  <title>登入 · AI 額度</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg:#f3f6fb; --card:#fff; --elev:#edf1f8; --line:#dde4ef; --ink:#16243a; --dim:#50617a;
+      --accent:#2055c9; --on:#fff; --soft:#dde8ff; --green:#007354; --red:#b5263c; --amber:#8e5000;
+    }
+    @media (prefers-color-scheme:dark) {
+      :root {
+        --bg:#0f141f; --card:#1a2230; --elev:#242f40; --line:#303c50; --ink:#edf3ff; --dim:#b9c6da;
+        --accent:#a7c6ff; --on:#082c6f; --soft:#253f68; --green:#66dfbd; --red:#ffa9b4; --amber:#ffd184;
+      }
+    }
+    * { box-sizing:border-box }
+    body {
+      margin:0; background:var(--bg); color:var(--ink);
+      font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Microsoft JhengHei",sans-serif;
+      padding:calc(16px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-left), env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom));
+    }
+    h1,h2,p { margin:0 }
+    h1 { font-size:clamp(25px,6vw,30px); line-height:1.3; letter-spacing:-.02em }
+    label { display:block; color:var(--dim); font-size:14px; font-weight:600; margin-bottom:6px }
+    input,textarea,button { font:inherit; color:inherit; border-radius:14px; width:100% }
+    input,textarea { padding:13px 15px; border:1px solid var(--line); background:var(--card) }
+    input::placeholder,textarea::placeholder { color:var(--dim); opacity:.86 }
+    :focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+    button { min-height:48px; padding:10px 16px; border:0; background:var(--accent); color:var(--on); font-weight:600; cursor:pointer; touch-action:manipulation }
+    button:active { opacity:.8 }
+    button:disabled { cursor:default; background:var(--elev); color:var(--dim) }
+    .error { color:var(--red); font-size:14px; margin-top:12px; text-align:center; overflow-wrap:anywhere }
+    .error:empty { margin:0 }
+    body { display:grid; place-items:center; min-height:100vh; min-height:100dvh }
+    main { width:min(100%,352px); padding-bottom:5vh; text-align:center }
+    .art { display:block; width:192px; margin:0 auto 24px }
+    p { margin-top:10px; font-size:15px; color:var(--dim) }
+    .setup,html[data-setup] .welcome { display:none }
+    html[data-setup] .setup { display:block; color:var(--amber); text-wrap:balance }
+    form { text-align:left; margin-top:30px }
+    button { margin-top:16px; min-height:52px }
+    @media (max-height:520px) { .art { width:100px; margin-bottom:12px } form { margin-top:16px } }
+  </style>
+</head>
+<body>
+  <main>
+    <svg class="art" viewBox="0 0 192 120" fill="none" aria-hidden="true">
+      <rect x="4" y="35" width="184" height="72" rx="36" fill="var(--soft)"/>
+      <path d="M61 54V35a26 26 0 0 1 52 0v19" stroke="var(--ink)" stroke-width="7"/>
+      <rect x="42" y="46" width="90" height="68" rx="18" fill="var(--card)" stroke="var(--ink)" stroke-width="4"/>
+      <path d="M76 79v9" stroke="var(--ink)" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="76" cy="75" r="7" fill="var(--ink)"/>
+      <rect x="101" y="60" width="77" height="38" rx="19" fill="var(--accent)"/>
+      <circle cx="120" cy="79" r="10" fill="var(--on)"/>
+      <circle cx="120" cy="79" r="6" fill="var(--green)"/>
+      <path d="M140 79h22" stroke="var(--on)" stroke-width="6" stroke-linecap="round"/>
+    </svg>
+    <h1>AI 額度 · 遠端膠囊</h1>
+    <p class="welcome">使用在 Mac 上設定的密碼登入。</p>
+    <p class="setup">請先在 Mac 上開啟「AI 額度」偏好設定，前往「任務膠囊 → 手機遠端膠囊」設定網頁訪問密碼。</p>
+    <form id="loginForm" action="/v1/web/login" method="post">
+      <label for="password">網頁訪問密碼</label>
+      <input id="password" type="password" name="password" autocomplete="current-password" enterkeyhint="go"
+             required autocapitalize="none" spellcheck="false" aria-describedby="loginError">
+      <button id="loginBtn" type="submit">登入</button>
+      <p id="loginError" class="error" role="alert"></p>
+    </form>
+  </main>
+  <script>
+    const password = document.getElementById('password');
+    const button = document.getElementById('loginBtn');
+    const error = document.getElementById('loginError');
+    document.getElementById('loginForm').onsubmit = async event => {
+      event.preventDefault();
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = '登入中…';
+      error.textContent = '';
+      try {
+        const response = await fetch('/v1/web/login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: password.value })
+        });
+        if (response.status === 200 && (await response.json()).ok === true) {
+          password.value = '';
+          location.reload();
+          return;
+        }
+        if (response.status === 401) {
+          error.textContent = '密碼錯誤，請重新輸入。';
+          password.focus();
+          password.select();
+        } else if (response.status === 429) {
+          error.textContent = '嘗試次數過多，請稍後再試。';
+        } else if (response.status === 503) {
+          error.textContent = '請先在 Mac 的「任務膠囊」設定網頁訪問密碼。';
+        } else {
+          error.textContent = '登入失敗，請稍後再試。';
+        }
+      } catch {
+        error.textContent = '無法連線，請檢查網路後重試。';
+      } finally {
+        button.disabled = false;
+        button.textContent = '登入';
+      }
+    };
+  </script>
+</body>
+</html>

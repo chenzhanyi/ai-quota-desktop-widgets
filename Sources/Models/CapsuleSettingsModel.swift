@@ -34,6 +34,7 @@ struct CapsuleWatchOptions: Codable, Equatable {
 /// 偏好設定（Views）不直接依賴膠囊模組，由 CapsuleController 填入狀態並接上動作。
 final class CapsuleSettingsModel: ObservableObject {
     enum Receiver: Equatable { case disabled, ready, offline, occupied }
+    enum RemoteStatus: Equatable { case disabled, unconfigured, connecting, waitingForPair, pairedOffline, connected }
 
     struct Display: Identifiable, Equatable {
         let id: UInt32?
@@ -80,6 +81,20 @@ final class CapsuleSettingsModel: ObservableObject {
     @Published var channelPath = ""
     @Published var configMessage: String? = nil
 
+    // 手機遠程同步狀態（由 CapsuleRemoteBridge 透過 CapsuleController 填入）
+    @Published var remoteEnabled = false
+    @Published var remoteRelayURL = ""
+    @Published var remoteAdminURL = ""
+    @Published var remoteStatus: RemoteStatus = .disabled
+    @Published var remotePeerName = ""
+    @Published var remotePairCode: String? = nil
+    @Published var remotePairURL: String? = nil
+    @Published var remotePairExpiresAt: Date? = nil
+    @Published var remoteError: String? = nil
+    @Published var remoteAllowLockedReplies = false
+    @Published var remoteAllowCommands = false
+    @Published var remoteBusy = false
+
     var refresh: () -> Void = {}
     // Only navigation to System Settings is user-initiated. Never prompt from a refresh.
     var openAccessibilitySettings: () -> Void = {}
@@ -105,4 +120,10 @@ final class CapsuleSettingsModel: ObservableObject {
     var showPending: () -> Void = {}
     var generateConfig: () -> Void = {}
     var openGuide: () -> Void = {}
+    var setRemoteEnabled: (Bool) -> Void = { _ in }
+    var setRemoteAllowLockedReplies: (Bool) -> Void = { _ in }
+    var setRemoteAllowCommands: (Bool) -> Void = { _ in }
+    var startRemotePairing: (String, String) -> Void = { _, _ in }
+    var saveRemoteWebPassword: @MainActor (String, String, String, String, @escaping @MainActor @Sendable (String?) -> Void) -> Void = { _, _, _, _, _ in }
+    var revokeRemotePairing: () -> Void = {}
 }

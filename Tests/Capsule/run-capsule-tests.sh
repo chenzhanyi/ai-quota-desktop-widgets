@@ -60,6 +60,10 @@ echo "  -> 檔案通知（FSEvents）"
 compile capsule-history $C/CapsuleHistorySignals.swift Tests/Capsule/IslandHistoryChecks.swift
 "$OUT_DIR/capsule-history"
 
+echo "  -> 遠程對話目錄、分頁讀取與安全指令檢查"
+compile capsule-remote-chat -framework CryptoKit -framework Security $C/Capsule{Model,RemoteCrypto,RemoteBridge,RemoteSessions,HarnessChat}.swift Tests/Capsule/RemoteChatChecks.swift "$ZSTD_LIB"
+"$OUT_DIR/capsule-remote-chat"
+
 if [[ -n "$APP_PATH" ]]; then
   echo "  -> 提示音（封裝的 WAV、去重、優先順序、靜音記錄器）"
   compile capsule-sound $C/Capsule{Sounds,Model}.swift Tests/Capsule/IslandSoundChecks.swift

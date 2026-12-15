@@ -137,7 +137,7 @@ enum HistoryRecord: Encodable {
 
 enum Trajectory {
     // The client file is never passed to SQLite. Even temporary WAL/SHM files belong to our copy.
-    static func tail(_ path: String, session: String) throws -> HistoryRecord? {
+    static func tail(_ path: String, session: String, cli: Bool = false) throws -> HistoryRecord? {
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent("aq-snapshot-"+Wire.id())
         try fm.createDirectory(at:folder,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
@@ -155,9 +155,14 @@ enum Trajectory {
         guard let canonical = realpath(folder.path,nil) else { throw Wire.Failure.unavailable }
         defer { free(canonical) }
         let local = String(cString:canonical) + "/events.db"
+        // agy removes the WAL on exit. Open that checkpointed snapshot as immutable
+        // so read-only SQLite never tries to recreate the missing journal.
+        let checkpointed = cli && !fm.fileExists(atPath:local+"-wal")
+        let location = checkpointed ? URL(fileURLWithPath:local).absoluteString + "?immutable=1" : local
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW | (checkpointed ? SQLITE_OPEN_URI : 0)
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(local,&db,SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW,nil) == SQLITE_OK,
+        guard sqlite3_open_v2(location,&db,flags,nil) == SQLITE_OK,
               sqlite3_exec(db,"PRAGMA query_only=ON; PRAGMA trusted_schema=OFF",nil,nil,nil) == SQLITE_OK else {
             throw Wire.Failure.invalid
         }
@@ -171,7 +176,14 @@ enum Trajectory {
               sqlite3_step(stmt) == SQLITE_ROW, sqlite3_column_int(stmt,0) == 1 else { throw Wire.Failure.invalid }
         sqlite3_finalize(stmt)
         stmt = nil
-        let sql = """
+        // agy can append several PLANNER_RESPONSE steps per USER_INPUT. Key completion
+        // by the input and inspect only the actual tail, never a previous successful step.
+        let sql = cli ? """
+            SELECT (SELECT max(idx) FROM steps WHERE step_type=14 AND status=3)
+            FROM steps WHERE idx=(SELECT max(idx) FROM steps) AND step_type=15 AND status=3
+              AND NOT has_subtrajectory AND coalesce(length(error_details),0)=0
+              AND NOT EXISTS (SELECT 1 FROM parent_references)
+            """ : """
             SELECT idx,step_type,status,CASE WHEN step_type=132 AND status=9 THEN substr(step_payload,1,65536) END
             FROM steps ORDER BY idx DESC LIMIT 1
             """
@@ -179,7 +191,9 @@ enum Trajectory {
         let status = sqlite3_step(stmt)
         if status == SQLITE_DONE { return nil }
         guard status == SQLITE_ROW else { throw Wire.Failure.invalid }
+        if cli && sqlite3_column_type(stmt,0) != SQLITE_INTEGER { return nil }
         let id = String(sqlite3_column_int64(stmt,0))
+        if cli { return .done(id) }
         switch (sqlite3_column_int(stmt,1),sqlite3_column_int(stmt,2)) {
         case (15,3): return .done(id)
         case (_,3): return .resolved(id)

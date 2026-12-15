@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { createRelayServer } from '../../Remote/server/relay.mjs';
+import {
+  b64uEncode,
+  b64uDecode,
+  generateX25519Keypair,
+  deriveSharedKey,
+  encryptEnvelope,
+  decryptEnvelope,
+} from '../../Remote/server/crypto-e2ee.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const swiftBin = process.argv[2];
+if (!swiftBin) {
+  console.error('Usage: node run-remote-e2e.mjs <compiled-swift-bin>');
+  process.exit(2);
+}
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiquota-xlang-'));
+const relay = createRelayServer({ dataFile: path.join(tmpDir, 'relay.json') });
+await new Promise((r) => relay.listen(0, '127.0.0.1', r));
+const { port } = relay.address();
+const relayURL = `http://127.0.0.1:${port}`;
+
+let phoneWS;
+try {
+  const macProc = spawn(swiftBin, [relayURL], { stdio: ['ignore', 'pipe', 'pipe'] });
+  macProc.stderr.on('data', (d) => process.stderr.write(d));
+
+  const rl = readline.createInterface({ input: macProc.stdout });
+  const events = [];
+  let resolvers = [];
+  rl.on('line', (line) => {
+    try {
+      const obj = JSON.parse(line);
+      if (resolvers.length > 0) resolvers.shift()(obj);
+      else events.push(obj);
+    } catch {
+      // ignore non-json
+    }
+  });
+  const nextEvent = () =>
+    events.length > 0
+      ? Promise.resolve(events.shift())
+      : new Promise((resolve, reject) => {
+          const t = setTimeout(() => reject(new Error('Mac event timeout')), 8000);
+          resolvers.push((v) => {
+            clearTimeout(t);
+            resolve(v);
+          });
+        });
+
+  // 1. Wait for Swift Mac Bridge to create pairing code on Relay
+  const ready = await nextEvent();
+  assert.equal(ready.event, 'pair_ready');
+
+  // 2. Phone claims pairing code with Node X25519 keypair
+  const phoneKP = generateX25519Keypair();
+  const claimRes = await fetch(`${relayURL}/v1/pair/claim`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      pair_code: ready.pairCode,
+      phone_pub: b64uEncode(phoneKP.publicKeyRaw),
+      phone_name: 'OPPO ColorOS 17',
+    }),
+  });
+  assert.equal(claimRes.status, 200);
+  const claimed = await claimRes.json();
+  assert.equal(claimed.pair_id, ready.pairId);
+  assert.equal(claimed.mac_pub, ready.macPub);
+
+  const phoneKey = deriveSharedKey(phoneKP.privateKeyRaw, b64uDecode(claimed.mac_pub), claimed.pair_id);
+
+  // 3. Phone opens WebSocket and receives Swift-encrypted ask + approval events
+  phoneWS = new WebSocket(`ws://127.0.0.1:${port}/v1/ws`, { headers: { Authorization: `Bearer ${claimed.phone_token}` } });
+  const received = [];
+  let seq = 1;
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('WS timeout')), 8000);
+    phoneWS.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'envelope') {
+        const inner = decryptEnvelope(phoneKey, claimed.pair_id, msg);
+        received.push(inner);
+        if (received.length === 2) {
+          clearTimeout(timer);
+          resolve();
+        }
+      }
+    });
+  });
+
+  const askMsg = received.find((m) => m.kind === 'show' && m.task.id === 'task-ask-1');
+  const denyMsg = received.find((m) => m.kind === 'show' && m.task.id === 'task-deny-1');
+  assert.ok(askMsg && denyMsg, 'Both Swift CryptoKit encrypted tasks decrypted cleanly by Node Phone');
+  assert.equal(askMsg.task.questions[0].question, 'Which phone?');
+  assert.equal(askMsg.task.questions[0].options[1].recommended, true);
+  assert.equal(denyMsg.task.detail, 'Bash · test123456');
+
+  // 4. Phone sends disallowed "allow" (must be ignored), then valid "submit" and "decline"
+  phoneWS.send(JSON.stringify(encryptEnvelope(phoneKey, claimed.pair_id, 'phone', seq++, { kind: 'allow', taskId: 'task-deny-1' })));
+  // Send 3-question batch where q1/q2 intentionally omit "other" (regression test for Android default-omission bug)
+  phoneWS.send(
+    JSON.stringify(
+      encryptEnvelope(phoneKey, claimed.pair_id, 'phone', seq++, {
+        kind: 'submit',
+        taskId: 'task-ask-1',
+        answers: [
+          { id: 'q1', selected: [1] },
+          { id: 'q2', selected: [0, 1] },
+          { id: 'q3', selected: [], other: 'OPPO+vivo' },
+        ],
+      })
+    )
+  );
+  phoneWS.send(
+    JSON.stringify(
+      encryptEnvelope(phoneKey, claimed.pair_id, 'phone', seq++, {
+        kind: 'decline',
+        taskId: 'task-deny-1',
+      })
+    )
+  );
+
+  // 5. Wait for Swift Mac Bridge to confirm all decrypted actions & clean exit
+  let verified = false;
+  while (!verified) {
+    const ev = await nextEvent();
+    if (ev.event === 'verified_all') verified = true;
+  }
+
+  const exitCode = await new Promise((resolve) => macProc.on('close', resolve));
+  assert.equal(exitCode, 0, 'Swift Mac Bridge exited cleanly after revoke');
+  console.log('Cross-Language Swift(CryptoKit) <-> Node(Relay) <-> Phone E2EE PASSED');
+} finally {
+  phoneWS?.close();
+  relay.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
