@@ -28,7 +28,11 @@ class RemoteQuotaTest {
     }
 
     @Test fun revokedPermissionRemovesAllOldReadingsBeforeCaching() {
-        val revoked = reading.copy(status = "權限不足")
+        val revoked = reading.copy(
+            status = "權限不足",
+            stats = listOf(RemoteQuotaRow("今日 Token", "7")),
+            models = listOf(RemoteQuotaRow("gpt-5.4", "9", 100.0)),
+        )
         val snapshot = RemoteQuotaSnapshot(8L, listOf(revoked)).redacted()
         val cached = Json.encodeToString(RemoteQuotaSnapshot.serializer(), snapshot)
         assertEquals(RemoteQuotaSnapshot(8L, listOf(denied)), Json.decodeFromString(RemoteQuotaSnapshot.serializer(), cached))
@@ -38,6 +42,25 @@ class RemoteQuotaTest {
         val other = RemoteQuotaCard("grok", "Grok Bot", status = "尚無紀錄")
         for (cards in listOf(listOf(reading, other, denied), listOf(denied, other, reading))) {
             assertEquals(listOf(denied, other), RemoteQuotaSnapshot(9L, cards).redacted().cards)
+        }
+    }
+
+    @Test fun correctsMeasuredVivoWidgetSizesOnlyOnVivo() {
+        val measured = mapOf(
+            (128 to 155) to (121 to 121),
+            (200 to 155) to (195 to 121),
+            (272 to 155) to (269 to 121),
+            (272 to 327) to (269 to 269),
+        )
+        for ((size, expected) in measured) {
+            assertEquals(expected, widgetSizeDp(size.first, size.second, vivo = true))
+            assertEquals(size, widgetSizeDp(size.first, size.second, vivo = false))
+        }
+    }
+
+    @Test fun preservesWidgetSizesOnOtherGrids() {
+        for ((width, height) in listOf(164 to 164, 344 to 326, 300 to 155, 272 to 250)) {
+            assertEquals(width to height, widgetSizeDp(width, height, vivo = true))
         }
     }
 }

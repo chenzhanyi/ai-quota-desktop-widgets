@@ -1,8 +1,6 @@
 package com.aiquota.remote
 
-import android.appwidget.AppWidgetManager.*
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.*
 import android.os.Bundle
 import android.view.View
@@ -11,20 +9,14 @@ import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.*
 
-/** Render the whole card in one RemoteViews image. Keep an equivalent text description for TalkBack. */
+/** Draw content only. The host-sized background owns the rounded corners. Keep an equivalent text description for TalkBack. */
 internal object QuotaCardRenderer {
     private val titles = mapOf("codex" to "Codex", "claude" to "Claude", "antigravity" to "Antigravity",
         "deepseek" to "DeepSeek", "tokens" to "Token 總覽", "esim" to "eSIM", "grok" to "Grok Bot")
 
     fun render(context: Context, id: String, snapshot: RemoteQuotaSnapshot?, size: Bundle): RemoteViews {
-        val config = context.resources.configuration
-        val portrait = config.orientation != Configuration.ORIENTATION_LANDSCAPE
         val wide = id !in setOf("esim", "tokens", "grok")
-        val width = size.getInt(if (portrait) OPTION_APPWIDGET_MIN_WIDTH else OPTION_APPWIDGET_MAX_WIDTH)
-            .takeIf { it > 0 } ?: if (wide) 300 else 145
-        val height = size.getInt(if (portrait) OPTION_APPWIDGET_MAX_HEIGHT else OPTION_APPWIDGET_MIN_HEIGHT)
-            .takeIf { it > 0 } ?: size.getInt(OPTION_APPWIDGET_MIN_HEIGHT, 145).coerceAtLeast(80)
-        val dark = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val (width, height) = size.widgetSize(context, wide)
         val card = snapshot?.cards?.firstOrNull { it.id == id }
         val title = titles.getValue(id)
         val note = when {
@@ -36,10 +28,10 @@ internal object QuotaCardRenderer {
         // Bound memory even for tablets and tall resizes. Work in the Mac card's logical units.
         val scale = min(context.resources.displayMetrics.density, 960f / max(width, height))
         val bitmap = Bitmap.createBitmap((width * scale).roundToInt(), (height * scale).roundToInt(), Bitmap.Config.ARGB_8888)
-        val w = if (width >= 205 && (wide || width > height * 1.3)) 344f else 164f
+        val w = if ((wide && width >= 205) || width > height * 1.3f) 344f else 164f
         val h = (w * height / width).coerceAtLeast(if (w > 200) 142f else 148f)
         val canvas = Canvas(bitmap).apply { scale(bitmap.width / w, bitmap.height / h) }
-        val painter = Card(canvas, w, h, dark, id)
+        val painter = Card(canvas, w, h, id)
         painter.draw(title, card, note, snapshot?.updatedAt)
         val description = note.ifEmpty { card?.rows?.joinToString("，") { it.label + " " + it.value }.orEmpty() }
         return RemoteViews(context.packageName, R.layout.quota_single).apply {
@@ -49,11 +41,11 @@ internal object QuotaCardRenderer {
         }
     }
 
-    private class Card(val c: Canvas, val w: Float, val h: Float, val dark: Boolean, val id: String) {
-        val ink = if (dark) 0xfffafafa.toInt() else 0xff1d2128.toInt()
-        val sub = if (dark) 0xffb6b6ba.toInt() else 0xff626674.toInt()
-        val track = if (dark) 0xff38383c.toInt() else 0xffe4e6eb.toInt()
-        val warn = if (dark) 0xffff5156.toInt() else 0xffc02932.toInt()
+    private class Card(val c: Canvas, val w: Float, val h: Float, val id: String) {
+        val ink = 0xfff7f7fa.toInt()
+        val sub = 0xffb5b5be.toInt()
+        val track = 0xff39393e.toInt()
+        val warn = 0xffff555b.toInt()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val pad = 15f
         val end = w - pad
@@ -61,13 +53,13 @@ internal object QuotaCardRenderer {
         val wide = w > 200
         val accent = brand(id)
         fun brand(key: String) = when (key.lowercase()) {
-            "codex" -> if (dark) 0xff10ad8c else 0xff00866d
-            "claude" -> if (dark) 0xffe67850 else 0xffb54b24
-            "esim" -> if (dark) 0xff13bed7 else 0xff00889e
-            "grok" -> if (dark) 0xffe3e9ee else 0xff363945
-            "tokens" -> if (dark) 0xff9b76ff else 0xff7144c9
-            "deepseek" -> if (dark) 0xff607cff else 0xff404ed2
-            else -> if (dark) 0xff4686f3 else 0xff276ad0
+            "codex" -> 0xff14b797
+            "claude" -> 0xffe67850
+            "esim" -> 0xff13bed7
+            "grok" -> 0xffe3e9ee
+            "tokens" -> 0xff9b76ff
+            "deepseek" -> 0xff607cff
+            else -> 0xff508ffa
         }.toInt()
 
         fun rect(x: Float, y: Float, width: Float, height: Float, radius: Float, color: Int) {
@@ -120,8 +112,6 @@ internal object QuotaCardRenderer {
         }
 
         fun draw(title: String, a: RemoteQuotaCard?, note: String, synced: Long?) {
-            rect(0f, 0f, w, h, 22f, if (dark) 0xff505054.toInt() else 0xffd7dae2.toInt())
-            rect(.8f, .8f, w - 1.6f, h - 1.6f, 21.5f, if (dark) 0xff202023.toInt() else 0xfffcfcfe.toInt())
             val icon = ProviderIcons.get(id)
             if (icon != null) c.drawBitmap(icon, null, RectF(14f, 14f, 35f, 35f), paint)
             else {
@@ -141,15 +131,17 @@ internal object QuotaCardRenderer {
             }
             val titleWidth = text(title, 41f, 29f, 13.5f, limit = w - 52)
             val old = synced != null && System.currentTimeMillis() / 1000 - synced >= 1800
+            val offline = !RemoteStateBus.state.value.macOnline
             val stamp = a?.updatedAt ?: synced
             if (wide && stamp != null && note.isEmpty()) {
                 val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(stamp * 1000))
-                text(if (old) "上次 $time" else time, end, 28f, 10f, sub, right = true)
+                text(if (offline) "離線 $time" else if (old) "上次 $time" else time, end, 28f, 10f, sub, right = true)
             }
             if (a == null || note.isNotEmpty()) {
-                if (!wide && note == QUOTA_DENIED) {
-                    text("權限不足", pad, h / 2, 13f)
-                    text("請前往 Mac 取得權限", pad, h / 2 + 21, 11f, sub)
+                if (note == QUOTA_DENIED || a == null) {
+                    val denied = note == QUOTA_DENIED
+                    text(if (denied) "權限不足" else "尚未同步額度", pad, h / 2 + 3, 14f)
+                    text(if (denied) "請前往 Mac 取得權限" else "點一下開啟 App 配對", pad, h / 2 + 23, 11f, sub)
                 } else text(note, pad, h / 2 + 15, if (wide) 13f else 11f, sub)
                 return
             }
@@ -162,24 +154,53 @@ internal object QuotaCardRenderer {
                 rect(x, 16f, min(105f, paint.measureText(badge) + 13f), 17f, 8.5f, (color and 0xffffff) or 0x24000000)
                 text(badge, x + 6, 28f, 10f, color, 93f)
             }
-            if (!wide || id in listOf("tokens", "esim", "grok")) compact(a, old)
+            if (!wide && id in listOf("antigravity", "codex", "claude") && a.rows.size > 1)
+                compactLimits(a, offline, old)
+            else if (!wide || id in listOf("tokens", "esim", "grok")) compact(a, old, offline)
             else if (id == "deepseek") balance(a) else limits(a)
         }
 
-        fun compact(a: RemoteQuotaCard, old: Boolean) {
+        fun compactLimits(a: RemoteQuotaCard, offline: Boolean, old: Boolean) {
+            val rows = a.rows.take(4)
+            val status = when {
+                offline -> "離線"
+                old -> "舊紀錄"
+                else -> a.status
+            }
+            if (status.isNotEmpty()) text(status, end, 28f, 9f, sub, 32f, true)
+            val step = min(43f, (h - 54f) / rows.size)
+            rows.forEachIndexed { i, row ->
+                val y = (if (rows.size == 2) 59f else 51f) + i * step
+                val label = row.label.replace("Claude & GPT", "C/GPT").replace("5 小時", "5h").replace("每週", "週")
+                val low = label.endsWith("剩餘") && (row.percent ?: 100.0) <= 10
+                text(label, pad, y, 10.5f, limit = span - 38)
+                text(row.value, end, y, 11f, if (low) warn else ink, 37f, true)
+                if (row.percent != null) segments(pad, y + 5, span, row.percent, if (low) warn else accent)
+            }
+            if (rows.size == 2) a.stats.firstOrNull()?.let {
+                text("近 7 天 ${it.value} Token", pad, h - 20, 10.5f, sub)
+            }
+            if (h > 214) chart(a, pad, h - 43f, span, h - 96 - step * rows.size)
+        }
+
+        fun compact(a: RemoteQuotaCard, old: Boolean, offline: Boolean) {
             val r = a.rows.first()
             val p = r.percent
             val tokens = id == "tokens"
             val extra = a.rows.drop(1)
             val label = when {
-                old -> "上次同步"
-                a.status.isNotEmpty() -> a.status
                 tokens -> "近 7 天合計"
                 id == "esim" -> "已用流量"
                 else -> r.label
             }
-            text(label, pad, 54f, 10.5f, sub)
-            text(r.value, pad, 83f, if (r.value.length > 8) 19f else 23f)
+            val status = when {
+                offline -> "離線"
+                old -> "舊紀錄"
+                else -> a.status
+            }
+            text(if (!wide && status.isNotEmpty()) "$label · $status" else label, pad, 54f, 10.5f, sub)
+            val value = r.value.shortCurrency()
+            text(value, pad, 83f, if (value.length > 8) 19f else 23f)
             segments(pad, 95f, if (wide) 134f else span, p, accent, if (tokens) extra else emptyList())
             if (wide && a.trend.any { it > 0 }) {
                 text(when(id) { "esim" -> "近 7 天流量 · GB"; "grok" -> "近 7 天互動"; else -> "近 7 天 Token" }, 174f, 54f, 10f, sub)
@@ -199,8 +220,10 @@ internal object QuotaCardRenderer {
                     text(second?.let { "剩餘 ${it.value}" }.orEmpty(), pad, 141f, 10.5f, sub)
                 } else {
                     text(second?.label.orEmpty(), pad, 122f, 10f, sub, 64f)
-                    text(second?.value.orEmpty().replace("USD ", "$"), 149f, 122f, 11f, right = true)
-                    text(r.detail.ifEmpty { a.footnote }, pad, 141f, 10f, sub, 134f)
+                    text(second?.value.orEmpty().shortCurrency(), 149f, 122f, 11f, right = true)
+                    val detail = if (id == "deepseek" && extra.size > 1) "近 7 天 " + extra[1].value.shortCurrency()
+                        else r.detail.ifEmpty { a.footnote }
+                    text(detail, pad, 141f, 10f, sub, 134f)
                 }
             }
             if (!wide && h > 200) chart(a, pad, h - 28f, span, h - 185f, true)
@@ -209,13 +232,13 @@ internal object QuotaCardRenderer {
         fun balance(a: RemoteQuotaCard) {
             val row = a.rows.first()
             text(row.label, pad, 66f, 11f, sub)
-            val amount = row.value.replace("CNY ", "¥").replace("USD ", "$")
+            val amount = row.value.shortCurrency()
             text(amount, pad, 91f, 20f, if (a.status == "餘額偏低") warn else ink, 130f)
             if (h < 225) chart(a, 153f, 80f, end - 153f, 34f)
             if (row.percent != null) segments(153f, 88f, end - 153f, row.percent, accent)
-            text(row.detail.replace("CNY ", "¥").replace("USD ", "$"), pad, 111f, 10.5f, sub)
+            text(row.detail.shortCurrency(), pad, 111f, 10.5f, sub)
             text(a.rows.drop(1).take(3).joinToString("   ") {
-                it.label.removeSuffix("花費") + " " + it.value.replace("CNY ", "¥").replace("USD ", "$")
+                it.label.removeSuffix("花費") + " " + it.value.shortCurrency()
             }, pad, 134f, 10.5f, sub)
             if (h >= 225f) {
                 text(a.footnote, pad, 169f, 11f, sub)
@@ -240,10 +263,18 @@ internal object QuotaCardRenderer {
                 val width = if (grid) 149f else span
                 val low = r.label.endsWith("剩餘") && (r.percent ?: 100.0) <= 10
                 val color = if (low) warn else accent
-                val label = if (grid) r.label.replace("Claude & GPT", "C/GPT").replace("每週", "週")
-                    .replace("5 小時", "5h").removeSuffix("剩餘") else r.label
+                val label = when {
+                    !grid -> r.label
+                    id == "antigravity" -> r.label.replace("Claude & GPT", "C/GPT")
+                        .replace("每週", "週").replace("5 小時", "5h").removeSuffix("剩餘")
+                    else -> r.label.replace("5 小時", "5h")
+                }
                 val used = text(label, x, y, if (grid) 10.5f else 11.5f, limit = width - 46)
-                val detail = if (grid) r.detail.removePrefix("重置 ").substringBefore(" ") else r.detail
+                val detail = when {
+                    !grid -> r.detail
+                    "5 小時" in r.label -> r.detail.substringAfterLast(" ")
+                    else -> r.detail.removePrefix("重置 ").substringBefore(" ")
+                }
                 if (used + 75 < width) text(detail, x + used + 6, y, 10f, sub, width - used - 49)
                 text(r.value, x + width, y, 11.5f, if (low) warn else ink, 42f, true)
                 if (r.percent != null) segments(x, y + 8, width, r.percent, color)
@@ -265,7 +296,7 @@ internal object QuotaCardRenderer {
                 val block = (span - 18) / 3
                 stats.take(3).forEachIndexed { i, r ->
                     val x = pad + i * (block + 9)
-                    rect(x, y, block, 44f, 10f, if (dark) 0xff303034.toInt() else 0xffeff0f4.toInt())
+                    rect(x, y, block, 44f, 10f, 0xff303034.toInt())
                     text(r.label, x + 9, y + 16, 10f, sub, block - 16)
                     text(r.value, x + 9, y + 36, 15f, limit = block - 16)
                 }

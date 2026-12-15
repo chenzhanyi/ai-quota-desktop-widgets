@@ -156,6 +156,7 @@ class RelayForegroundService : Service() {
     }
 
     private fun markDisconnected(note: String = "", relayConnected: Boolean = false) {
+        val wasOnline = RemoteStateBus.state.value.macOnline
         RemoteStateBus.update {
             it.copy(
                 socketConnected = relayConnected,
@@ -168,6 +169,7 @@ class RelayForegroundService : Service() {
                 chats = it.chats.mapValues { (_, chat) -> RemoteChat.onDisconnected(chat) },
             )
         }
+        if (wasOnline) QuotaWidget.refresh(this)
         notifier.clearAllRunning()
         if (!shuttingDown) {
             overlay.clear()
@@ -277,7 +279,9 @@ class RelayForegroundService : Service() {
             "presence" -> {
                 val online = obj["peerOnline"]?.jsonPrimitive?.booleanOrNull ?: false
                 if (online) {
+                    val wasOffline = !RemoteStateBus.state.value.macOnline
                     RemoteStateBus.update { it.copy(macOnline = true) }
+                    if (wasOffline) QuotaWidget.refresh(this)
                     updateKeepalive(true)
                 } else {
                     markDisconnected(relayConnected = true)

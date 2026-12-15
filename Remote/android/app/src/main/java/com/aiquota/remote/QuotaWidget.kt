@@ -6,12 +6,33 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+internal fun String.shortCurrency() = replace("CNY ", "¥").replace("USD ", "$")
+
+// OriginOS includes the launcher's title and gutters in the reported widget bounds.
+// On its 4-column grid each visible cell adds 74 dp on both axes, with 27 dp of outer spacing.
+internal fun widgetSizeDp(width: Int, height: Int, vivo: Boolean): Pair<Int, Int> {
+    if (!vivo || width !in 128..272 || (width + 16) % 72 != 0 ||
+        height !in 155..585 || (height + 17) % 86 != 0) return width to height
+    return ((width + 16) / 72 * 74 - 27) to ((height + 17) / 86 * 74 - 27)
+}
+
+internal fun Bundle.widgetSize(context: Context, wide: Boolean = true): Pair<Int, Int> {
+    val portrait = context.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+    val width = getInt(if (portrait) AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
+        .takeIf { it > 0 } ?: if (wide) 300 else 145
+    val height = getInt(if (portrait) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        .takeIf { it > 0 } ?: getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 145).coerceAtLeast(80)
+    return widgetSizeDp(width, height, portrait && vivo)
+}
 
 class CodexWidget : QuotaWidget()
 class ClaudeWidget : QuotaWidget()
@@ -72,8 +93,10 @@ open class QuotaWidget : AppWidgetProvider() {
 
         private fun render(context: Context, snapshot: RemoteQuotaSnapshot?, size: Bundle): RemoteViews {
             val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
-            val width = size.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) / scale
-            val height = size.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110) / scale
+            val (widthDp, heightDp) = size.widgetSize(context)
+            val width = widthDp / scale
+            val height = heightDp / scale
+            val compact = width < 165
             val cards = snapshot?.cards.orEmpty()
             val denied = cards.filter { it.status == QUOTA_DENIED }.map { it.id }.toSet()
             val rows = names.mapNotNull { (id, name) ->
@@ -83,6 +106,7 @@ open class QuotaWidget : AppWidgetProvider() {
                     it.value.length <= 20 && amount.matches(it.value)
                 } ?: return@mapNotNull null
                 val title = when {
+                    compact -> if (id == "antigravity") "AG" else name
                     id == "antigravity" -> {
                         val group = if (row.label.startsWith("Gemini")) "Gemini" else "C/GPT"
                         group + if ("每週" in row.label) " 每週" else " 5h"
@@ -109,6 +133,9 @@ open class QuotaWidget : AppWidgetProvider() {
             val count = ((height - 35 - footer) / 21).toInt().coerceAtLeast(if (note.isEmpty()) 1 else 0)
             val widget = RemoteViews(context.packageName, R.layout.quota_widget)
             widget.removeAllViews(R.id.quota_rows)
+            widget.setViewVisibility(R.id.quota_logo, if (compact) View.GONE else View.VISIBLE)
+            widget.setTextViewTextSize(R.id.quota_sync, TypedValue.COMPLEX_UNIT_SP, if (compact) 10f else 11f)
+            widget.setTextViewTextSize(R.id.quota_note, TypedValue.COMPLEX_UNIT_SP, if (compact) 11f else 12f)
             widget.setTextViewText(R.id.quota_sync, syncText(snapshot?.updatedAt, width < 215))
             widget.setTextViewText(R.id.quota_note, note)
             widget.setViewVisibility(R.id.quota_note, if (note.isEmpty()) View.GONE else View.VISIBLE)
@@ -125,7 +152,11 @@ open class QuotaWidget : AppWidgetProvider() {
                     row.label.endsWith("已用") -> "已用 "
                     else -> ""
                 }
-                line.setTextViewText(R.id.quota_value, prefix + row.value)
+                if (compact) {
+                    line.setTextViewTextSize(R.id.quota_source, TypedValue.COMPLEX_UNIT_SP, 10f)
+                    line.setTextViewTextSize(R.id.quota_value, TypedValue.COMPLEX_UNIT_SP, 10f)
+                }
+                line.setTextViewText(R.id.quota_value, if (compact) prefix.trim() + row.value.shortCurrency() else prefix + row.value)
                 val percent = row.percent
                 if (percent != null && percent.isFinite() && width >= 245 && row.value.length <= 8) {
                     line.setProgressBar(R.id.quota_gauge, 100, percent.coerceIn(0.0, 100.0).toInt(), false)
@@ -137,9 +168,11 @@ open class QuotaWidget : AppWidgetProvider() {
 
         private fun syncText(time: Long?, narrow: Boolean): String {
             if (time == null || time <= 0) return ""
+            if (narrow && !RemoteStateBus.state.value.macOnline) return "離線"
             val stale = System.currentTimeMillis() / 1000 - time >= 1800
             val pattern = if (stale && !narrow) "M/d HH:mm" else "HH:mm"
             val prefix = when {
+                !RemoteStateBus.state.value.macOnline -> "離線 "
                 stale -> if (narrow) "舊 " else "舊資料 · "
                 narrow -> ""
                 else -> "同步 "

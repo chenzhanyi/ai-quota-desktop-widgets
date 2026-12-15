@@ -119,7 +119,7 @@ fun SettingsScreen(state: RemoteUiState, onReconnect: () -> Unit) {
 }
 
 private val xiaomi = Build.MANUFACTURER.equals("xiaomi", true)
-private val vivo = Build.MANUFACTURER.equals("vivo", true)
+internal val vivo = Build.MANUFACTURER.equals("vivo", true)
 
 internal fun Context.permissionPage() = when {
     xiaomi -> Intent("miui.intent.action.APP_PERM_EDITOR").setPackage("com.miui.securitycenter")
