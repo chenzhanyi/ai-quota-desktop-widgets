@@ -41,7 +41,8 @@ fun TasksScreen(state: RemoteUiState, modifier: Modifier = Modifier, onChats: ()
         if (!state.macOnline) item {
             StatusNote("Mac 離線，連線恢復後才能送出回覆。", icon = Icons.Outlined.CloudOff)
         } else if (state.macLocked) item {
-            StatusNote(if (state.allowLockedReplies) "Mac 已鎖定，原生問卷須解鎖後才能送出。" else "請先解鎖 Mac 再送出回覆。", icon = Icons.Outlined.Lock)
+            StatusNote(if (state.allowLockedReplies) "Mac 已鎖定。MCP 和 Hook 可直接回覆，原生問卷可先選答案。"
+                else "Mac 已鎖定。可先選答案，解鎖後再送出。", icon = Icons.Outlined.Lock)
         }
         if (state.tasks.isEmpty()) item {
             EmptyNote(Icons.Outlined.NotificationsNone, "沒有待處理的提醒",

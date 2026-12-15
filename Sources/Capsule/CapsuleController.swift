@@ -48,7 +48,14 @@ final class CapsuleController: NSObject {
         bindRemoteBridge()
         bindModel()
         presenter.intent = { [weak self] in self?.act($0) }
-        service.available = { [weak self] in self?.active == true && self?.awake == true && consoleUnlocked() }
+        service.available = { [weak self] in
+            guard let self, self.active else { return false }
+            return self.lockedRepliesEnabled || (self.awake && consoleUnlocked())
+        }
+        service.historyAvailable = { [weak self] in
+            guard let self, self.active, self.monitoring, self.online else { return false }
+            return self.hasPairedRemote || (self.awake && consoleUnlocked())
+        }
         service.message = { [weak self] delivery in
             switch delivery {
             case .show(let event):
@@ -78,9 +85,9 @@ final class CapsuleController: NSObject {
         }
         service.status = { [weak self] in self?.serviceChanged($0) }
         signals.changed = { [weak self] paths in
-            guard let self, self.active, self.monitoring, self.online, self.awake else { return }
-            if consoleUnlocked() { self.service.changed(paths:paths) }
-            else { self.sleepNow() }
+            guard let self, self.active, self.monitoring, self.online else { return }
+            if self.awake && !consoleUnlocked() { self.sleepNow() }
+            if self.awake || self.hasPairedRemote { self.service.changed(paths:paths) }
         }
         state?.$settings.map(\.taskCapsuleEnabled).removeDuplicates()
             .receive(on:RunLoop.main)
@@ -421,12 +428,21 @@ final class CapsuleController: NSObject {
         syncMonitoring()
         syncModel()
     }
+    private var hasPairedRemote: Bool {
+        let config = remoteBridge.currentConfig
+        return config.enabled && config.isPaired
+    }
+    private var lockedRepliesEnabled: Bool {
+        hasPairedRemote && remoteBridge.currentConfig.allowLockedReplies
+    }
     private func syncMonitoring() {
         guard active else { return }
         if desktopAccess && grokEnabled && awake { grok.poll() } else { grok.stop() }
-        let enabled = monitoring && awake && online
-        if !enabled { codexAction?.token.cancel(); signals.stop(); nativeAttention.stop() }
-        service.configure(enabled:enabled,unlocked:awake,signals:enabled && signals.start())
+        // File notifications can reach a paired phone while all desktop interaction is suspended.
+        let enabled = monitoring && online && (awake || hasPairedRemote)
+        if !enabled || !awake { codexAction?.token.cancel(); nativeAttention.stop() }
+        if !enabled { signals.stop() }
+        service.configure(enabled:enabled,unlocked:awake,signals:enabled && signals.start(),allowLockedReplies:lockedRepliesEnabled)
         updateTimer()
     }
     private func serviceChanged(_ up: Bool) {
@@ -515,8 +531,20 @@ final class CapsuleController: NSObject {
         if let end=deadline,now>=end { dismiss() }
     }
     private func add(_ e:IslandEvent) {
-        guard active, awake, consoleUnlocked(), e.acceptable else {
+        if awake && !consoleUnlocked() { sleepNow() }
+        let remoteHistory = monitoring && hasPairedRemote && (e.source == "唯讀" || e.nativeForm)
+        guard active, e.acceptable, awake || remoteHistory || (lockedRepliesEnabled && e.supportsLockedReply) else {
             if e.isInteractive && !e.demo && e.grokRoute == nil && !e.nativeForm { service.send(["id":e.id,"action":"defer"]) }
+            return
+        }
+        if !awake && e.kind == .done {
+            // No desktop timer runs while locked. Don't replay completions on unlock.
+            let pairID = remoteBridge.currentConfig.pairId
+            remoteBridge.pushEvent(e)
+            DispatchQueue.main.asyncAfter(deadline:.now()+3.5) { [weak self] in
+                guard let self, active, remoteBridge.currentConfig.pairId == pairID else { return }
+                remoteBridge.pushClose(taskId:e.id, state:"dismissed")
+            }
             return
         }
         let old = inbox.first
@@ -528,8 +556,9 @@ final class CapsuleController: NSObject {
             if e.isInteractive && !e.demo && e.grokRoute == nil && !e.nativeForm { service.send(["id":e.id,"action":"defer"]) }
             return
         }
-        sounds.arrived(e)
         remoteBridge.pushEvent(e)
+        guard awake else { return }
+        sounds.arrived(e)
         if inbox.first !== old && !withdrawing { showNext() }
         else if !withdrawing && !mode.isResult { inbox.previewNext(at:Date()) }
     }
@@ -829,6 +858,7 @@ final class CapsuleController: NSObject {
         )
         remoteBridge.onStateChanged = { [weak self] st, cfg, pairCode, err in
             self?.syncRemoteModel(state: st, cfg: cfg, pairCode: pairCode, error: err)
+            if self?.awake == false { self?.syncMonitoring() }
         }
         let chat = remoteChat
         var icons: [String: String]?
@@ -895,7 +925,7 @@ final class CapsuleController: NSObject {
             remoteBridge.pushSnapshot(cards: pending, macLocked: !unlocked)
             Task { @MainActor [weak self] in self?.publishPhoneQuota(sync: true) }
         case .dismiss(let taskId):
-            if inbox.first?.event.id == taskId {
+            if unlocked, inbox.first?.event.id == taskId {
                 dismiss(.normal)
             } else if let card = inbox.cards.first(where: { $0.event.id == taskId }),
                       card.event.demo || !card.event.isInteractive || card.event.grokRoute != nil || card.event.nativeForm {
@@ -909,7 +939,7 @@ final class CapsuleController: NSObject {
                 remoteBridge.pushClose(taskId: taskId, state: "cancelled")
                 return
             }
-            guard unlocked || remoteBridge.currentConfig.allowLockedReplies else {
+            guard unlocked || (lockedRepliesEnabled && card.event.supportsLockedReply) else {
                 remoteBridge.pushLockState(locked: true)
                 return
             }
@@ -921,7 +951,7 @@ final class CapsuleController: NSObject {
                 return
             }
             let native = card.event.nativeForm || card.event.grokRoute != nil
-            guard unlocked || (!native && remoteBridge.currentConfig.allowLockedReplies) else {
+            guard unlocked || (lockedRepliesEnabled && card.event.supportsLockedReply) else {
                 remoteBridge.pushLockState(locked: true)
                 return
             }

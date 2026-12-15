@@ -155,7 +155,7 @@
     </form>
     <div id="tasksHeader" hidden>
       <div class="bar"><h1>提醒</h1><button id="unpairBtn" class="ghost">解除配對</button></div>
-      <p id="lockBanner" class="lock-banner" style="display:none">Mac 已鎖定。請先解鎖再回覆原生視窗的問題，草稿會保留。</p>
+      <p id="lockBanner" class="lock-banner" style="display:none">Mac 已鎖定。原生問卷可先選答案，解鎖後再送出。</p>
     </div>
     <div id="tasksBox"></div>
   </main>
@@ -168,7 +168,7 @@ const b64uDec = (s) => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/'
 
 const STORE_KEY = 'aiquota_remote_pair_v1';
 const sentKey = (pairId) => STORE_KEY + ':sent:' + pairId;
-let state = { pair: null, aesKey: null, ws: null, macOnline: false, macLocked: false, tasks: [], drafts: Object.create(null) };
+let state = { pair: null, aesKey: null, ws: null, macOnline: false, macLocked: false, allowLockedReplies: false, tasks: [], drafts: Object.create(null) };
 let pendingSend = Promise.resolve();
 
 function nextSequence(pairId) {
@@ -264,6 +264,7 @@ function renderTasks() {
     const el = document.createElement('article');
     el.className = 'card';
     const questions = t.questions || [];
+    const blocked = state.macLocked && (t.isNativeForm || !t.canReplyWhileLocked || !state.allowLockedReplies);
     // A revised form can reuse its task ID. Never apply an earlier choice to a new option.
     const schema = JSON.stringify(questions);
     if (state.drafts[t.id]?.schema !== schema) {
@@ -281,7 +282,7 @@ function renderTasks() {
       el.innerHTML = head;
     } else if (t.kind === 'approval') {
       el.innerHTML = head + `<div class="detail">${esc(t.detail || '')}</div>
-        <div class="row-btns"><button class="ghost" data-act="dismiss">回 Mac 處理</button><button class="danger" data-act="decline">拒絕本次操作</button></div>`;
+        <div class="row-btns"><button class="ghost" data-act="dismiss">回 Mac 處理</button><button class="danger" data-act="decline" ${blocked ? 'disabled' : ''}>拒絕本次操作</button></div>`;
     } else if (t.kind === 'ask') {
       let qsHtml = '';
       questions.forEach((q, qi) => {
@@ -299,13 +300,14 @@ function renderTasks() {
           qsHtml += `<textarea rows="2" placeholder="${prompt}" aria-label="${prompt}" data-text-qi="${qi}">${esc(cur.other)}</textarea>`;
         }
       });
-      const lockedNative = state.macLocked && t.isNativeForm;
       const ready = questions.length && questions.every((q, i) => d[i].selected.length || d[i].other.trim());
       qsHtml += `<div class="row-btns"><button class="ghost" data-act="dismiss">移除提醒</button>
-        <button data-act="submit" ${(!ready || lockedNative) ? 'disabled' : ''}>${lockedNative ? 'Mac 已鎖定' : '送出回答'}</button></div>`;
+        <button data-act="submit" ${(!ready || blocked) ? 'disabled' : ''}>${blocked ? 'Mac 已鎖定' : '送出回答'}</button></div>`;
       el.innerHTML = head + qsHtml;
     } else {
-      el.innerHTML = head + `<div class="q-title">請在原程式確認</div><div class="detail">${esc(t.detail || '')}</div><div class="row-btns"><button class="ghost" data-act="dismiss">移除提醒</button></div>`;
+      const preview = questions.map(q => `<div class="q-title">${esc(q.question)}</div>` +
+        (q.options || []).map(o => `<div>• ${esc(o.label)}</div>`).join('')).join('');
+      el.innerHTML = head + (preview || '<div class="q-title">請在原程式確認</div>') + `<div class="detail">${esc(t.detail || '')}</div><div class="row-btns"><button class="ghost" data-act="dismiss">移除提醒</button></div>`;
     }
     el.addEventListener('click', async (ev) => {
       const opt = ev.target.closest('[data-qi]');
@@ -339,7 +341,7 @@ function renderTasks() {
         if (submitBtn) {
           let ok = 0;
           t.questions.forEach((_, idx) => { if (d[idx].selected.length > 0 || d[idx].other.trim()) ok++; });
-          submitBtn.disabled = ok < t.questions.length || (state.macLocked && t.isNativeForm);
+          submitBtn.disabled = ok < t.questions.length || blocked;
         }
       });
     });
@@ -385,16 +387,17 @@ function connectWS() {
     if (msg.type === 'envelope') {
       try {
         const inner = await decryptPayload(msg);
-        if (inner.kind === 'hello') {
+        if (inner.kind === 'hello' || inner.kind === 'lockState') {
           state.macLocked = !!inner.macLocked;
+          state.allowLockedReplies = !!inner.allowLockedReplies;
+        }
+        if (inner.kind === 'hello') {
           state.tasks = inner.pending || [];
         } else if (inner.kind === 'show' && inner.task) {
           state.tasks = [inner.task, ...state.tasks.filter(x => x.id !== inner.task.id)];
         } else if (inner.kind === 'close') {
           state.tasks = state.tasks.filter(x => x.id !== inner.taskId);
           delete state.drafts[inner.taskId];
-        } else if (inner.kind === 'lockState') {
-          state.macLocked = !!inner.macLocked;
         }
         updatePill(); renderTasks();
       } catch (e) { console.error('decrypt failed', e); }

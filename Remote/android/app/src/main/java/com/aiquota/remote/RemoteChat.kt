@@ -184,7 +184,12 @@ object RemoteChat {
         val finished = old.copy(sending = false, running = false, sendReqId = null, sendRequestedAtMs = 0L)
         return when (p.state) {
             "done" -> finished.copy(pendingText = null, sendError = null)
-            "failed" -> finished.copy(sendError = p.error?.takeIf { it.isNotBlank() } ?: "指令執行失敗")
+            "failed" -> finished.copy(sendError = when {
+                p.error.isNullOrBlank() -> "指令執行失敗"
+                p.provider == "codex" && "WARN" in p.error && "interface.icon_" in p.error ->
+                    "Codex 執行失敗。請先在 Mac 檢查對話，避免重複傳送。"
+                else -> p.error
+            })
             "disabled" -> finished.copy(sendError = "Mac 端尚未開啟「允許手機傳送文字指令」")
             "busy" -> finished.copy(sendError = "這個對話已有指令正在執行，請稍候")
             else -> old

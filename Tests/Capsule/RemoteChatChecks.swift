@@ -241,6 +241,21 @@ enum RemoteChatChecks {
         check(listed.first?.kind == "sessions" && listed.first?.reqId == "r1", "sessions reply kind/reqId")
         check(sessions.count == 3, "three sessions listed (\(sessions.count))")
         check(sessions.first(where: { $0.provider == "claude" })?.title == "Fixture title", "claude custom title")
+        let copies = "\(home)/.claude/projects/-moved"
+        let duplicate = "\(copies)/\(cid).jsonl"
+        let other = "\(copies)/same-title.jsonl"
+        write(duplicate, [json(["type":"custom-title","customTitle":"Old copy"])])
+        write(other, [json(["type":"custom-title","customTitle":"Fixture title"])])
+        try? FileManager.default.setAttributes([.modificationDate:Date(timeIntervalSinceNow:-120)], ofItemAtPath:duplicate)
+        try? FileManager.default.setAttributes([.modificationDate:Date(timeIntervalSinceNow:-240)], ofItemAtPath:other)
+        let unique = svc.catalog.list(provider:"claude",limit:2)
+        check(unique.map(\.id) == [cid,"same-title"] && unique.allSatisfy { $0.title == "Fixture title" },
+              "Claude deduplicates ID before limiting and retains distinct IDs with the same title")
+        check(svc.catalog.find(provider:"claude",id:cid)?.path == unique.first?.path, "Claude list and lookup select the same file")
+        try? FileManager.default.setAttributes([.modificationDate:Date(timeIntervalSinceNow:120)], ofItemAtPath:duplicate)
+        check(svc.catalog.list(provider:"claude",limit:1).first?.path == duplicate && svc.catalog.find(provider:"claude",id:cid)?.path == duplicate,
+              "Claude lookup follows the most recently updated project")
+        try? FileManager.default.removeItem(atPath:copies)
         check(sessions.first(where: { $0.provider == "codex" })?.id == xid && sessions.first(where: { $0.provider == "codex" })?.title == "codex question", "codex id/title")
         let agy = sessions.first(where: { $0.provider == "antigravity" })
         check(agy?.title == "Agy fixture title" && agy?.workspace == (home as NSString).lastPathComponent, "agy db title/workspace")
@@ -391,7 +406,26 @@ enum RemoteChatChecks {
         check(Array(argv.prefix(5)) == ["-p", "--resume", cid, "--permission-mode", "acceptEdits"] && argv.count > 5 && argv[5] == " -dash text", "claude argv \(argv)")
         let failed = collect(svc2, .sessionSend(reqId: "s5", provider: "codex", sessionId: xid, text: "x"), enabled: true, expect: 2)
         check(failed.map { $0.state ?? "" } == ["started", "failed"] && failed.last?.error?.contains("boom failure") == true, "failed result carries stderr tail")
-        check(RemoteSessionRunner.arguments(provider: "codex", id: "i", text: "t") == ["exec", "resume", "i", "t"], "codex argv")
+        check(RemoteSessionRunner.arguments(provider: "codex", id: "i", text: "t") == ["exec", "resume", "--json", "i", "t"], "codex argv")
+        let warning = "2026-12-15T07:21:47Z WARN codex__skills::interface: ignoring interface.icon_small: icon path"
+        func failure(_ log: String, _ events: String = "") -> String {
+            RemoteSessionRunner.failure(provider:"codex",status:3,stderr:log,json:events)
+        }
+        check(failure(String(repeating:warning+"\n",count:100)+"ERROR: workspace unavailable\n"+warning) == "ERROR: workspace unavailable",
+              "ignore skill warnings before and after the actual failure")
+        check(failure(warning).contains("結束碼 3") && !failure(warning).contains("WARN"), "no raw warning on failed exit")
+        check(!failure("error: Authorization: Bearer private").contains("private"), "do not forward credentials")
+        let stdout = json(["type":"item.completed","item":["text":"private"]])
+        check(!failure(warning, stdout).contains("private"), "never show ordinary Codex output as an error")
+        let turnError = json(["type":"turn.failed","error":["message":"test turn failed"]])
+        write(badBin, ["#!/bin/sh", "echo '\(warning)' >&2", "echo '\(stdout)'", "echo '\(turnError)'", "exit 3"])
+        chmod(badBin, 0o755)
+        let structured = collect(svc2, .sessionSend(reqId:"s6",provider:"codex",sessionId:xid,text:"x"), enabled:true,expect:2)
+        check(structured.last?.error == "test turn failed", "real CLI pipes prioritize structured errors over icon warnings")
+        write(badBin, ["#!/bin/sh", "echo '\(warning)' >&2", "exit 0"])
+        chmod(badBin, 0o755)
+        let warned = collect(svc2, .sessionSend(reqId:"s7",provider:"codex",sessionId:xid,text:"x"), enabled:true,expect:2)
+        check(warned.last?.state == "done" && warned.last?.error == nil, "a successful command can emit warnings")
         check(RemoteSessionRunner.arguments(provider: "antigravity", id: "i", text: "t") == ["--conversation", "i", "--mode", "accept-edits", "-p", "t"], "agy argv")
         check(!RemoteChatProvider.isValidSessionId("../x") && !RemoteChatProvider.isValidSessionId("-flag") &&
               RemoteChatProvider.isValidSessionId(cid), "session id validation")

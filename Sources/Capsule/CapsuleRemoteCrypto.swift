@@ -178,7 +178,7 @@ struct RemoteTaskDTO: Codable, Equatable, Sendable {
         }
         self.expires = event.expires
         self.isNativeForm = event.nativeForm || event.grokRoute != nil
-        self.canReplyWhileLocked = (event.source == "MCP" || event.source == "Hook") && !event.nativeForm && event.grokRoute == nil
+        self.canReplyWhileLocked = event.supportsLockedReply
     }
     #endif
 }

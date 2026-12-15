@@ -516,14 +516,7 @@ final class RemoteSessionCatalog: @unchecked Sendable {
     func find(provider: String, id: String) -> RemoteSessionInfo? {
         guard RemoteChatProvider.isValidSessionId(id) else { return nil }
         switch provider {
-        case "claude":
-            let root = "\(home)/.claude/projects"
-            guard let dirs = try? fm.contentsOfDirectory(atPath: root) else { return nil }
-            for d in dirs {
-                let p = "\(root)/\(d)/\(id).jsonl"
-                if mtime(p) != nil { return claudeInfo(path: p, id: id) }
-            }
-            return nil
+        case "claude": return listClaude(limit: 1, matching: id).first
         case "codex":
             let names = codexTitles()
             lock.lock(); let cached = codexPathCache[id]; lock.unlock()
@@ -597,22 +590,27 @@ final class RemoteSessionCatalog: @unchecked Sendable {
 
     // MARK: Claude
 
-    private func listClaude(limit: Int) -> [RemoteSessionInfo] {
+    private func listClaude(limit: Int, matching: String? = nil) -> [RemoteSessionInfo] {
         let root = "\(home)/.claude/projects"
         guard let dirs = try? fm.contentsOfDirectory(atPath: root) else { return [] }
-        var files: [(String, Int)] = []
+        // A moved project can leave an older copy under a different directory.
+        // List, open and send must select the same file for a given session ID.
+        var files: [String: (seconds: Int, nanos: Int, path: String)] = [:]
         for d in dirs {
-            guard let names = try? fm.contentsOfDirectory(atPath: "\(root)/\(d)") else { continue }
+            let names = matching.map { [$0 + ".jsonl"] } ?? (try? fm.contentsOfDirectory(atPath: "\(root)/\(d)")) ?? []
             for n in names where n.hasSuffix(".jsonl") {
+                let id = String(n.dropLast(6))
+                guard RemoteChatProvider.isValidSessionId(id) else { continue }
                 let p = "\(root)/\(d)/\(n)"
-                if let m = mtime(p) { files.append((p, m)) }
+                var info = stat()
+                guard lstat(p, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { continue }
+                let entry = (info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec, p)
+                if let existing = files[id], existing >= entry { continue }
+                files[id] = entry
             }
         }
-        files.sort { $0.1 > $1.1 }
-        return files.prefix(limit).compactMap { p, _ in
-            let id = ((p as NSString).lastPathComponent as NSString).deletingPathExtension
-            guard RemoteChatProvider.isValidSessionId(id) else { return nil }
-            return claudeInfo(path: p, id: id)
+        return files.sorted { $0.value > $1.value }.prefix(limit).map {
+            claudeInfo(path: $0.value.path, id: $0.key)
         }
     }
 
@@ -808,10 +806,37 @@ final class RemoteSessionRunner: @unchecked Sendable {
     private final class Job: @unchecked Sendable {
         let process = Process()
         let errPipe = Pipe()
+        let eventPipe: Pipe?
+        private let drained = DispatchGroup()
         private let lock = NSLock()
         private var tail = Data()
+        private var events = Data()
         private var timeoutItem: DispatchWorkItem?
-        var timedOut = false
+        private var timedOut = false
+
+        init(codex: Bool) {
+            eventPipe = codex ? Pipe() : nil
+            if let eventPipe { process.standardOutput = eventPipe }
+            else { process.standardOutput = FileHandle.nullDevice }
+            process.standardError = errPipe
+            for pipe in [errPipe, eventPipe].compactMap({ $0 }) {
+                let isEvent = pipe === eventPipe
+                drained.enter()
+                pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                    guard let self else { return }
+                    let bytes = handle.availableData
+                    if bytes.isEmpty {
+                        handle.readabilityHandler = nil
+                        drained.leave()
+                        return
+                    }
+                    lock.withLock {
+                        if isEvent { self.events.append(bytes); self.events = self.events.suffix(16384) }
+                        else { self.tail.append(bytes); self.tail = self.tail.suffix(8192) }
+                    }
+                }
+            }
+        }
 
         func setTimeout(_ item: DispatchWorkItem) {
             lock.lock(); timeoutItem = item; lock.unlock()
@@ -821,15 +846,46 @@ final class RemoteSessionRunner: @unchecked Sendable {
             item?.cancel()
         }
 
-        func appendErr(_ d: Data) {
-            lock.lock(); defer { lock.unlock() }
-            tail.append(d)
-            if tail.count > 8192 { tail = tail.suffix(8192) }
+        func markTimeout() { lock.withLock { timedOut = true } }
+
+        func finishReading() -> (timedOut: Bool, stderr: String, json: String) {
+            // A descendant can keep a pipe open after the CLI exits.
+            _ = drained.wait(timeout: .now() + 0.25)
+            errPipe.fileHandleForReading.readabilityHandler = nil
+            eventPipe?.fileHandleForReading.readabilityHandler = nil
+            return lock.withLock { (timedOut, String(decoding: tail, as: UTF8.self), String(decoding: events, as: UTF8.self)) }
         }
-        func errText() -> String {
-            lock.lock(); defer { lock.unlock() }
-            return String(decoding: tail, as: UTF8.self)
+    }
+
+    // Codex reports turn errors on stdout. Never forward an assistant message or a tool event.
+    static func failure(provider: String, status: Int32, stderr: String, json: String) -> String {
+        var reason: String?
+        if provider == "codex" {
+            for line in json.split(whereSeparator: \.isNewline).reversed() {
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                      let type = obj["type"] as? String, type == "turn.failed" || type == "error" else { continue }
+                let error = obj["error"] as? [String: Any]
+                if let msg = (error?["message"] ?? obj["message"]) as? String, !msg.isEmpty {
+                    reason = msg
+                    break
+                }
+            }
         }
+        if reason == nil {
+            let lines = stderr.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && $0.range(of: #"\b(WARN|INFO|DEBUG|TRACE)\b|interface\.icon_"#, options: .regularExpression) == nil }
+            reason = lines.last { $0.range(of: #"(?i)\b(error|fatal|failed|failure|denied|invalid|not found|not inside)\b"#, options: .regularExpression) != nil }
+            if provider != "codex" && reason == nil { reason = lines.last }
+        }
+        let fallback = "\(RemoteChatProvider.title(provider)) 執行失敗（結束碼 \(status)），請在 Mac 檢查對話。"
+        guard let reason else { return fallback }
+        let msg = reason.lowercased()
+        if msg.contains("not inside a trusted directory") { return "請先在 Mac 的 Codex 確認此專案受信任，再重新傳送。" }
+        if msg.contains("usage limit") || msg.contains("quota exceeded") { return "額度已用完，請在 Mac 確認重設時間。" }
+        if msg.contains("unauthorized") || msg.contains("not logged in") || msg.contains("401 ") { return "請在 Mac 重新登入 \(RemoteChatProvider.title(provider))。" }
+        if msg.contains("context window") || msg.contains("context length") { return "對話超過模型的長度限制，請在 Mac 壓縮對話或開啟新對話。" }
+        guard msg.range(of: #"bearer |sk-|api[_ -]?key|token[=:]|password|authorization:"#, options: .regularExpression) == nil else { return fallback }
+        return RemoteChatText.oneLine(reason.replacingOccurrences(of: NSHomeDirectory(), with: "~"), max: 180)
     }
 
     private let home: String
@@ -949,7 +1005,7 @@ final class RemoteSessionRunner: @unchecked Sendable {
         let t = text.hasPrefix("-") ? " " + text : text
         switch provider {
         case "claude": return ["-p", "--resume", id, "--permission-mode", "acceptEdits", t]
-        case "codex": return ["exec", "resume", id, t]
+        case "codex": return ["exec", "resume", "--json", id, t]
         case "antigravity": return ["--conversation", id, "--mode", "accept-edits", "-p", t]
         default: return nil
         }
@@ -967,7 +1023,7 @@ final class RemoteSessionRunner: @unchecked Sendable {
         running.insert(k)
         lock.unlock()
 
-        let job = Job()
+        let job = Job(codex: provider == "codex")
         let p = job.process
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
@@ -978,15 +1034,9 @@ final class RemoteSessionRunner: @unchecked Sendable {
         env["PATH"] = (searchDirs + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]).joined(separator: ":")
         p.environment = env
         p.standardInput = FileHandle.nullDevice
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = job.errPipe
-        job.errPipe.fileHandleForReading.readabilityHandler = { h in
-            let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil } else { job.appendErr(d) }
-        }
         let timeoutItem = DispatchWorkItem {
             guard job.process.isRunning else { return }
-            job.timedOut = true
+            job.markTimeout()
             job.process.terminate()
             DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
                 if job.process.isRunning { kill(job.process.processIdentifier, SIGKILL) }
@@ -996,24 +1046,24 @@ final class RemoteSessionRunner: @unchecked Sendable {
         let finishLock = self.lock
         p.terminationHandler = { [weak self] proc in
             job.cancelTimeout()
-            job.errPipe.fileHandleForReading.readabilityHandler = nil
-            let rest = (try? job.errPipe.fileHandleForReading.readToEnd()) ?? Data()
-            if !rest.isEmpty { job.appendErr(rest) }
+            let output = job.finishReading()
             finishLock.lock(); self?.running.remove(k); finishLock.unlock()
-            let ok = proc.terminationReason == .exit && proc.terminationStatus == 0
+            let ok = !output.timedOut && proc.terminationReason == .exit && proc.terminationStatus == 0
             if ok {
                 onFinish(true, nil)
             } else {
-                var msg = job.timedOut ? "timeout" : RemoteChatText.oneLine(job.errText().trimmingCharacters(in: .whitespacesAndNewlines), max: 300)
-                if msg.isEmpty { msg = "exit \(proc.terminationStatus)" }
-                onFinish(false, msg.count > 300 ? String(msg.suffix(300)) : msg)
+                onFinish(false, output.timedOut ? "執行逾時，請先在 Mac 核對對話。" :
+                    Self.failure(provider: provider, status: proc.terminationStatus, stderr: output.stderr, json: output.json))
             }
         }
         onLaunch()
         do {
             try p.run()
         } catch {
+            job.cancelTimeout()
+            p.terminationHandler = nil
             job.errPipe.fileHandleForReading.readabilityHandler = nil
+            job.eventPipe?.fileHandleForReading.readabilityHandler = nil
             lock.lock(); running.remove(k); lock.unlock()
             onFinish(false, RemoteChatText.oneLine(error.localizedDescription, max: 300))
             return .started

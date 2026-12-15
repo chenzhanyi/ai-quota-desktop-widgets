@@ -296,6 +296,30 @@ class RemoteChatTest {
     }
 
     @Test
+    fun legacyCodexIconWarningsDoNotFillTheComposerOrDiscardTheDraft() {
+        val old = ChatState(sending = true, sendReqId = "send", pendingText = "測試")
+        val result = MacInboundPayload("sendResult", reqId = "send", provider = "codex", state = "failed",
+            error = "WARN codex__skills::interface: ignoring interface.icon_small: icon path with '..' ".repeat(4))
+        val failed = RemoteChat.reduceSendResult(old, result)
+        assertEquals("測試", failed.pendingText)
+        assertFalse(failed.sending)
+        assertTrue(failed.sendError!!.startsWith("Codex 執行失敗"))
+        assertFalse(failed.sendError.contains("WARN"))
+        assertEquals("請重新登入", RemoteChat.reduceSendResult(old, result.copy(error = "請重新登入")).sendError)
+    }
+
+    @Test
+    fun repeatedClaudeIdsUseOneListKeyAcrossProjectsAndStatusGroups() {
+        val latest = RemoteSessionInfo("claude", "same", "最新", "A", updatedAt = 20.0)
+        val older = latest.copy(title = "舊紀錄", workspace = "B", updatedAt = 10.0, running = true)
+        val codex = latest.copy(provider = "codex")
+        val sessions = listOf(latest, codex, older, latest)
+        assertEquals(listOf(latest, codex), visibleSessions(sessions, "", null))
+        assertEquals(listOf(latest), visibleSessions(sessions, "", "claude"))
+        assertTrue(visibleSessions(sessions, "舊紀錄", "claude").isEmpty())
+    }
+
+    @Test
     fun sessionsMatchAllTermsAcrossTitleWorkspaceAndPlatform() {
         val c = RemoteSessionInfo("codex", "1", "驗收手冊", "Capsule", updatedAt = 90.0)
         val a = RemoteSessionInfo("antigravity", "2", "驗收結果", "Capsule", updatedAt = 10.0, running = true)

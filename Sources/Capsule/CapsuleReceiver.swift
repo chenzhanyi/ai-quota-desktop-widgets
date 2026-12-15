@@ -22,11 +22,12 @@ final class LocalService {
     private var hooks = [String:String]()
     private var notices = Set<String>()
     private var recent = [String:(Double,String)]()
-    private var unlocked = false
+    private var acceptingRequests = false
     private(set) var online = false
     /// 上次啟動失敗是否因為通道已被另一個膠囊持有。
     private(set) var occupied = false
     var available: ()->Bool = { true }
+    var historyAvailable: ()->Bool = { true }
     var message: (Delivery)->Void = { _ in }
     var status: (Bool)->Void = { _ in }
 
@@ -44,11 +45,12 @@ final class LocalService {
         status(online)
     }
 
-    func configure(enabled: Bool, unlocked: Bool, signals: Bool) {
-        self.unlocked = online && unlocked
-        if self.unlocked && enabled {
+    func configure(enabled: Bool, unlocked: Bool, signals: Bool, allowLockedReplies: Bool = false) {
+        acceptingRequests = online && (unlocked || allowLockedReplies)
+        // A paired phone can receive file-backed questions without opening the reply socket.
+        if online && enabled {
             monitor.start(home:home,signals:signals) { [weak self] events in
-                guard let self, self.unlocked, self.available() else { return }
+                guard let self, self.historyAvailable() else { return }
                 for event in events { self.notify(event) }
             }
         } else {
@@ -104,7 +106,7 @@ final class LocalService {
     }
 
     private func opened(_ peer: Peer) {
-        guard clients.count < 64, unlocked, available() else { peer.finish(); return }
+        guard clients.count < 64, acceptingRequests, available() else { peer.finish(); return }
         let s = Session(peer)
         clients[s.ticket] = s
         peer.onClose = { [weak self, weak s] in
@@ -132,7 +134,7 @@ final class LocalService {
             s.peer.finish()
             return
         }
-        guard unlocked, available() else { throw Wire.Failure.unavailable }
+        guard acceptingRequests, available() else { throw Wire.Failure.unavailable }
         let req = try OwnerRequest(data,ticket:s.ticket)
         try claim(req)
         if let link = req.watchID {
@@ -159,7 +161,7 @@ final class LocalService {
             try req.validate(reply)
             reply["digest"] = s.token
             let data = try Wire.json(reply)
-            guard unlocked, available(), !req.event.expired, s.peer.awaitingReply,
+            guard acceptingRequests, available(), !req.event.expired, s.peer.awaitingReply,
                   req.watchID.map({ hooks[$0] == id }) ?? true else { throw Wire.Failure.unavailable }
             s.deferred = reply["action"] as? String == "defer"
             s.awaitingAck = true

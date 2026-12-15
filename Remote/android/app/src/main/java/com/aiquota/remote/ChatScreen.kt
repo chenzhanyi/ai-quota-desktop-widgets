@@ -440,7 +440,8 @@ private fun Composer(
         if (blockedReason != null) {
             Text(blockedReason, color = Ink.Amber, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp, start = 4.dp))
         } else if (error != null) {
-            Text(error, color = Ink.Red, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp, start = 4.dp))
+            Text(error, color = Ink.Red, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(bottom = 8.dp, start = 4.dp))
         }
         if (blockedReason != null && draft.isBlank()) return@Column
         Row(verticalAlignment = Alignment.Bottom) {

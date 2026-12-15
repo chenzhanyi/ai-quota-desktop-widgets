@@ -73,7 +73,8 @@ private final class Child {
             }
         }
         var unlocked = true
-        service.available = { unlocked }
+        var allowLockedReplies = false
+        service.available = { unlocked || allowLockedReplies }
         service.start(testHome: home)
         check(service.online, "接收器在臨時 HOME 與獨立通道上線")
         service.configure(enabled: false, unlocked: true, signals: false)
@@ -291,6 +292,53 @@ private final class Child {
               final?.codexThread == UUID(uuidString:thread),"Codex 主對話最終紀錄只提醒一次並保留對話入口")
         let other = try hook("claude",stop)
         check(waitShown(before+2)?.provider == .claude && other.waitExit(5) == 0,"監聽中其他平台的 Stop 仍有效")
+
+        // Keep the history cursor across lock/unlock while independently blocking the socket.
+        func appendRollout(_ data: Data) throws {
+            let file = try FileHandle(forWritingTo:rollout)
+            defer { try? file.close() }
+            try file.seekToEnd()
+            try file.write(contentsOf:data)
+            service.changed(paths:[rollout.path])
+        }
+        func question(_ id:String) throws -> Data {
+            let args = #"{"questions":[{"title":"Question","options":["A","B"]}]}"#
+            return try Wire.json(["type":"response_item","payload":["type":"function_call","call_id":id,
+                "name":"functions.request_user_input_async","arguments":args]]) + Data([10])
+        }
+        unlocked = false
+        service.configure(enabled:true,unlocked:false,signals:false)
+        try appendRollout(question("locked"))
+        let locked = waitShown(before+3)
+        check(locked?.forDisplay(hasAccess:true).codexForm == true &&
+              locked?.questions.first?.options.map(\.label) == ["A","B"],"鎖屏保留唯讀監看並接收 Codex 原生問卷與選項")
+        try appendRollout(nativeAnswer("locked"))
+        spin(5) { closed.contains { $0.0 == locked?.id } }
+        check(closed.contains { $0.0 == locked?.id && $0.1.hasPrefix("codex-reply-") },"鎖屏時原會話已答的問卷會移除")
+        try appendRollout(question("pending"))
+        let pending = waitShown(before+4)
+        unlocked = true
+        service.configure(enabled:true,unlocked:true,signals:false)
+        try appendRollout(nativeAnswer("pending"))
+        spin(5) { closed.contains { $0.0 == pending?.id } }
+        check(shown.count == before+4 && closed.contains { $0.0 == pending?.id && $0.1.hasPrefix("codex-reply-") },
+              "解鎖不重播或取消待答問卷，仍能核對同一份回執")
+        var blocked = false
+        service.historyAvailable = { blocked = true; return false }
+        try appendRollout(question("revoked"))
+        spin(5) { blocked }
+        check(blocked && shown.count == before+4,"撤銷監看許可後不傳遞背景讀取結果")
+        unlocked = false
+        allowLockedReplies = true
+        service.configure(enabled:false,unlocked:false,signals:false,allowLockedReplies:true)
+        let lockedHook = try hook("claude", ask.merging(["tool_use_id": "toolu_lock_allowed"]) { $1 })
+        let remote = waitShown(before+5)
+        check(remote?.supportsLockedReply == true && locked?.forDisplay(hasAccess:true).supportsLockedReply == false,
+              "鎖屏回覆僅開放有回覆通道的問卷")
+        check(service.send(["id":remote?.id ?? "","action":"answers","answers":answers]) && lockedHook.waitExit(5) == 0 &&
+              lockedHook.text.contains("自訂 AQ"),"允許鎖屏回覆後 Hook 能收到已選答案")
+        allowLockedReplies = false
+        unlocked = true
         service.configure(enabled:false,unlocked:true,signals:false)
 
         // HOME is the temporary root created above. Exercise CLI dispatch without client data.
@@ -320,6 +368,12 @@ private final class Child {
         check(!FileManager.default.fileExists(atPath: folder + "/events.sock"), "停止接收器後移除 socket")
         print(failures == 0 ? "CapsuleEndToEnd PASSED" : "CapsuleEndToEnd FAILED (\(failures))")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    static func nativeAnswer(_ request:String) -> Data {
+        let item = ["questionItemId":"[\"request_user_input_async\",\"\(request)\",0]","question":"Question","answer":"B"]
+        let body = "<send_user_message_question_reply>\n"+String(decoding:try! Wire.json([item]),as:UTF8.self)+"\n</send_user_message_question_reply>"
+        return try! Wire.json(["type":"response_item","payload":["type":"message","role":"user","content":[["text":body]]]]) + Data([10])
     }
 
     static func historyChecks() {
@@ -437,11 +491,6 @@ private final class Child {
         let unbound = try! JSONDecoder().decode(IslandEvent.self,from:JSONEncoder().encode(card.event))
         check(!unbound.codexForm && unbound.codexThread == nil && !unbound.codexDesktopQuestion,
               "不能從外部資料建立原生操作路徑")
-        func nativeAnswer(_ request:String) -> Data {
-            let item = ["questionItemId":"[\"request_user_input_async\",\"\(request)\",0]","question":"Question","answer":"B"]
-            let body = "<send_user_message_question_reply>\n"+String(decoding:try! Wire.json([item]),as:UTF8.self)+"\n</send_user_message_question_reply>"
-            return line(["type":"response_item","payload":["type":"message","role":"user","content":[["text":body]]]])
-        }
         append(newSession,nativeAnswer("async"))
         append(codex,nativeAnswer("other"))
         check(reader.poll().isEmpty,"另一會話或不同請求的回執不會關閉待答問卷")

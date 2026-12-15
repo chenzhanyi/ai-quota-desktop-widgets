@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:initialLayout="@layout/quota_widget"
-    android:previewLayout="@layout/quota_widget"
+    android:initialLayout="@layout/preview_overview"
+    android:previewLayout="@layout/preview_overview"
+    android:previewImage="@drawable/preview_overview"
     android:minWidth="270dp"
     android:minHeight="110dp"
     android:targetCellWidth="4"

@@ -161,6 +161,14 @@ fun TaskCard(task: RemoteTask, state: RemoteUiState, modifier: Modifier = Modifi
                 color = Ink.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             if (approval) Text("如需允許，請回到原程式確認。", color = Ink.TextDim,
                 fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            // Read-only session records can contain questions even without Mac Accessibility access.
+            if (task.kind == "notice") task.questions.forEach { question ->
+                Text(question.question, color = Ink.Text, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(top = 12.dp))
+                question.options.forEach { option ->
+                    Text("• " + option.label, color = Ink.TextDim, fontSize = 14.sp)
+                }
+            }
             if (task.detail.isNotBlank()) Text(task.detail, color = Ink.TextDim, fontSize = 14.sp, lineHeight = 21.sp,
                 fontFamily = if (approval) FontFamily.Monospace else FontFamily.Default,
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp).background(Ink.SurfaceHi, RoundedCornerShape(12.dp)).padding(12.dp))
@@ -169,7 +177,8 @@ fun TaskCard(task: RemoteTask, state: RemoteUiState, modifier: Modifier = Modifi
             submitting -> "正在等待 Mac 確認…"
             expired && !done -> "此請求已逾時。"
             !online -> "Mac 離線，暫時無法送出。"
-            locked && (approval || ask) -> "請解鎖 Mac 再送出。"
+            locked && ask -> "可先選答案，解鎖 Mac 後再按「送出回答」。"
+            locked && approval -> "請解鎖 Mac 再送出。"
             else -> draft.warning
         }
         if (note != null) Text(note, color = if (submitting) Ink.TextDim else Ink.Amber, fontSize = 14.sp,

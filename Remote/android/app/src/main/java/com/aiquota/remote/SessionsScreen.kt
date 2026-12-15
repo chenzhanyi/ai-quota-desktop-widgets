@@ -32,7 +32,9 @@ import kotlinx.coroutines.delay
 
 internal fun visibleSessions(sessions: List<RemoteSessionInfo>, query: String, filter: String?): List<RemoteSessionInfo> {
     val terms = query.trim().split(Regex("\\s+"))
-    return sessions.filter { session ->
+    // Older Macs may list a Claude session under several projects. Keep the same
+    // first entry used when opening a chat, before search or grouping by status.
+    return sessions.distinctBy { RemoteChat.key(it.provider, it.id) }.filter { session ->
         (filter == null || session.provider == filter) && terms.all { term ->
             session.title.contains(term, true) || session.workspace.contains(term, true) ||
                 session.provider.contains(term, true) || (session.provider == "antigravity" && "反重力".contains(term))

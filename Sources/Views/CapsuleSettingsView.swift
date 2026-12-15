@@ -269,7 +269,7 @@ struct CapsuleSettingsTab: View {
                 Divider().background(HUDTheme.subtleDivider)
                 row(
                     L("Mac 鎖屏時允許回覆 MCP / Hook 任務", "Mac 锁屏时允许回复 MCP / Hook 任务", "Allow MCP / Hook replies while Mac is locked"),
-                    L("預設關閉。原生視窗問卷因受系統安全限制，仍須解鎖 Mac 後才能提交。", "默认关闭。原生窗口问卷因受系统安全限制，仍须解锁 Mac 后才能提交。", "Off by default. Native desktop forms always require an unlocked Mac."),
+                    L("預設關閉。Mac 鎖屏且未睡眠時，已配對手機仍可收到會話紀錄中的問卷。原生問卷可先選答案，解鎖後再送出。", "默认关闭。Mac 锁屏且未睡眠时，已配对手机仍可收到会话记录中的问卷。原生问卷可先选答案，解锁后再发送。", "Off by default. While the Mac is locked but awake, a paired phone can still receive questions from session logs. Choose answers to native forms now and submit after unlocking."),
                     isOn: Binding(get: { model.remoteAllowLockedReplies }, set: { model.setRemoteAllowLockedReplies($0) })
                 )
 
