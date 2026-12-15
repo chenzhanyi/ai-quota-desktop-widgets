@@ -121,12 +121,17 @@ fun SettingsScreen(state: RemoteUiState, onReconnect: () -> Unit) {
 private val xiaomi = Build.MANUFACTURER.equals("xiaomi", true)
 internal val vivo = Build.MANUFACTURER.equals("vivo", true)
 
-internal fun Context.permissionPage() = when {
-    xiaomi -> Intent("miui.intent.action.APP_PERM_EDITOR").setPackage("com.miui.securitycenter")
-        .putExtra("extra_pkgname", packageName)
-    vivo -> Intent("permission.intent.action.softPermissionDetail").setPackage("com.vivo.permissionmanager")
-        .putExtra("packagename", packageName)
-    else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+private fun Context.miuiPermissionPage() = Intent("miui.intent.action.APP_PERM_EDITOR")
+    .setPackage("com.miui.securitycenter").putExtra("extra_pkgname", packageName)
+
+internal fun Context.openCameraSettings() {
+    if (xiaomi) openAppSettings(miuiPermissionPage()) else openAppSettings()
+}
+
+internal fun Context.openOverlaySettings() {
+    val overlay = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+    if (xiaomi) openAppSettings(miuiPermissionPage(), overlay)
+    else openAppSettings(overlay, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
 }
 
 // Vendor shortcuts vary by OS version. Keep the standard settings page as the fallback.
@@ -167,12 +172,10 @@ private fun NotificationSettings(hasPending: Boolean) {
             when {
                 floating -> "點一下回覆，上滑收起"
                 xiaomi -> "其他權限 → 顯示懸浮窗"
-                vivo -> "在權限頁允許「懸浮窗」"
+                vivo -> "在「懸浮窗」中開啟「AI 額度膠囊」"
                 else -> "選擇「AI 額度膠囊」並允許顯示"
             }) {
-            val overlay = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, uri)
-            if (xiaomi || vivo) context.openAppSettings(context.permissionPage(), overlay)
-            else context.openAppSettings(overlay)
+            context.openOverlaySettings()
         }
         Setting(Icons.Outlined.BatteryChargingFull, "背景執行",
             if (xiaomi || vivo) "前往設定" else if (battery) "不受限制" else "系統管理",
@@ -194,7 +197,9 @@ private fun NotificationSettings(hasPending: Boolean) {
             context.openAppSettings()
         }
         if (vivo) Setting(Icons.Outlined.PowerSettingsNew, "自啟動", "權限設定", "需要背景重啟時開啟") {
-            context.openAppSettings(context.permissionPage())
+            // On OriginOS 7 this entry opens auto-start settings.
+            context.openAppSettings(Intent("permission.intent.action.softPermissionDetail")
+                .setPackage("com.vivo.permissionmanager").putExtra("packagename", context.packageName))
         }
         // On OriginOS 7 the promotion intent opens ordinary notification settings.
         if (Build.VERSION.SDK_INT >= 36 && (!vivo || live)) {

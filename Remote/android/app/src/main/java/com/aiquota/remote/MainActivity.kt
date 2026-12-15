@@ -104,7 +104,7 @@ private fun PairingScreen(state: RemoteUiState, incoming: Intent?, consume: () -
         text = { Text("在「權限」中允許使用相機，或返回手動輸入配對碼。") },
         confirmButton = { TextButton(onClick = {
             cameraDenied = false
-            context.openAppSettings(context.permissionPage())
+            context.openCameraSettings()
         }) { Text("前往設定") } },
         dismissButton = { TextButton(onClick = { cameraDenied = false }) { Text("返回") } },
     )
