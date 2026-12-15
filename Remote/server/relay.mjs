@@ -362,7 +362,7 @@ export function createRelayServer(options = {}) {
       return sendJSON(res, 200, {
         ok: true,
         service: 'aiquota-relay',
-        version: '1.7.0',
+        version: '1.8.0',
         pairs: pairs.size,
       });
     }

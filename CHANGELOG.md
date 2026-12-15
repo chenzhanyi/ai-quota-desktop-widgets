@@ -1,5 +1,33 @@
 # AI 額度更新日誌
 
+## v1.8.0（2026-12-15）
+
+在 Android 手機查看 Mac 已授權的額度，直接從桌面掌握用量。需同時更新 Mac 與 Android，可沿用 v1.7.0 中繼和有效配對。原正式 APK 可直接覆蓋安裝。
+
+[Mac DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.dmg) · [Mac ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.zip) · [Android APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-android.apk) · [服務端與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-server.zip) · [SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/SHA256SUMS-v1.8.0.txt)
+
+### 手機額度與桌面掛件
+
+- Mac 透過既有加密連線同步 Codex、Claude、Antigravity、DeepSeek、Grok Bot、eSIM 與 Token 總覽。手機使用 Mac 的工具圖示，不需另外輸入供應商金鑰。
+- Android 新增一張總覽和七張獨立掛件。提供 4×2、2×2 深色版面，放大後可依來源顯示七天趨勢及模型分布。點卡片進入「額度」頁。
+- 偵測到離線時顯示狀態，重新連線收到撤權資訊後移除對應讀數。權限不足時請在 Mac 授權。解除配對會清除快取。
+- vivo 可在「額度 → 桌面掛件 → 開啟桌面設定」關閉「优化三方组件显示效果」隱藏卡片下方的名稱。此選項會影響整個桌面的第三方掛件，重新開啟即可恢復。
+
+### 實機適配與限制
+
+| 機型與系統 | 實機驗證範圍 |
+| --- | --- |
+| **vivo X300 Pro**（V2502A，Android 17，OriginOS 7） | 已用測試資料驗證配對、加密對話與回覆、問卷、背景膠囊、重連、額度同步與撤權。已測試 4×2、2×2 和放大卡片。長時間在背景偶爾斷線，若更新延遲請檢查「背景執行」和「自啟動」。 |
+| **小米 10S**（M2102J2SC，Android 13，HyperOS 1.0.4.0） | v1.7.0 已驗證配對、對話讀取與回覆、背景膠囊、問卷、完成提醒、斷線重連及解除配對。v1.8.0 的桌面掛件尚未在此機型實測。 |
+
+其他 Android 10 以上機型（含 OPPO）尚未完成同等實機驗證。背景膠囊由 App 繪製，需要懸浮窗權限。
+
+Mac 版適用於 Apple Silicon、macOS 14 以上，採用本機簽章，未經 Apple 公證。iOS 17 以上專案提供原始碼及模擬器測試，尚未提供 iPhone 實機安裝包。
+
+[安裝與配對指南](Remote/README.md)
+
+---
+
 ## v1.7.0（2026-12-15）
 
 **手機遠端膠囊正式推出。** 在 Mac 上執行任務，離開桌面後用 Android 接收提醒、回答問卷或接續對話。只需要桌面小工具時，照常安裝 Mac 版即可，手機同步預設關閉。

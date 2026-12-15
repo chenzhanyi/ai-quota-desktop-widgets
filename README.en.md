@@ -1,18 +1,18 @@
 # AIQuota · AI 額度
 
-Track AI quotas, token usage and remaining mobile data on your Mac. Away from your desk, get completion alerts on Android, answer questions or continue a coding session from your phone.
+Track AI quotas, token usage and remaining mobile data on your Mac. On Android, check usage from your home screen, receive completion alerts, answer questions and resume coding sessions.
 
 [繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**　｜　[Changelog](CHANGELOG.md) · [All releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-## Download v1.7.0
+## Download v1.8.0
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| **Mac** | [DMG installer](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-macOS-arm64.dmg) · [ZIP archive](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-macOS-arm64.zip) | Apple Silicon, macOS 14 or later. Choose either format. |
-| **Android** | [Release APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-android.apk) | Android 10 or later, paired with a Mac. |
-| **Server** | [Relay and web client ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-server.zip) | Host your own HTTPS relay with Docker Compose or Ubuntu and systemd. |
+| **Mac** | [DMG installer](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.dmg) · [ZIP archive](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.zip) | Apple Silicon, macOS 14 or later. Choose either format. |
+| **Android** | [Release APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-android.apk) | Android 10 or later, paired with a Mac. |
+| **Server** | [Relay and web client ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-server.zip) | Host your own HTTPS relay with Docker Compose or Ubuntu and systemd. |
 
-[SHA-256 checksums](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/SHA256SUMS-v1.7.0.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
+[SHA-256 checksums](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/SHA256SUMS-v1.8.0.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
 
 **For local widgets and reminders, the Mac app is all you need.** Quit the previous version from the menu bar and drag `AI 額度.app` into Applications. This build is locally signed and hasn't been notarized by Apple. Review permissions under **Settings → Access** if prompted after upgrading.
 
@@ -29,7 +29,29 @@ Keep your Mac awake with AIQuota running. Android can show a capsule over other 
   <img src="docs/images/remote/settings-dark.png" width="23%" alt="Notification, overlay and background permission shortcuts" />
 </p>
 
-**Fully tested Android device**　Xiaomi 10S (M2102J2SC, Android 13, HyperOS 1.0.4.0). We verified pairing, reading and replying to conversations, background capsules, forms, completion alerts, reconnection and unpairing on this configuration. Other Android 10+ devices, including OPPO and vivo phones, support the standard Android features but haven't completed the same test run. The app draws its own capsule and requires overlay permission.
+### Tested phones
+
+| Device | Verified features and limits |
+| --- | --- |
+| **vivo X300 Pro** (V2502A, Android 17, OriginOS 7) | Tested pairing, encrypted conversations and replies, forms, background capsules, quota sync, access revocation, reconnection and home screen widgets with sample data. Background connections occasionally dropped. Check background activity and auto-start permissions if updates stall. |
+| **Xiaomi 10S** (M2102J2SC, Android 13, HyperOS 1.0.4.0) | Tested pairing, conversations and replies, background capsules, forms, completion alerts, reconnection and unpairing in v1.7.0. The new widgets still need verification on this model. |
+
+Other Android 10+ devices, including OPPO phones, have limited test coverage. The app draws its own capsule and requires overlay permission. The [iOS 17+ project](Remote/ios/AIQuotaPhone.xcodeproj) has only been tested in the simulator. There is no iPhone release build.
+
+### Quotas and Android home screen widgets
+
+Update both the Mac and Android apps to v1.8.0. You can keep your existing v1.7.0 relay. Open **額度** on the paired phone to see Codex, Claude, Antigravity, DeepSeek, eSIM data, Grok Bot and token totals. The phone uses readings and app icons from your Mac. Grant missing access on the Mac. No provider API keys are needed on the phone.
+
+Long-press an empty spot on the home screen, open Widgets and find **AI 額度膠囊**. Choose the overview or one of seven individual cards. The dark 4×2 and 2×2 widgets expand to show more detail where supported. Tap a widget for the full quota page. Anyone who can see your home screen can see these readings.
+
+<p align="center">
+  <img src="docs/images/remote/widget-antigravity.png" width="49%" alt="Antigravity 4×2" />
+  <img src="docs/images/remote/widget-esim.png" width="22%" alt="eSIM 2×2" />
+  <img src="docs/images/remote/widget-tokens.png" width="22%" alt="Token 2×2" />
+  <br/><em>Home screen widgets with sample data</em>
+</p>
+
+**On OriginOS 7**, use **添加 → 原子组件**, scroll to **应用挂件** and select **AI 額度膠囊**. To hide the app name below widgets, open **額度 → 桌面掛件 → 開啟桌面設定** in the app and turn off **优化三方组件显示效果**. This launcher-wide setting can change the size and spacing of other widgets. Turn it back on to restore the original layout.
 
 ### First pairing
 
@@ -40,7 +62,7 @@ Keep your Mac awake with AIQuota running. Android can show a capsule over other 
 
 **Using a browser**　On the Mac, set a password of at least 12 characters under **Remote phone → Web access password**. The site stays locked until you set it. Sign in, pair and keep the page open. Sessions last 12 hours. Changing the password signs out all browsers and preserves the pairing.
 
-A Mac pairs with one client at a time. **Generating a new code replaces the existing pairing.** If you're switching from an Android test build, save any drafts you need and unpair first. The release APK uses a different signature, so uninstall the test build before installing the release. This clears the app's local data on the phone. The Mac release and Dev builds keep separate settings.
+A Mac pairs with one client at a time. **Generating a new code replaces the existing pairing.** If a test build uses the same Android package name with a different signature, save drafts and unpair before uninstalling it. Uninstalling clears its local data. The Mac release and Dev builds keep separate settings.
 
 <details>
 <summary>Preview web pairing and a question in dark mode</summary>
@@ -69,7 +91,7 @@ A Mac pairs with one client at a time. **Generating a new code replaces the exis
 - **Answer in place**　Choose one or more options or enter text. Collapsing the capsule preserves the draft. Press `⌘↩` to submit. You can deny an approval request once. To grant permission, return to the original app.
 - **Connect apps**　Preview and install hooks or MCP configuration. For native forms, grant Accessibility permission under **Access**. See [platform differences and command-line examples](Resources/Capsule/CapsuleGuide.md).
 
-## Desktop widgets and data sources
+## Mac desktop widgets and data sources
 
 Add widgets from the menu bar. In edit mode, move or resize them and choose a display. Open the token overview to explore usage by date, tool or session. See **Settings → Sources** for details.
 
@@ -97,7 +119,7 @@ Add widgets from the menu bar. In edit mode, move or resize them and choose a di
 
 ## Privacy and updates
 
-Remote sync is off by default. When enabled, the Mac and phone use X25519, HKDF-SHA256 and AES-256-GCM to encrypt tasks and conversations. The relay sees device names, public keys, pairing and connection metadata, and briefly buffers encrypted messages. Browsers store pairing credentials locally. On shared devices, unpair before signing out.
+Remote sync is off by default. When enabled, the Mac and phone use X25519, HKDF-SHA256 and AES-256-GCM to encrypt tasks, conversations, quota readings and tool icons. The relay sees device names, public keys, pairing and connection metadata, and briefly buffers encrypted messages. Browsers store pairing credentials locally. On shared devices, unpair before signing out.
 
 **Settings → Updates** compares your build with GitHub `main` and compiles updates locally. For custom signing, see the [signing and verification guide](docs/AI額度-1.6.4-簽章與原生問卷驗收.md).
 

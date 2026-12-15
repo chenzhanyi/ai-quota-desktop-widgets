@@ -13,8 +13,8 @@ android {
         applicationId = "com.aiquota.remote"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10700
-        versionName = "1.7.0"
+        versionCode = 10800
+        versionName = "1.8.0"
         manifestPlaceholders["allowCleartext"] = "false"
     }
 

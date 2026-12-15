@@ -1,18 +1,18 @@
 # AI 額度 · AIQuota
 
-在 Mac 桌面查看 AI 額度、Token 用量與剩餘流量。離開電腦時，可以在 Android 手機接收完成提醒、回答問卷，或繼續 Mac 上的開發對話。
+在 Mac 桌面查看 AI 額度、Token 用量與剩餘流量。離開電腦時，可以用 Android 桌面掛件看額度，在手機上接收完成提醒、回答問卷，或繼續 Mac 上的開發對話。
 
 **繁體中文** · [简体中文](README.zh-CN.md) · [English](README.en.md)　｜　[更新日誌](CHANGELOG.md) · [歷史版本](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-## 下載 v1.7.0
+## 下載 v1.8.0
 
 | 平台 | 下載 | 使用條件 |
 | --- | --- | --- |
-| **Mac** | [DMG 安裝映像](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-macOS-arm64.dmg) · [ZIP 壓縮檔](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-macOS-arm64.zip) | Apple Silicon，macOS 14 以上。兩種格式擇一。 |
-| **Android** | [正式版 APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-android.apk) | Android 10 以上，需配對 Mac。 |
-| **服務端** | [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-server.zip) | 自架 HTTPS 中繼。支援 Docker Compose 或 Ubuntu 搭配 systemd。 |
+| **Mac** | [DMG 安裝映像](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.dmg) · [ZIP 壓縮檔](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.zip) | Apple Silicon，macOS 14 以上。兩種格式擇一。 |
+| **Android** | [正式版 APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-android.apk) | Android 10 以上，需配對 Mac。 |
+| **服務端** | [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-server.zip) | 自架 HTTPS 中繼。支援 Docker Compose 或 Ubuntu 搭配 systemd。 |
 
-[SHA-256 校驗碼](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/SHA256SUMS-v1.7.0.txt) · [部署、配對與疑難排解](Remote/README.md) · [Mac 任務膠囊指南](Resources/Capsule/CapsuleGuide.md)
+[SHA-256 校驗碼](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/SHA256SUMS-v1.8.0.txt) · [部署、配對與疑難排解](Remote/README.md) · [Mac 任務膠囊指南](Resources/Capsule/CapsuleGuide.md)
 
 **只在 Mac 使用**，下載 Mac 版即可。先從選單列結束舊版，把 `AI 額度.app` 拖入「應用程式」。這個版本使用本機簽章，未經 Apple 公證。更新後若系統要求，請在「偏好設定 → 授權中心」重新確認權限。
 
@@ -29,7 +29,29 @@ Mac 保持開機並執行「AI 額度」。手機可以在其他 App 上方顯�
   <img src="docs/images/remote/settings-dark.png" width="23%" alt="通知、懸浮與背景權限快捷設定" />
 </p>
 
-**Android 已全量適配機型**　小米 10S（M2102J2SC，Android 13，HyperOS 1.0.4.0）。在此配置已實測配對、讀取與回覆對話、背景懸浮膠囊、問卷、完成提醒、斷線重連及解除配對。其他 Android 10 以上機型可用通用功能，OPPO、vivo 等尚未完成同等實機驗收。懸浮膠囊由 App 繪製，顯示效果取決於系統權限。
+### Android 適配機型
+
+| 機型與系統 | 實機驗證範圍 |
+| --- | --- |
+| **vivo X300 Pro**（V2502A，Android 17，OriginOS 7） | 已用測試資料驗證配對、加密對話與回覆、問卷、背景膠囊、重連、額度同步與撤權。已測試 4×2、2×2 和放大卡片。長時間在背景偶爾斷線，若更新延遲請檢查「背景執行」和「自啟動」。 |
+| **小米 10S**（M2102J2SC，Android 13，HyperOS 1.0.4.0） | v1.7.0 已驗證配對、對話讀取與回覆、背景膠囊、問卷、完成提醒、斷線重連及解除配對。v1.8.0 的桌面掛件尚未在此機型實測。 |
+
+其他 Android 10 以上機型（含 OPPO）尚未完成同等實機驗證。背景膠囊由 App 繪製，需要懸浮窗權限。 [iOS 17 以上專案](Remote/ios/AIQuotaPhone.xcodeproj)目前僅通過模擬器測試，尚未提供 iPhone 實機安裝包。
+
+### 手機額度與 Android 桌面掛件
+
+將 **Mac 和 Android 都更新到 v1.8.0**，可沿用 v1.7.0 中繼與有效配對。打開手機的「額度」可查看 Codex、Claude、Antigravity、DeepSeek、eSIM 流量、Grok Bot 和 Token 總覽。讀數和工具圖示來自 Mac。若顯示權限不足，請在 Mac 授權，無須在手機填寫各平台的 API 金鑰。
+
+長按桌面空白處，在小工具清單找到「AI 額度膠囊」。選擇總覽或七張獨立卡片之一。深色掛件以 4×2 和 2×2 為主，拉高卡片可查看更多趨勢。點一下即可開啟完整額度頁。桌面上的讀數會直接顯示，請留意旁人可見的內容。
+
+<p align="center">
+  <img src="docs/images/remote/widget-antigravity.png" width="49%" alt="Antigravity 4×2" />
+  <img src="docs/images/remote/widget-esim.png" width="22%" alt="eSIM 2×2" />
+  <img src="docs/images/remote/widget-tokens.png" width="22%" alt="Token 2×2" />
+  <br/><em>桌面掛件示例，使用測試資料</em>
+</p>
+
+**OriginOS 7**　長按桌面空白處，選「添加 → 原子组件」，滑至最底的「应用挂件」，找到「AI 額度膠囊」。要隱藏卡片下方的 App 名稱，在手機選「額度 → 桌面掛件 → 開啟桌面設定」，關閉「优化三方组件显示效果」。此設定可能改變其他第三方掛件的大小和間距，重新開啟即可恢復。
 
 ### 第一次配對
 
@@ -40,7 +62,7 @@ Mac 保持開機並執行「AI 額度」。手機可以在其他 App 上方顯�
 
 **改用網頁**　在 Mac「手機遠端膠囊 → 網頁訪問密碼」設定至少 12 個字元的密碼，瀏覽器登入後再配對。未設定前，公開網址只會顯示鎖定頁。登入有效 12 小時，改密碼會登出所有網頁並保留配對。網頁需要保持開啟。
 
-一台 Mac 同時配對一個用戶端。**產生新配對碼會取代舊配對**。從 Android 測試版切換到正式 APK 前，請先送出需要保留的草稿並解除配對。簽章不同，需要移除測試版再安裝，手機端資料會清除。Mac 正式版和 Dev 的設定各自獨立。
+一台 Mac 同時配對一個用戶端。**產生新配對碼會取代舊配對**。Android v1.7.0 正式版可直接覆蓋安裝。只有套件名稱相同而簽章不同的測試版，才需先送出草稿、解除配對並移除測試版。移除 App 會清除其本機資料。Mac 正式版和 Dev 的設定各自獨立。
 
 <details>
 <summary>查看網頁配對與深色問卷</summary>
@@ -97,7 +119,7 @@ Mac 保持開機並執行「AI 額度」。手機可以在其他 App 上方顯�
 
 ## 隱私與更新
 
-手機遠端同步預設關閉。啟用後，Mac 與手機使用 X25519、HKDF-SHA256 和 AES-256-GCM 加密傳送任務與對話內容。中繼可見裝置名稱、公鑰、配對與連線資訊，會短暫緩存密文。瀏覽器在本機保存配對憑證，公用裝置用完請先解除配對再登出。
+手機遠端同步預設關閉。啟用後，Mac 與手機使用 X25519、HKDF-SHA256 和 AES-256-GCM 加密傳送額度、工具圖示、任務與對話內容。中繼可見裝置名稱、公鑰、配對與連線資訊，會短暫緩存密文。瀏覽器在本機保存配對憑證，公用裝置用完請先解除配對再登出。
 
 「偏好設定 → 版本更新」可比對 GitHub `main`，在本機編譯更新。自訂簽章請參閱[簽章與驗收說明](docs/AI額度-1.6.4-簽章與原生問卷驗收.md)。
 

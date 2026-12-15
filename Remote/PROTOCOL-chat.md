@@ -1,6 +1,6 @@
 # 遠端對話協議 · Android 與 Mac
 
-適用於 AI 額度 v1.7.0。下載、部署、升級及配對見[使用說明](README.md)。網頁版可接收提醒、回答問卷和拒絕單次操作，對話清單及文字指令僅在 Android App 提供。
+適用於 AI 額度 v1.8.0。下載、部署、升級及配對見[使用說明](README.md)。網頁版可接收提醒、回答問卷和拒絕單次操作，對話清單及文字指令由原生 App 提供。
 
 ## 連線與封包
 
@@ -20,12 +20,13 @@ Mac 以 `X-Relay-Secret` 授權 `POST /v1/pair/create` 及 `POST /v1/web/passwor
 
 | Mac → Android 的 `kind` | 欄位 |
 | --- | --- |
-| `caps` | `commandsEnabled`, `providers: [{id, title, canSend}]` |
+| `caps` | `commandsEnabled`, `providers: [{id, title, canSend}]`, `icons?` |
+| `quota` | `quota: {updatedAt, cards}` |
 | `sessions` | `reqId`, `sessions: [{provider, id, title, workspace, updatedAt, running, readOnly?}]` |
 | `messages` | `reqId`, `provider`, `sessionId`, `title`, `items: [{i, role, text, ts?}]`, `from`, `total`, `hasMore`, `unchanged?`, `running`, `error?` |
 | `sendResult` | `reqId`, `provider`, `sessionId`, `state`, `error?` |
 
-## 開發版的工具圖示和額度
+## 工具圖示和額度
 
 沿用端對端加密通道。支援此功能的 Mac 在 `caps` 附上選填的 `icons`，以 `codex`、`claude`、`antigravity`、`deepseek`、`grok` 為鍵，值為每張不超過 12,000 字元的 64×64 PNG 標準 Base64。圖示由 Mac 從對應 App 取得，手機驗證格式和尺寸後才使用。
 

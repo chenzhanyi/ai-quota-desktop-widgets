@@ -1,23 +1,30 @@
-# 手機遠端膠囊 · v1.7.0
+# 手機遠端膠囊 · v1.8.0
 
 在 Mac 執行「AI 額度」，透過自架中繼把任務傳到手機。Android App 可以在背景顯示膠囊、回答問卷及接續對話。只需處理提醒和問卷時，也可以使用中繼內附的網頁。
 
 | 下載 | 使用條件 |
 | --- | --- |
-| [Mac 安裝映像 DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-macOS-arm64.dmg) · [Mac 壓縮檔 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-macOS-arm64.zip) | Apple Silicon、macOS 14 以上。兩者擇一，將「AI 額度.app」放入「應用程式」。 |
-| [Android APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-android.apk) | Android 10 以上。安裝後開啟「AI 額度膠囊」。 |
-| [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/AIQuota-v1.7.0-server.zip) | 準備可連上網際網路的主機、自己的網域與 HTTPS。已有中繼可直接進行 Mac 設定。 |
-| [SHA-256 校驗碼](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.7.0/SHA256SUMS-v1.7.0.txt) | 可用 `shasum -a 256 檔名` 核對下載內容。 |
+| [Mac 安裝映像 DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.dmg) · [Mac 壓縮檔 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-macOS-arm64.zip) | Apple Silicon、macOS 14 以上。兩者擇一，將「AI 額度.app」放入「應用程式」。 |
+| [Android APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-android.apk) | Android 10 以上。安裝後開啟「AI 額度膠囊」。 |
+| [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/AIQuota-v1.8.0-server.zip) | 準備可連上網際網路的主機、自己的網域與 HTTPS。已有中繼可直接進行 Mac 設定。 |
+| [SHA-256 校驗碼](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.0/SHA256SUMS-v1.8.0.txt) | 可用 `shasum -a 256 檔名` 核對下載內容。 |
 
-**全量適配實機**　小米 10S（M2102J2SC，Android 13，HyperOS 1.0.4.0，OS1.0.4.0.TGACNXM）。已驗證配對、對話讀取與回覆、背景懸浮膠囊、問卷作答、完成提醒、斷線重連及解除配對。其他 Android 10 以上裝置可使用通用功能，包含 OPPO、vivo 在內的其他機型尚未完成同等實機驗收。膠囊由 App 自行繪製，未接入廠商專屬的系統島服務。
+## Android 適配機型
 
-**從 Android 測試版升級**　正式 APK 使用專用簽章，無法直接覆蓋 CI 或本機建置的 debug 版。先解除舊配對，確認已送出需要保留的草稿，再移除測試版並安裝正式 APK。移除 App 會清除手機端資料，安裝後須重新配對和授權。
+| 機型與系統 | 實機驗證範圍 |
+| --- | --- |
+| **vivo X300 Pro**（V2502A，Android 17，OriginOS 7） | 已用測試資料驗證配對、加密對話與回覆、問卷、背景膠囊、重連、額度同步與撤權。已測試 4×2、2×2 和放大卡片。長時間在背景偶爾斷線，若更新延遲請檢查「背景執行」和「自啟動」。 |
+| **小米 10S**（M2102J2SC，Android 13，HyperOS 1.0.4.0） | v1.7.0 已驗證配對、對話讀取與回覆、背景膠囊、問卷、完成提醒、斷線重連及解除配對。v1.8.0 的桌面掛件尚未在此機型實測。 |
+
+其他 Android 10 以上機型（含 OPPO）尚未完成同等實機驗證。背景膠囊由 App 繪製，需要懸浮窗權限。
+
+**從舊版升級**　v1.7.0 正式 APK 可直接覆蓋安裝。僅當測試版的套件名稱與正式版相同、簽章不同時，才需先送出要保留的草稿、解除配對並移除測試版。移除 App 會清除其本機資料。
 
 **一台 Mac 同時配對一個用戶端。** 請先選用 Android App 或瀏覽器。Mac 成功產生新碼就會取代舊配對，即使新裝置尚未確認。只想改網頁密碼時，直接儲存新密碼即可。
 
-## 開發版的手機額度
+## 手機額度與桌面掛件
 
-本節適用於同一開發分支的 Mac 和手機 App。上方 v1.7.0 下載尚未包含額度同步，既有中繼可沿用。
+請將 Mac 和 Android 都升級至 v1.8.0。已有 v1.7.0 中繼與有效配對時，可直接沿用。
 
 1. 在 Mac 小工具完成資料來源授權，確認卡片已有讀數。配對手機後開啟「額度」，即可查看 Codex、Claude、Antigravity、DeepSeek、eSIM、Grok Bot 和 Token 總覽。手機不需要開發工具的帳密或 API 金鑰。
 2. 在 Android 主畫面長按空白處，在小工具清單找到「AI 額度膠囊」。可選「AI 額度」總覽或任一張獨立卡片。點一下卡片可開啟完整額度頁。桌面會直接顯示用量，請留意旁人可見的內容。
@@ -41,13 +48,11 @@
 | 開啟，顯示名稱 | 1034×466 px | 467×466 px |
 | 關閉，隱藏名稱 | 1095×574 px | 527×574 px |
 
-**vivo X300 Pro**（V2502A，OriginOS 7）已用測試資料驗證配對、加密對話與回覆、額度同步、撤權、斷線重連、背景膠囊與問卷。若出現背景斷線，可從「設定」檢查「背景執行」及「自啟動」。背景膠囊需要允許「懸浮窗」。
-
-**iOS 17 以上**的開發專案位於 [ios/AIQuotaPhone.xcodeproj](ios/AIQuotaPhone.xcodeproj)。可在 GitHub Actions 的 iOS simulator 工作流程取得模擬器 App 和測試畫面。實機另需開發簽章。iOS 暫停 App 後，待辦會在下次開啟時同步。
+**iOS 17 以上**的開發專案位於 [AIQuotaPhone.xcodeproj](https://github.com/chenzhanyi/ai-quota-desktop-widgets/tree/v1.8.0/Remote/ios/AIQuotaPhone.xcodeproj)。目前只完成模擬器測試，沒有 iPhone 實機安裝包。可從 [GitHub Actions](https://github.com/chenzhanyi/ai-quota-desktop-widgets/actions/workflows/ios.yml) 取得近期的模擬器 App 和測試畫面。
 
 ## 1. 部署自己的中繼
 
-下列兩種方式擇一。解壓服務端 ZIP 後進入 `AIQuota-v1.7.0-server/server/`。若使用原始碼，對應目錄是 `Remote/server/`。把以下範例的 `relay.example.com` 換成自己的網域。
+下列兩種方式擇一。解壓服務端 ZIP 後進入 `AIQuota-v1.8.0-server/server/`。若使用原始碼，對應目錄是 `Remote/server/`。把以下範例的 `relay.example.com` 換成自己的網域。
 
 ### Docker Compose 與 Caddy
 
@@ -102,9 +107,9 @@ curl -fsS https://relay.example.com/healthz
 | 快捷設定 | 建議 |
 | --- | --- |
 | 系統通知 | 允許接收問題和完成提醒，確認任務通知類別未被關閉。 |
-| 懸浮膠囊 | 允許顯示在其他應用程式上層。小米請到「其他權限 → 顯示懸浮窗」。 |
-| 背景執行 | 若離開 App 後常斷線，可調整省電限制。小米可選「無限制」，需要背景重啟時點「自啟動」進入應用資訊。可能增加耗電。 |
-| 即時更新 | Android 16 以上顯示此項。未開懸浮權限時，手機主動送出的指令在 Mac 確認啟動後會嘗試顯示系統進度。實際位置由系統決定。 |
+| 懸浮膠囊 | 允許顯示在其他應用程式上層。小米請到「其他權限 → 顯示懸浮窗」，vivo 請在權限頁允許「懸浮窗」。 |
+| 背景執行 | 若離開 App 後常斷線，可調整省電限制。小米可選「無限制」，需要背景重啟時點「自啟動」進入應用資訊。vivo 請檢查「允許後台使用」和「自啟動」。可能增加耗電。 |
+| 即時更新 | 在支援此功能的 Android 16 以上裝置顯示。未開懸浮權限時，手機主動送出的指令在 Mac 確認啟動後會嘗試顯示系統進度。實際位置由系統決定。 |
 
 先按「測試提醒」檢查手機顯示。再把手機切回桌面，保持螢幕解鎖，在 Mac「待處理與示範」按「單題」，點手機膠囊作答，確認兩端同步移除。上滑可收起膠囊。完成膠囊約 3.5 秒後自動收起，待答問題優先。手機鎖定時會隱藏懸浮膠囊，解鎖後恢復仍待回答的問題。通知預覽可能包含題目或操作細節，可在系統隱藏鎖屏內容。
 
