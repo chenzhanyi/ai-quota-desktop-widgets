@@ -1,0 +1,71 @@
+name: iOS simulator
+on:
+  push:
+    paths:
+      - 'Remote/ios/**'
+      - 'Remote/server/**'
+      - 'Sources/Capsule/CapsuleRemoteCrypto.swift'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iphone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phone:
+    runs-on: macos-15
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select an installed iPhone
+        run: |
+          xcodebuild -version
+          phone=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          ids = [d["udid"] for os in sorted(devices, reverse=True) if "iOS-" in os
+                 for d in devices[os] if d["name"].startswith("iPhone") and d["isAvailable"]]
+          print(ids[0])')
+          echo "PHONE_ID=$phone" >> "$GITHUB_ENV"
+          xcrun simctl boot "$phone"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Check relay encryption, conversation state and reminders
+        run: |
+          node Remote/ios/Tests/run-link-checks.mjs
+          for module in Conversation Reminder; do
+            swiftc -swift-version 5 -D PHONE_CORE_TEST -parse-as-library -target arm64-apple-macosx14.0 \
+              Sources/Capsule/CapsuleRemoteCrypto.swift "Remote/ios/Core/${module}s.swift" \
+              "Remote/ios/Tests/${module}Checks.swift" -o "$RUNNER_TEMP/check"
+            "$RUNNER_TEMP/check"
+          done
+      - name: Build and test on iPhone Simulator
+        run: |
+          node Remote/ios/Tests/ui-relay.mjs &
+          relay=$!
+          trap 'kill "$relay" 2>/dev/null || true' EXIT
+          curl -fsS --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:18710/healthz
+          xcodebuild test -project Remote/ios/AIQuotaPhone.xcodeproj -scheme AIQuotaPhone \
+            -destination "platform=iOS Simulator,id=$PHONE_ID" -configuration Debug \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Phone.xcresult" \
+            -derivedDataPath "$RUNNER_TEMP/PhoneBuild" -quiet
+      - name: Save simulator screenshots and app
+        if: always()
+        run: |
+          mkdir -p results
+          if [ -d "$RUNNER_TEMP/Phone.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Phone.xcresult" --output-path results/screens || true
+          fi
+          app="$RUNNER_TEMP/PhoneBuild/Build/Products/Debug-iphonesimulator/AIQuotaPhone.app"
+          if [ -d "$app" ]; then
+            ditto -c -k --keepParent "$app" results/AIQuotaPhone-simulator.zip
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iPhone-Simulator
+          path: results/
+          retention-days: 7

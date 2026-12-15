@@ -129,13 +129,13 @@ struct RemoteWireEnvelope: Codable, Sendable {
     let ct: String
 }
 
-struct RemoteChoiceDTO: Codable, Sendable {
+struct RemoteChoiceDTO: Codable, Equatable, Sendable {
     let label: String
     let description: String
     let recommended: Bool
 }
 
-struct RemoteQuestionDTO: Codable, Sendable {
+struct RemoteQuestionDTO: Codable, Equatable, Sendable {
     let id: String
     let header: String
     let question: String
@@ -144,7 +144,7 @@ struct RemoteQuestionDTO: Codable, Sendable {
     let allowOther: Bool
 }
 
-struct RemoteTaskDTO: Codable, Sendable {
+struct RemoteTaskDTO: Codable, Equatable, Sendable {
     let id: String
     let provider: String
     let providerTitle: String
@@ -157,6 +157,7 @@ struct RemoteTaskDTO: Codable, Sendable {
     let isNativeForm: Bool
     let canReplyWhileLocked: Bool
 
+    #if os(macOS) && !PHONE_CORE_TEST
     init(event: IslandEvent) {
         self.id = event.id
         self.provider = event.provider.rawValue
@@ -179,6 +180,7 @@ struct RemoteTaskDTO: Codable, Sendable {
         self.isNativeForm = event.nativeForm || event.grokRoute != nil
         self.canReplyWhileLocked = (event.source == "MCP" || event.source == "Hook") && !event.nativeForm && event.grokRoute == nil
     }
+    #endif
 }
 
 struct RemoteAnswerDTO: Codable, Sendable {
