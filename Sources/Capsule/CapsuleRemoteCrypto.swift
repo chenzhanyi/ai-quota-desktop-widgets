@@ -225,6 +225,29 @@ struct RemoteSessionDTO: Codable, Equatable, Sendable {
     var readOnly = false
 }
 
+struct RemoteQuotaRow: Codable, Equatable, Sendable {
+    let label: String
+    let value: String
+    var percent: Double? = nil
+    var detail: String = ""
+}
+
+struct RemoteQuotaCard: Codable, Equatable, Sendable {
+    let id: String
+    let title: String
+    var badge: String = ""
+    var updatedAt: Int? = nil
+    var status: String = ""
+    var rows: [RemoteQuotaRow] = []
+    var footnote: String = ""
+    var trend: [Double] = []
+}
+
+struct RemoteQuotaSnapshot: Codable, Equatable, Sendable {
+    let updatedAt: Int
+    let cards: [RemoteQuotaCard]
+}
+
 struct RemoteOutboundMessage: Codable, Sendable {
     let kind: String
     var macName: String? = nil
@@ -234,6 +257,7 @@ struct RemoteOutboundMessage: Codable, Sendable {
     var task: RemoteTaskDTO? = nil
     var taskId: String? = nil
     var state: String? = nil
+    var quota: RemoteQuotaSnapshot? = nil
     // Chat (see Remote/PROTOCOL-chat.md)
     var reqId: String? = nil
     var commandsEnabled: Bool? = nil

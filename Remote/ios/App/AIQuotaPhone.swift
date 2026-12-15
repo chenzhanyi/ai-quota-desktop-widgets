@@ -40,6 +40,7 @@ final class PhoneHub: ObservableObject {
     let conversations = Conversations()
     let reminders = Reminders()
     @Published private(set) var status: LinkStatus = .unpaired
+    @Published private(set) var quota: RemoteQuotaSnapshot?
     @Published var invitation = ""
     @Published var tab = 0
     @Published var banner: String?
@@ -52,6 +53,7 @@ final class PhoneHub: ObservableObject {
         link.onMessage = { [weak self] data in
             guard let self, let message = try? JSONDecoder().decode(RemoteOutboundMessage.self, from: data) else { return }
             switch message.kind {
+            case "quota": quota = message.quota
             case "sessions", "caps", "messages", "sendResult": conversations.receive(message)
             default: reminders.receive(message)
             }
@@ -63,6 +65,7 @@ final class PhoneHub: ObservableObject {
     private func changed(_ state: LinkStatus) {
         status = state
         if state == .unpaired {
+            quota = nil
             conversations.reset()
             reminders.reset()
             tab = 0
@@ -73,9 +76,11 @@ final class PhoneHub: ObservableObject {
         invitation = ""
         reminders.setOnline(state == .online)
         conversations.setOnline(state == .online)
-        if state == .online {
-            Task { [link] in try? await link.send(Data(#"{"kind":"sync"}"#.utf8)) }
-        }
+        if state == .online { Task { await sync() } }
+    }
+
+    func sync() async {
+        try? await link.send(Data(#"{"kind":"sync"}"#.utf8))
     }
 
     func enterBackground() {
@@ -122,6 +127,8 @@ private struct PhoneTabs: View {
                 .tabItem { Label("對話", systemImage: "bubble.left.and.bubble.right") }.tag(0)
             ReminderListView(store: reminders)
                 .tabItem { Label("提醒", systemImage: "bell") }.badge(reminders.pendingCount).tag(1)
+            QuotaView(hub: hub)
+                .tabItem { Label("額度", systemImage: "chart.bar.fill") }.tag(3)
             DeviceSettings(hub: hub)
                 .tabItem { Label("設定", systemImage: "gearshape") }.tag(2)
         }

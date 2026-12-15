@@ -63,6 +63,17 @@ async function invite() {
     if (kind === 'sync') {
       send({ kind: 'hello', macLocked: false, allowLockedReplies: false, pending });
       send({ kind: 'caps', commandsEnabled: true, providers });
+      send({ kind: 'quota', quota: { updatedAt: now, cards: [
+        { id: 'codex', title: 'Codex', badge: 'Pro', updatedAt: now, status: '', rows: [
+          { label: '每週已用', value: '26%', percent: 26, detail: '週一重置' }
+        ], footnote: '近 7 天 126M Token', trend: [] },
+        { id: 'claude', title: 'Claude', badge: 'Desktop', updatedAt: now, status: '', rows: [
+          { label: '5 小時已用', value: '12%', percent: 12, detail: '' },
+          { label: '每週已用', value: '58%', percent: 58, detail: '' }
+        ], footnote: '', trend: [] },
+        { id: 'deepseek', title: 'DeepSeek', badge: '', status: '權限不足，請前往 Mac 取得權限',
+          rows: [], footnote: '', trend: [] }
+      ] } });
     } else if (kind === 'sessions.list') {
       send({ kind: 'sessions', reqId, sessions });
     } else if (provider === 'codex' && request.sessionId === sessionId) {

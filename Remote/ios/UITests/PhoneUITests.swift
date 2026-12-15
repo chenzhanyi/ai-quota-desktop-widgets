@@ -66,9 +66,13 @@ final class PhoneUITests: XCTestCase {
         submit.tap()
         _ = find("empty-reminders")
 
+        tab("額度")
+        _ = find("quota-codex-0")
+        XCTAssertTrue(find("quota-status-deepseek").label.contains("權限不足"))
+        capture("05-quota")
         tab("設定")
         let unpair = find("unpair")
-        capture("05-settings")
+        capture("06-settings")
         unpair.tap()
         let confirm = app.buttons["確認解除"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10))
