@@ -10,6 +10,7 @@
  */
 
 import crypto from 'node:crypto';
+import { webAuth } from './web-auth.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -225,7 +226,7 @@ class MinimalWebSocket {
 export function createRelayServer(options = {}) {
   const dataFile = options.dataFile || null;
   const adminKey = options.adminKey || process.env.AIQUOTA_RELAY_SECRET || '';
-  const staticWebPath = path.join(__dirname, 'web', 'index.html');
+  const web = webAuth({ dataFile, adminKey, sendJSON, readBody });
 
   /** @type {Map<string, {pairId:string, macPub:string, macName:string, macTokenHash:string, phonePub:string|null, phoneName:string|null, phoneTokenHash:string|null, createdAt:number}>} */
   const pairs = new Map();
@@ -313,14 +314,9 @@ export function createRelayServer(options = {}) {
     });
   }
 
-  function authenticateHeader(req, urlObj) {
-    const auth = req.headers['authorization'] || '';
-    let token = '';
-    if (auth.startsWith('Bearer ')) {
-      token = auth.slice(7).trim();
-    } else if (urlObj && urlObj.searchParams.get('token')) {
-      token = urlObj.searchParams.get('token').trim();
-    }
+  function authenticateHeader(req, browserToken) {
+    const auth = req.headers.authorization || '';
+    const token = browserToken || (auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
     if (!token) return null;
     const entry = tokenIndex.get(tokenHash(token));
     if (!entry) return null;
@@ -371,18 +367,27 @@ export function createRelayServer(options = {}) {
       });
     }
 
-    // Embedded Zero-Install Mobile PWA
+    if (pathname.startsWith('/v1/web/')) return web.handle(req, res, pathname);
+
     if (req.method === 'GET' && (pathname === '/' || pathname === '/app')) {
-      if (fs.existsSync(staticWebPath)) {
-        const html = fs.readFileSync(staticWebPath);
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Content-Length': html.length,
-          'Cache-Control': 'no-cache',
-        });
-        return res.end(html);
-      }
-      return sendJSON(res, 200, { ok: true, message: 'AIQuota Remote Relay Ready' });
+      const page = web.session(req) ? 'index.html' : 'login.html';
+      let html;
+      try { html = fs.readFileSync(path.join(__dirname, 'web', page), 'utf8'); }
+      catch { return sendJSON(res, 503, { error: 'page_unavailable' }); }
+      if (!web.configured) html = html.replace('<html ', '<html data-setup ');
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      });
+      return res.end(html);
+    }
+
+    // Browser requests need both the website login and the regular pairing protocol.
+    if (pathname.startsWith('/v1/pair/') && req.headers['sec-fetch-mode'] && req.headers.origin && !web.session(req)) {
+      return sendJSON(res, 401, { error: 'web_login_required' });
     }
 
     // 1. Mac creates a single-use pairing code
@@ -485,7 +490,7 @@ export function createRelayServer(options = {}) {
 
     // 3. Authenticated status check (Mac polls if not yet connected over WS)
     if (req.method === 'GET' && pathname === '/v1/pair/status') {
-      const auth = authenticateHeader(req, urlObj);
+      const auth = authenticateHeader(req);
       if (!auth) return sendJSON(res, 401, { error: 'unauthorized' });
       const s = sessions.get(auth.pair.pairId);
       return sendJSON(res, 200, {
@@ -501,7 +506,7 @@ export function createRelayServer(options = {}) {
 
     // 4. Revoke pairing (either Mac or Phone can revoke immediately)
     if (req.method === 'POST' && pathname === '/v1/pair/revoke') {
-      const auth = authenticateHeader(req, urlObj);
+      const auth = authenticateHeader(req);
       if (!auth) return sendJSON(res, 401, { error: 'unauthorized' });
       const pair = auth.pair;
       tokenIndex.delete(pair.macTokenHash);
@@ -533,8 +538,14 @@ export function createRelayServer(options = {}) {
       socket.destroy();
       return;
     }
-    const auth = authenticateHeader(req, urlObj);
-    if (!auth) {
+    // Browsers cannot set Authorization in the WebSocket API. Never put a token in a URL.
+    const protocols = (req.headers['sec-websocket-protocol'] || '').split(/,\s*/);
+    const browser = protocols[0] === 'aiquota-v1';
+    const sameHost = ['https://', 'http://'].some(prefix => req.headers.origin === prefix + req.headers.host);
+    const login = browser && sameHost && web.session(req);
+    const browserToken = browser && protocols[1]?.startsWith('bearer.') ? protocols[1].slice(7) : '';
+    const auth = authenticateHeader(req, browserToken);
+    if (!auth || (browser && (!browserToken || !login || auth.role !== 'phone'))) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;
@@ -551,10 +562,12 @@ export function createRelayServer(options = {}) {
       'HTTP/1.1 101 Switching Protocols\r\n' +
         'Upgrade: websocket\r\n' +
         'Connection: Upgrade\r\n' +
+        (browser ? 'Sec-WebSocket-Protocol: aiquota-v1\r\n' : '') +
         `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
     );
 
     const ws = new MinimalWebSocket(socket);
+    if (login) login.sockets.add(ws);
     const { pair, role } = auth;
     const session = getSession(pair.pairId);
 
@@ -612,6 +625,7 @@ export function createRelayServer(options = {}) {
     };
 
     ws.onClose = () => {
+      if (login) login.sockets.delete(ws);
       if (session[role] === ws) {
         session[role] = null;
         notifyPeerPresence(pair.pairId);
@@ -650,6 +664,7 @@ export function createRelayServer(options = {}) {
 
   server.on('close', () => {
     clearInterval(heartbeatTimer);
+    web.close();
     for (const s of sessions.values()) {
       s.mac?.close(1001);
       s.phone?.close(1001);

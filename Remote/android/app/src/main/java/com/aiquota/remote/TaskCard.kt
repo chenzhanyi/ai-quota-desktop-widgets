@@ -1,284 +1,192 @@
 package com.aiquota.remote
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
-/**
- * One pending Mac task: done / approval (deny-only) / questionnaire. Same wire behaviour as before,
- * restyled with the shared Ink tokens. Used by the 提醒 tab and by the pop-over sheet.
- */
-@Composable
-fun TaskCard(
-    task: RemoteTask,
-    macLocked: Boolean,
-    allowLockedReplies: Boolean,
-    modifier: Modifier = Modifier,
-    onFinished: (() -> Unit)? = null,
-) {
-    val brand = providerColor(task.provider)
-    val selectedMap = remember(task.id) { mutableStateMapOf<Int, Set<Int>>() }
-    val otherMap = remember(task.id) { mutableStateMapOf<Int, String>() }
-    var submitting by remember(task.id) { mutableStateOf(false) }
+/** Shared only while a reminder is open, across the inbox and the quick answer sheet. */
+internal class TaskDraft(val questions: List<RemoteQuestion>, private val exclusiveOther: Boolean = false) {
+    val choices = mutableStateMapOf<Int, Set<Int>>()
+    val text = mutableStateMapOf<Int, String>()
+    var submittedAt by mutableLongStateOf(0L)
+    var warning by mutableStateOf<String?>(null)
 
-    fun act(p: PhoneOutboundPayload) {
-        RemoteStateBus.onSendAction?.invoke(p)
-        onFinished?.invoke()
+    fun pick(q: Int, index: Int) {
+        if (exclusiveOther) text.remove(q)
+        val picked = choices[q].orEmpty()
+        choices[q] = when {
+            questions[q].mode != "multiple" -> { text.remove(q); setOf(index) }
+            index in picked -> picked - index
+            else -> picked + index
+        }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .surfaceCard(22.dp)
-            .padding(16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(brand.copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center,
-            ) { ProviderDot(task.provider, 10.dp) }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    task.providerTitle.ifEmpty { providerLabel(task.provider) },
-                    color = Ink.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                )
-                if (task.session.isNotEmpty()) {
-                    Text(task.session, color = Ink.TextFaint, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                }
-            }
-            TintChip(task.source.ifEmpty { task.kind }, brand)
+    fun type(q: Int, value: String) {
+        if (value.codePointCount(0, value.length) > 500) return
+        text[q] = value
+        if ((exclusiveOther || questions[q].mode == "single") && value.isNotBlank()) choices.remove(q)
+    }
+
+    fun answers() = questions.mapIndexed { i, q -> RemoteAnswer(q.id, choices[i].orEmpty().sorted(), text[i].orEmpty().trim()) }
+}
+
+internal object TaskDrafts {
+    private val drafts = mutableMapOf<String, TaskDraft>()
+    fun forTask(task: RemoteTask): TaskDraft =
+        drafts[task.id]?.takeIf { it.questions == task.questions }
+            ?: TaskDraft(task.questions, exclusiveOther = task.provider == "grok" && task.isNativeForm).also { drafts[task.id] = it }
+    fun retain(ids: Set<String>) { drafts.keys.retainAll(ids) }
+    fun remove(id: String) { drafts.remove(id) }
+}
+
+internal fun RemoteTask.blockedByLock(state: RemoteUiState) =
+    state.macLocked && (isNativeForm || !canReplyWhileLocked || !state.allowLockedReplies)
+
+@Composable
+fun TaskCard(task: RemoteTask, state: RemoteUiState, modifier: Modifier = Modifier) {
+    val draft = remember(task.id, task.questions) { TaskDrafts.forTask(task) }
+    val submitting = draft.submittedAt > 0L
+    var expired by remember(task.expires) { mutableStateOf(false) }
+    LaunchedEffect(task.expires) {
+        val expires = task.expires ?: return@LaunchedEffect
+        delay(((expires * 1000).toLong() - System.currentTimeMillis()).coerceAtLeast(0L))
+        expired = true
+    }
+    LaunchedEffect(draft.submittedAt) {
+        val start = draft.submittedAt
+        if (start == 0L) return@LaunchedEffect
+        val timeout = if (task.isNativeForm) 55_000L else 20_000L
+        delay((start + timeout - System.currentTimeMillis()).coerceAtLeast(0L))
+        if (draft.submittedAt == start) {
+            draft.submittedAt = 0L
+            draft.warning = "未收到確認，請先在 Mac 核對結果。"
         }
-
-        Spacer(Modifier.height(14.dp))
-
-        when (task.kind) {
-            "done" -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Ink.Green, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("任務已完成", color = Ink.Green, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.height(14.dp))
-                OutlinedButton(
-                    onClick = { act(PhoneOutboundPayload(kind = "dismiss", taskId = task.id)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                ) { Text("知道了") }
+    }
+    val online = state.socketConnected && state.macOnline
+    val locked = task.blockedByLock(state)
+    fun act(kind: String) {
+        if (draft.submittedAt != 0L) return
+        val message = PhoneOutboundPayload(kind, task.id, if (kind == "submit") draft.answers() else null)
+        if (RemoteStateBus.onSendAction?.invoke(message) == true) {
+            draft.submittedAt = System.currentTimeMillis()
+            draft.warning = null
+        } else draft.warning = "未送出，請確認 Mac 的連線。"
+    }
+    val brand = providerColor(task.provider)
+    val done = task.kind == "done"
+    val approval = task.kind == "approval"
+    val ask = task.kind == "ask" && task.questions.isNotEmpty()
+    Column(modifier.fillMaxWidth().surfaceCard().padding(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ProviderMark(task.provider, 38.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(task.providerTitle.ifBlank { providerLabel(task.provider) },
+                    color = Ink.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                if (task.session.isNotBlank()) Text(task.session, color = Ink.TextFaint, fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-
-            "approval" -> {
-                Text("權限裁定", color = Ink.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text("僅能拒絕本次操作；允許請回到電腦", color = Ink.TextDim, fontSize = 11.5.sp)
-                if (task.detail.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        task.detail,
-                        color = Ink.Text,
-                        fontSize = 12.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Ink.SurfaceHi)
-                            .padding(12.dp),
-                    )
+            if (done) {
+                TintChip("已完成", Ink.Green)
+                IconButton(onClick = { act("dismiss") }, enabled = online && !submitting) {
+                    Icon(Icons.Outlined.Close, "移除已完成提醒", tint = Ink.TextDim)
                 }
-                Spacer(Modifier.height(14.dp))
-                val blockedByLock = macLocked && !allowLockedReplies
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = { act(PhoneOutboundPayload(kind = "dismiss", taskId = task.id)) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                    ) { Text("回電腦處理") }
-                    Button(
-                        onClick = {
-                            submitting = true
-                            act(PhoneOutboundPayload(kind = "decline", taskId = task.id))
-                        },
-                        enabled = !blockedByLock && !submitting,
-                        modifier = Modifier.weight(1.3f),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Ink.RedDeep),
-                    ) {
-                        Text(
-                            if (submitting) "提交中…" else if (blockedByLock) "Mac 已鎖定" else "拒絕本次操作",
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+            } else TintChip(when { approval -> "權限請求"; ask -> "等待回覆"; else -> "需查看" },
+                if (approval) Ink.Amber else brand)
+        }
+        if (ask) {
+            val answered = draft.answers().count { it.other.isNotEmpty() || it.selected.isNotEmpty() }
+            val count = task.questions.size
+            if (count > 1) {
+                Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LinearProgressIndicator(progress = { answered.toFloat() / count }, modifier = Modifier.weight(1f),
+                        color = Ink.Accent, trackColor = Ink.Stroke)
+                    Spacer(Modifier.width(12.dp))
+                    Text("已答 $answered / $count", fontSize = 13.sp, color = Ink.TextDim)
                 }
             }
-
-            "ask" -> {
-                val answeredCount = task.questions.indices.count { qi ->
-                    selectedMap[qi].orEmpty().isNotEmpty() || otherMap[qi].orEmpty().trim().isNotEmpty()
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("回覆問題", color = Ink.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.weight(1f))
-                    Text("已答 $answeredCount / ${task.questions.size}", color = Ink.TextDim, fontSize = 12.sp)
-                }
-                Spacer(Modifier.height(8.dp))
-                val lit = if (task.questions.isEmpty()) 0 else (answeredCount * 16) / task.questions.size
-                DotBar(lit, 16, brand)
-
-                task.questions.forEachIndexed { qi, q ->
-                    Spacer(Modifier.height(16.dp))
-                    if (q.header.isNotEmpty()) {
-                        Text(
-                            "${String.format("%02d", qi + 1)}  ${q.header}",
-                            color = brand, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(3.dp))
-                    }
-                    Text(q.question, color = Ink.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(8.dp))
-                    val picks = selectedMap[qi].orEmpty()
-                    q.options.forEachIndexed { oi, opt ->
-                        val checked = picks.contains(oi)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 6.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (checked) brand.copy(alpha = 0.16f) else Ink.SurfaceHi)
-                                .border(1.dp, if (checked) brand else Color.Transparent, RoundedCornerShape(14.dp))
-                                .clickable {
-                                    if (q.mode == "multiple") {
-                                        selectedMap[qi] = if (checked) picks - oi else picks + oi
-                                    } else {
-                                        selectedMap[qi] = setOf(oi)
-                                        otherMap[qi] = ""
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                if (q.mode == "multiple") (if (checked) "☑" else "☐") else (if (checked) "◉" else "○"),
-                                color = if (checked) brand else Ink.TextDim,
-                                fontSize = 15.sp,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(opt.label, color = Ink.Text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                                    if (opt.recommended) {
-                                        Spacer(Modifier.width(6.dp))
-                                        TintChip("推薦", brand)
-                                    }
-                                }
-                                if (opt.description.isNotEmpty()) {
-                                    Text(opt.description, color = Ink.TextDim, fontSize = 11.5.sp)
-                                }
+            task.questions.forEachIndexed { i, question ->
+                Spacer(Modifier.height(18.dp))
+                if (question.header.isNotBlank() || count > 1) Text(
+                    listOfNotNull(if (count > 1) "第 ${i + 1} 題" else null, question.header.takeIf { it.isNotBlank() }).joinToString(" · "),
+                    color = Ink.TextDim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 5.dp))
+                Text(question.question, color = Ink.Text, fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
+                val multiple = question.mode == "multiple"
+                if (multiple) Text("可選多項", color = Ink.TextDim, fontSize = 13.sp)
+                question.options.forEachIndexed { j, option ->
+                    val checked = j in draft.choices[i].orEmpty()
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp))
+                        .background(if (checked) Ink.AccentSoft else Ink.SurfaceHi)
+                        .selectable(checked, enabled = !submitting && !expired,
+                            role = if (multiple) Role.Checkbox else Role.RadioButton, onClick = { draft.pick(i,j) })
+                        .heightIn(min = 52.dp).padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (multiple) Checkbox(checked, onCheckedChange = null)
+                        else RadioButton(checked, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(option.label, color = Ink.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f, fill = false))
+                                if (option.recommended) TintChip("推薦", Ink.Green, Modifier.padding(start = 6.dp))
                             }
+                            if (option.description.isNotBlank()) Text(option.description, color = Ink.TextDim,
+                                fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
-                    if (q.allowOther || q.mode == "text") {
-                        OutlinedTextField(
-                            value = otherMap[qi].orEmpty(),
-                            onValueChange = {
-                                otherMap[qi] = it
-                                if (q.mode == "single" && it.isNotBlank()) selectedMap[qi] = emptySet()
-                            },
-                            placeholder = { Text("輸入你的回答…") },
-                            modifier = Modifier.fillMaxWidth(),
-                            maxLines = 4,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = brand,
-                                unfocusedBorderColor = Ink.Stroke,
-                            ),
-                        )
-                    }
                 }
-
-                Spacer(Modifier.height(14.dp))
-                val blockedByLock = macLocked && (task.isNativeForm || !allowLockedReplies)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = { act(PhoneOutboundPayload(kind = "dismiss", taskId = task.id)) },
-                        modifier = Modifier.weight(0.9f),
-                        shape = RoundedCornerShape(14.dp),
-                    ) { Text("忽略") }
-                    Button(
-                        onClick = {
-                            submitting = true
-                            val ans = task.questions.mapIndexed { qi, q ->
-                                RemoteAnswer(
-                                    id = q.id,
-                                    selected = selectedMap[qi].orEmpty().sorted(),
-                                    other = otherMap[qi].orEmpty().trim(),
-                                )
-                            }
-                            act(PhoneOutboundPayload(kind = "submit", taskId = task.id, answers = ans))
-                        },
-                        enabled = answeredCount == task.questions.size && !blockedByLock && !submitting,
-                        modifier = Modifier.weight(1.5f),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = brand),
-                    ) {
-                        Text(
-                            if (submitting) "正在提交至 Mac…"
-                            else if (blockedByLock) "Mac 已鎖定"
-                            else if (task.questions.size > 1) "提交全部回答"
-                            else "提交回答",
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
+                if (question.allowOther || question.mode == "text") OutlinedTextField(
+                    value = draft.text[i].orEmpty(), onValueChange = { draft.type(i,it) },
+                    enabled = !submitting && !expired, placeholder = { Text(if (question.options.isEmpty()) "輸入回答" else "其他回答") },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp), maxLines = 5, shape = RoundedCornerShape(14.dp))
             }
-
-            else -> {
-                Text("請在原程式確認", color = Ink.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                if (task.detail.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(task.detail, color = Ink.TextDim, fontSize = 12.5.sp)
+        } else if (!done) {
+            Spacer(Modifier.height(16.dp))
+            Text(if (approval) "要拒絕這次操作嗎？" else "請在 Mac 上查看",
+                color = Ink.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            if (approval) Text("如需允許，請回到原程式確認。", color = Ink.TextDim,
+                fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            if (task.detail.isNotBlank()) Text(task.detail, color = Ink.TextDim, fontSize = 14.sp, lineHeight = 21.sp,
+                fontFamily = if (approval) FontFamily.Monospace else FontFamily.Default,
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).background(Ink.SurfaceHi, RoundedCornerShape(12.dp)).padding(12.dp))
+        }
+        val note = when {
+            submitting -> "正在等待 Mac 確認…"
+            expired && !done -> "此請求已逾時。"
+            !online -> "Mac 離線，暫時無法送出。"
+            locked && (approval || ask) -> "請解鎖 Mac 再送出。"
+            else -> draft.warning
+        }
+        if (note != null) Text(note, color = if (submitting) Ink.TextDim else Ink.Amber, fontSize = 14.sp,
+            modifier = Modifier.padding(top = 12.dp))
+        if (!done) Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextButton(onClick = { act("dismiss") }, enabled = online && !submitting) {
+                Text(if (approval) "回 Mac 處理" else "移除提醒")
+            }
+            if (ask || approval) {
+                val ready = approval || draft.answers().all { it.selected.isNotEmpty() || it.other.isNotBlank() }
+                Button(onClick = { act(if (ask) "submit" else "decline") },
+                    enabled = ready && online && !submitting && !expired && !locked,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp),
+                    colors = if (approval) ButtonDefaults.buttonColors(containerColor = Ink.Red, contentColor = MaterialTheme.colorScheme.onError)
+                        else ButtonDefaults.buttonColors()) {
+                    Text(if (ask) "送出回答" else "拒絕本次操作", fontWeight = FontWeight.SemiBold)
                 }
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = { act(PhoneOutboundPayload(kind = "dismiss", taskId = task.id)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                ) { Text("移除提醒") }
             }
         }
     }

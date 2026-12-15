@@ -30,9 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -58,17 +56,14 @@ class QuickAnswerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setShowWhenLocked(true)
         taskId = intent?.getStringExtra("task_id")
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(background = Ink.Bg, surface = Ink.Surface, primary = Ink.Violet, onSurface = Ink.Text),
-            ) {
+            RemoteTheme {
                 QuickSheet(
                     taskId = taskId,
                     onClose = { finish() },
                     onOpenApp = {
-                        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                        startActivity(Intent(this, MainActivity::class.java).putExtra("task_id", taskId).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                         finish()
                     },
                 )
@@ -88,7 +83,7 @@ private fun QuickSheet(taskId: String?, onClose: () -> Unit, onOpenApp: () -> Un
     val state by RemoteStateBus.state.collectAsState()
     var visible by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
-    val task = state.tasks.firstOrNull { it.id == taskId } ?: state.tasks.firstOrNull { it.kind != "done" }
+    val task = state.tasks.firstOrNull { it.id == taskId }
     val others = state.tasks.count { it.kind != "done" && it.id != task?.id }
 
     fun dismiss() {
@@ -97,7 +92,7 @@ private fun QuickSheet(taskId: String?, onClose: () -> Unit, onOpenApp: () -> Un
         visible = false
     }
 
-    LaunchedEffect(Unit) { visible = true }
+    LaunchedEffect(taskId) { closing = false; visible = true }
     LaunchedEffect(closing) {
         if (closing) {
             delay(230)
@@ -105,7 +100,7 @@ private fun QuickSheet(taskId: String?, onClose: () -> Unit, onOpenApp: () -> Un
         }
     }
     // The task was answered / closed on the Mac → say so briefly, then leave.
-    LaunchedEffect(task == null) {
+    LaunchedEffect(taskId, task == null) {
         if (task == null) {
             delay(1400)
             dismiss()
@@ -150,15 +145,10 @@ private fun QuickSheet(taskId: String?, onClose: () -> Unit, onOpenApp: () -> Un
                 Spacer(Modifier.height(12.dp))
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     if (task != null) {
-                        TaskCard(
-                            task = task,
-                            macLocked = state.macLocked,
-                            allowLockedReplies = state.allowLockedReplies,
-                            onFinished = { dismiss() },
-                        )
+                        TaskCard(task, state)
                     } else {
                         Text(
-                            "這則提醒已經處理完了",
+                            "這則提醒已結束",
                             color = Ink.TextDim, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
                         )
@@ -172,7 +162,7 @@ private fun QuickSheet(taskId: String?, onClose: () -> Unit, onOpenApp: () -> Un
                     )
                     Text(
                         "在 App 中開啟",
-                        color = Ink.Violet, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+                        color = Ink.Accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .clickable { onOpenApp() }

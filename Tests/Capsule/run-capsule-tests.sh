@@ -61,7 +61,7 @@ compile capsule-history $C/CapsuleHistorySignals.swift Tests/Capsule/IslandHisto
 "$OUT_DIR/capsule-history"
 
 echo "  -> 遠程對話目錄、分頁讀取與安全指令檢查"
-compile capsule-remote-chat -framework CryptoKit -framework Security $C/Capsule{Model,RemoteCrypto,RemoteBridge,RemoteSessions}.swift Tests/Capsule/RemoteChatChecks.swift
+compile capsule-remote-chat -framework CryptoKit -framework Security $C/Capsule{Model,RemoteCrypto,RemoteBridge,RemoteSessions,HarnessChat}.swift Tests/Capsule/RemoteChatChecks.swift "$ZSTD_LIB"
 "$OUT_DIR/capsule-remote-chat"
 
 if [[ -n "$APP_PATH" ]]; then

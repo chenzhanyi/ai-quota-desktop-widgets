@@ -4,11 +4,36 @@ import Foundation
 /// Usage: capsule-remote-e2e <relayURL>
 @main
 enum CapsuleRemoteE2E {
+    private static func checkRestart() {
+        let suite = "AIQuota-Remote-Test-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func counters(_ pair: String, new: Bool = false) -> CapsuleRemoteSequence {
+            CapsuleRemoteSequence(defaults: defaults, configKey: "test", pairId: pair, newPair: new)
+        }
+        let phone = counters("one", new: true)
+        precondition(phone.next() == 1 && phone.next() == 2)
+        precondition(phone.accept(9) && !phone.accept(9) && !phone.accept(3))
+        let restarted = counters("one")
+        precondition(restarted.next()! > 2 && !restarted.accept(9) && restarted.accept(10))
+        let other = counters("two", new: true)
+        precondition(other.next() == 1 && other.accept(1))
+        other.clear()
+        precondition(counters("two", new: true).next() == 1)
+        precondition(!counters("one").accept(10))
+        precondition(counters("legacy").next()! > 1000)
+        let old = Data(#"{"enabled":true,"relaySecret":"test-secret","pairId":"existing"}"#.utf8)
+        let loaded = try! JSONDecoder().decode(CapsuleRemoteConfig.self, from: old)
+        let encoded = String(decoding: try! JSONEncoder().encode(loaded), as: UTF8.self)
+        precondition(loaded.enabled && loaded.pairId == "existing" && !encoded.contains("test-secret"))
+    }
+
     static func main() {
         guard CommandLine.arguments.count >= 2 else {
             fputs("Usage: capsule-remote-e2e <relayURL>\n", stderr)
             exit(2)
         }
+        checkRestart()
         let relayURL = CommandLine.arguments[1]
         let bridge = CapsuleRemoteBridge(ephemeral: true)
         var sentAsk = false

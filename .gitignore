@@ -12,3 +12,6 @@ build/
 # Local temp / test shots
 shot_*.png
 *.log
+Remote/server/.env
+Remote/server/data/
+relay-admin.json

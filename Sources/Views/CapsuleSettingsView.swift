@@ -9,6 +9,11 @@ struct CapsuleSettingsTab: View {
     @State private var showPrivacyDetails = false
     @State private var relayURLDraft = ""
     @State private var relaySecretDraft = ""
+    @State private var webPassword = ""
+    @State private var webConfirmation = ""
+    @State private var webSaving = false
+    @State private var webStatus: String?
+    @State private var webSaved = false
     @State private var copiedPairLink = false
 
     private var enabled: Bool { state.settings.taskCapsuleEnabled }
@@ -29,10 +34,21 @@ struct CapsuleSettingsTab: View {
         .padding(20)
         .onAppear {
             model.refresh()
-            if relayURLDraft.isEmpty && !model.remoteRelayURL.isEmpty { relayURLDraft = model.remoteRelayURL }
-            if relaySecretDraft.isEmpty && !model.remoteRelaySecret.isEmpty { relaySecretDraft = model.remoteRelaySecret }
+            if relayURLDraft.isEmpty {
+                relayURLDraft = model.remoteRelayURL.isEmpty ? model.remoteAdminURL : model.remoteRelayURL
+            }
         }
         .onChange(of: enabled) { _, _ in model.refresh() }
+        .onChange(of: relayURLDraft) { _, _ in clearRelayFields() }
+        .onChange(of: model.remoteEnabled) { _, on in if !on { clearRelayFields() } }
+        .onDisappear { clearRelayFields() }
+    }
+
+    private func clearRelayFields() {
+        relaySecretDraft = ""
+        webPassword = ""
+        webConfirmation = ""
+        webStatus = nil
     }
 
     // MARK: - 卡片
@@ -149,10 +165,10 @@ struct CapsuleSettingsTab: View {
     }
 
     private var remotePhoneCard: some View {
-        SettingsCard(title: L("手機遠程膠囊（OPPO / vivo）", "手机远程胶囊（OPPO / vivo）", "Phone Remote Capsule (OPPO / vivo)")) {
+        SettingsCard(title: L("手機遠端膠囊", "手机远程胶囊", "Remote phone")) {
             row(
-                L("啟用自建中繼遠程同步", "启用自建中继远程同步", "Enable self-hosted E2EE relay"),
-                L("透過你自己的 Ubuntu 伺服器轉發端對端加密信封（X25519 + AES-256-GCM），手機端與 Mac 膠囊同步提醒、作答與單次拒絕。中繼端不接觸任何明文。", "通过你自己的 Ubuntu 服务器转发端到端加密信封（X25519 + AES-256-GCM），手机端与 Mac 胶囊同步提醒、作答与单次拒绝。中继端不接触任何明文。", "Routes X25519 + AES-256-GCM encrypted envelopes via your Ubuntu relay. Syncs alerts, questionnaires and one-time denial with zero plaintext on the server."),
+                L("啟用遠端同步", "启用远程同步", "Enable remote sync"),
+                L("配對後，手機可透過自建中繼查看對話、接收提醒、回答問卷或拒絕操作。內容採用端對端加密。", "配对后，手机可通过自建中继查看对话、接收提醒、回答问卷或拒绝操作。内容采用端到端加密。", "The paired phone can read conversations, receive alerts, answer questions and decline requests through your relay. Content is end-to-end encrypted."),
                 isOn: Binding(get: { model.remoteEnabled }, set: { model.setRemoteEnabled($0) })
             )
             if model.remoteEnabled {
@@ -182,28 +198,34 @@ struct CapsuleSettingsTab: View {
                             .foregroundColor(HUDTheme.textSecondary)
                             .frame(width: 72, alignment: .leading)
                         TextField("https://relay.yourdomain.com", text: $relayURLDraft)
+                            .disabled(webSaving || model.remoteBusy)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11.5, design: .monospaced))
                     }
                     HStack(spacing: 10) {
-                        Text(L("存取密鑰", "访问密钥", "Secret"))
+                        Text(L("管理密鑰", "管理密钥", "Admin key"))
                             .font(.system(size: 12))
                             .foregroundColor(HUDTheme.textSecondary)
                             .frame(width: 72, alignment: .leading)
-                        SecureField(L("選填（對應伺服器 AIQUOTA_RELAY_SECRET）", "选填（对应服务器 AIQUOTA_RELAY_SECRET）", "Optional (AIQUOTA_RELAY_SECRET)"), text: $relaySecretDraft)
+                        SecureField(L("手動輸入可取代本機密鑰", "手动输入可替代本机密钥", "Enter a key to override the local one"), text: $relaySecretDraft)
+                            .disabled(webSaving || model.remoteBusy)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11.5, design: .monospaced))
+                    }
+                    if !model.remoteAdminURL.isEmpty {
+                        caption(L("此 Mac 已設定管理密鑰，僅用於 \(model.remoteAdminURL)。", "此 Mac 已设置管理密钥，仅用于 \(model.remoteAdminURL)。", "This Mac has an administrator secret for \(model.remoteAdminURL) only."))
                     }
                     HStack(spacing: 8) {
                         Button(model.remoteBusy
                                ? L("產生配對碼中…", "生成配对码中…", "Generating…")
                                : L("產生配對 QR Code", "生成配对 QR Code", "Generate Pairing QR")) {
                             model.startRemotePairing(relayURLDraft, relaySecretDraft)
+                            relaySecretDraft = ""
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(ProviderKind.overview.brandColor)
                         .controlSize(.small)
-                        .disabled(model.remoteBusy || relayURLDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(model.remoteBusy || webSaving || relayURLDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Spacer()
                     }
                     .padding(.top, 2)
@@ -243,6 +265,8 @@ struct CapsuleSettingsTab: View {
                 }
 
                 Divider().background(HUDTheme.subtleDivider)
+                webPasswordSettings
+                Divider().background(HUDTheme.subtleDivider)
                 row(
                     L("Mac 鎖屏時允許回覆 MCP / Hook 任務", "Mac 锁屏时允许回复 MCP / Hook 任务", "Allow MCP / Hook replies while Mac is locked"),
                     L("預設關閉。原生視窗問卷因受系統安全限制，仍須解鎖 Mac 後才能提交。", "默认关闭。原生窗口问卷因受系统安全限制，仍须解锁 Mac 后才能提交。", "Off by default. Native desktop forms always require an unlocked Mac."),
@@ -252,9 +276,41 @@ struct CapsuleSettingsTab: View {
                 Divider().background(HUDTheme.subtleDivider)
                 row(
                     L("允許手機傳送文字指令", "允许手机发送文字指令", "Allow phone to send text commands"),
-                    L("預設關閉。開啟後，已配對的手機可在本機的 Claude Code / Codex / Antigravity 工作階段中執行文字指令，並以「接受編輯」權限自動修改檔案。請只在信任該手機時開啟。", "默认关闭。开启后，已配对的手机可在本机的 Claude Code / Codex / Antigravity 会话中执行文字指令，并以“接受编辑”权限自动修改文件。请只在信任该手机时开启。", "Off by default. When on, the paired phone can run text commands in local Claude Code / Codex / Antigravity sessions with accept-edits permission (files may be modified automatically). Enable only if you trust the phone."),
+                    L("預設關閉。手機可接續 Codex、Claude Code、Antigravity CLI 與前景的 DeepSeek Harness 對話，指令可能修改檔案。Harness 需解鎖 Mac 並授予輔助使用權限。僅限信任的手機。", "默认关闭。手机可接续 Codex、Claude Code、Antigravity CLI 与前台的 DeepSeek Harness 对话，指令可能修改文件。Harness 需解锁 Mac 并授予辅助使用权限。仅限信任的手机。", "Off by default. A trusted phone can resume Codex, Claude Code, Antigravity CLI and the active DeepSeek Harness chat. Commands may edit files. Harness requires an unlocked Mac and Accessibility access."),
                     isOn: Binding(get: { model.remoteAllowCommands }, set: { model.setRemoteAllowCommands($0) })
                 )
+            }
+        }
+    }
+
+    private var webPasswordSettings: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(L("網頁訪問密碼", "网页访问密码", "Web access password"))
+                .font(.system(size: 12, weight: .medium))
+            caption(L("至少 12 個字元。儲存後，手機配對保持不變。", "至少 12 个字符。保存后，手机配对保持不变。", "Use at least 12 characters. Saving leaves your phone paired."))
+            HStack(spacing: 8) {
+                SecureField(L("新密碼", "新密码", "New password"), text: $webPassword)
+                SecureField(L("確認密碼", "确认密码", "Confirm password"), text: $webConfirmation)
+                Button(webSaving ? L("儲存中…", "保存中…", "Saving…") : L("儲存密碼", "保存密码", "Save password")) {
+                    webSaving = true
+                    webStatus = nil
+                    model.saveRemoteWebPassword(relayURLDraft, relaySecretDraft, webPassword, webConfirmation) { error in
+                        webSaving = false
+                        webSaved = error == nil
+                        if webSaved { clearRelayFields() }
+                        webStatus = error ?? L("網頁密碼已更新。", "网页密码已更新。", "Web password updated.")
+                    }
+                }
+                .controlSize(.small)
+                .disabled(webPassword.isEmpty || webConfirmation.isEmpty || relayURLDraft.isEmpty)
+            }
+            .textFieldStyle(.roundedBorder)
+            .disabled(webSaving || model.remoteBusy)
+            if let webStatus {
+                Text(webStatus)
+                    .font(.system(size: 11))
+                    .foregroundColor(webSaved ? .green : .orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -399,7 +455,7 @@ struct CapsuleSettingsTab: View {
                 VStack(alignment: .leading, spacing: 6) {
                     SettingsBullet(text: L("可透過 aq_ask、相容 Hook，以及 Codex、DeepSeek、Antigravity、Grok 原生問卷提交答案。審批僅能單次拒絕或回原程式處理。", "可通过 aq_ask、兼容 Hook，以及 Codex、DeepSeek、Antigravity、Grok 原生问卷提交答案。审批仅能单次拒绝或回原程序处理。", "Reply via aq_ask, compatible hooks, or Codex, DeepSeek, Antigravity & Grok native forms. Approvals only allow one-time denial or handling in the original app."))
                     SettingsBullet(text: L("Antigravity 只分析私有暫存副本，不修改原生客戶端資料庫。", "Antigravity 只分析私有临时副本，不修改原生客户端数据库。", "Antigravity uses a private temporary copy. The capsule never modifies client databases."))
-                    SettingsBullet(text: L("膠囊只在本機同一使用者間傳遞資料，不使用官方 Remote Control 或雲端硬碟，不讀取憑據或上傳對話。", "胶囊仅在本机同一用户间传递数据，不使用官方 Remote Control 或云端硬盘，不读取凭据或上传对话。", "The capsule is local to your user account. No vendor Remote Control, cloud drive, credential access or conversation uploads."))
+                    SettingsBullet(text: L("膠囊預設只在本機運作。啟用遠端同步並配對後，手機可讀取對話並收到任務內容。", "胶囊默认仅在本机运行。启用远程同步并配对后，手机可读取对话并接收任务内容。", "The capsule runs locally by default. Once you enable remote sync and pair a phone, it can read your conversations and receive task details."))
                 }
                 .padding(.top, 8)
             } label: {

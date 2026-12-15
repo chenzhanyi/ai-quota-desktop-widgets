@@ -220,6 +220,7 @@ struct RemoteSessionDTO: Codable, Equatable, Sendable {
     let workspace: String
     let updatedAt: Int
     let running: Bool
+    var readOnly = false
 }
 
 struct RemoteOutboundMessage: Codable, Sendable {

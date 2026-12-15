@@ -94,7 +94,7 @@ async function run() {
     assert.deepEqual(macKey, phoneKey);
 
     // 5. Mac connects while Phone is offline, sends an encrypted ask envelope -> queued
-    const macWS = new WebSocket(`ws://127.0.0.1:${port}/v1/ws?token=${encodeURIComponent(created.mac_token)}`);
+    const macWS = new WebSocket(`ws://127.0.0.1:${port}/v1/ws`, { headers: { Authorization: `Bearer ${created.mac_token}` } });
     await waitWSOpen(macWS);
     const askEnv = encryptEnvelope(
       macKey,
@@ -107,7 +107,7 @@ async function run() {
     macWS.send(JSON.stringify(askEnv));
 
     // 6. Phone connects -> receives buffered encrypted ask envelope & decrypts cleanly
-    const phoneWS = new WebSocket(`ws://127.0.0.1:${port}/v1/ws?token=${encodeURIComponent(claimed.phone_token)}`);
+    const phoneWS = new WebSocket(`ws://127.0.0.1:${port}/v1/ws`, { headers: { Authorization: `Bearer ${claimed.phone_token}` } });
     const receivedEnvPromise = nextWSJSON(phoneWS, (m) => m.type === 'envelope');
     await waitWSOpen(phoneWS);
     const receivedEnv = await receivedEnvPromise;

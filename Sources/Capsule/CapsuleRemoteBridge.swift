@@ -2,11 +2,92 @@ import CryptoKit
 import Foundation
 import Security
 
+/// Administration is independent of the encrypted pairing and its saved settings.
+struct CapsuleRelayAdmin: Decodable {
+    let relayURL: String
+    private let secret: String
+
+    static func load(_ file: URL) -> Self? {
+        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(),
+              info.st_mode & 0o7777 == 0o600, info.st_nlink == 1, (1...16384).contains(info.st_size),
+              let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: 16384),
+              let admin = try? JSONDecoder().decode(Self.self, from: data),
+              admin.relayURL.hasPrefix("https://"), let base = normalize(admin.relayURL),
+              URLComponents(string: base)?.path.isEmpty == true, validSecret(admin.secret) else { return nil }
+        return Self(relayURL: base, secret: admin.secret)
+    }
+
+    static func normalize(_ raw: String, loopback: Bool = false) -> String? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, !s.contains("\\"), !s.contains(where: { $0.isWhitespace }) else { return nil }
+        if !s.contains("://") { s = "https://" + s }
+        while s.hasSuffix("/") { s.removeLast() }
+        guard var parts = URLComponents(string: s, encodingInvalidCharacters: false),
+              let host = parts.host?.lowercased(), !host.isEmpty,
+              let scheme = parts.scheme?.lowercased(), parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil, parts.port.map({ (1...65535).contains($0) }) != false,
+              scheme == "https" || (loopback && scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)) else { return nil }
+        parts.scheme = scheme
+        return parts.url?.absoluteString
+    }
+
+    private static func validSecret(_ text: String) -> Bool {
+        !text.allSatisfy(\.isWhitespace) && text.utf8.allSatisfy { (32...126).contains($0) }
+    }
+
+    enum Endpoint: String { case pair = "/v1/pair/create", password = "/v1/web/password" }
+
+    static func request(_ endpoint: Endpoint, base: String, manual: String, admin: Self?) -> URLRequest? {
+        guard let url = URL(string: base + endpoint.rawValue) else { return nil }
+        let entered = manual.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = entered.isEmpty && admin?.relayURL == base ? admin?.secret ?? "" : entered
+        guard key.isEmpty ? endpoint == .pair : validSecret(key) else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !key.isEmpty { req.setValue(key, forHTTPHeaderField: "X-Relay-Secret") }
+        return req
+    }
+
+    static func passwordError(_ password: String, confirmation: String) -> String? {
+        guard password.utf8.count <= 256, password.unicodeScalars.count >= 12,
+              !password.allSatisfy(\.isWhitespace) else {
+            return L("請輸入至少 12 個字元，最多 256 個 UTF-8 位元組，不可全為空白。", "请输入至少 12 个字符，最多 256 个 UTF-8 字节，不可全为空白。", "Use at least 12 characters, up to 256 UTF-8 bytes, with some non-space text.")
+        }
+        guard password.utf8.elementsEqual(confirmation.utf8) else {
+            return L("兩次輸入的密碼不一致。", "两次输入的密码不一致。", "Passwords do not match.")
+        }
+        return nil
+    }
+
+    static func responseError(status: Int?, data: Data?) -> String? {
+        struct Reply: Decodable { let ok: Bool }
+        switch status {
+        case 200 where (try? JSONDecoder().decode(Reply.self, from: data ?? Data()))?.ok == true: return nil
+        case 400: return L("密碼格式不符，請檢查長度。", "密码格式不符，请检查长度。", "Check the password length.")
+        case 403: return L("管理密鑰不正確。", "管理密钥不正确。", "Incorrect administrator secret.")
+        case 503: return L("中繼暫時無法更新密碼。", "中继暂时无法更新密码。", "Password updates are temporarily unavailable.")
+        default: return L("未能確認儲存結果，請檢查中繼網址及連線。", "未能确认保存结果，请检查中继地址和连接。", "Could not confirm the update. Check the relay URL and connection.")
+        }
+    }
+}
+
+/// Never forward a secret header or a password body, even on a same-origin redirect.
+final class CapsuleRelayNoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 /// Stored remote pairing state. Private key & token stay in Keychain (or in-memory in test mode).
 struct CapsuleRemoteConfig: Codable, Equatable, Sendable {
     var enabled: Bool = false
     var relayURL: String = ""
-    var relaySecret: String = ""
     var pairId: String = ""
     var macPublicKey: String = ""
     var phonePublicKey: String = ""
@@ -17,7 +98,7 @@ struct CapsuleRemoteConfig: Codable, Equatable, Sendable {
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, relayURL, relaySecret, pairId, macPublicKey, phonePublicKey, phoneName, allowLockedReplies, allowRemoteCommands
+        case enabled, relayURL, pairId, macPublicKey, phonePublicKey, phoneName, allowLockedReplies, allowRemoteCommands
     }
 
     /// Tolerant: configs saved by older builds (missing keys) still load.
@@ -25,7 +106,6 @@ struct CapsuleRemoteConfig: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? false
         relayURL = (try? c.decode(String.self, forKey: .relayURL)) ?? ""
-        relaySecret = (try? c.decode(String.self, forKey: .relaySecret)) ?? ""
         pairId = (try? c.decode(String.self, forKey: .pairId)) ?? ""
         macPublicKey = (try? c.decode(String.self, forKey: .macPublicKey)) ?? ""
         phonePublicKey = (try? c.decode(String.self, forKey: .phonePublicKey)) ?? ""
@@ -36,6 +116,50 @@ struct CapsuleRemoteConfig: Codable, Equatable, Sendable {
 
     var isPaired: Bool { !pairId.isEmpty && !phonePublicKey.isEmpty }
     var hasPendingPair: Bool { !pairId.isEmpty && phonePublicKey.isEmpty }
+}
+
+/// v1 accepts gaps, but never a repeated or decreasing sequence. Reserve outbound numbers
+/// in blocks and remember the last authenticated inbound message even across app restarts.
+/// Defaults contain only counters and a hash of the pair ID. Tests can use an isolated suite.
+final class CapsuleRemoteSequence {
+    private let defaults: UserDefaults?
+    private let key: String
+    private var issued: Int
+    private var reservedThrough: Int
+    private var lastReceived: Int
+
+    init(defaults: UserDefaults?, configKey: String, pairId: String, newPair: Bool = false) {
+        self.defaults = defaults
+        key = configKey + ".sequence." + Base64URL.encode(Data(SHA256.hash(data: Data(pairId.utf8))))
+        let state = defaults?.dictionary(forKey: key)
+        // Upgrade from an older build without resetting the peer's replay filter.
+        reservedThrough = state?["reserved"] as? Int ?? (newPair ? 0 : 1 << 28)
+        issued = reservedThrough
+        lastReceived = state?["received"] as? Int ?? 0
+    }
+
+    func next() -> Int? {
+        guard issued < Int(Int32.max) else { return nil } // Android v1 uses a signed Int.
+        if issued == reservedThrough {
+            reservedThrough = min(issued + 256, Int(Int32.max))
+            persist()
+        }
+        issued += 1
+        return issued
+    }
+
+    func accept(_ incoming: Int) -> Bool {
+        guard incoming > lastReceived else { return false }
+        lastReceived = incoming
+        persist()
+        return true
+    }
+
+    private func persist() {
+        defaults?.set(["reserved": reservedThrough, "received": lastReceived], forKey: key)
+    }
+
+    func clear() { defaults?.removeObject(forKey: key) }
 }
 
 struct CapsuleRemotePairCode: Equatable, Sendable {
@@ -76,16 +200,20 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
     private let ephemeral: Bool
 
     private var config: CapsuleRemoteConfig
-    private var ephemeralPrivateKey: Data?
-    private var ephemeralMacToken: String?
+    private struct Credentials: Codable {
+        let privateKey: Data
+        let token: String
+    }
+    private var ephemeralCredentials: Credentials?
 
     private var session: URLSession!
     private var wsTask: URLSessionWebSocketTask?
     private var reconnectWorkItem: DispatchWorkItem?
     private var pingTimer: DispatchSourceTimer?
     private var reconnectDelay: TimeInterval = 2
-    private var outboundSeq: Int = 1
-    private var lastInboundSeq: Int = 0
+    private var sequences: CapsuleRemoteSequence?
+    private var pairingRequest: UUID?
+    private var lastMacLocked: Bool?
     private var symmetricKey: SymmetricKey?
     private var currentPairCode: CapsuleRemotePairCode?
     private var currentState: ConnectionState = .disabled
@@ -100,7 +228,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
     init(
         defaults: UserDefaults = .standard,
         configKey: String = "capsule.remote.config.v1",
-        keychainService: String = "com.local.aiquota.remote",
+        keychainService: String = AppVariant.isDevelopment ? "com.local.aiquota.dev.remote" : "com.local.aiquota.remote",
         ephemeral: Bool = false
     ) {
         self.defaults = defaults
@@ -117,8 +245,13 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         let urlCfg = URLSessionConfiguration.ephemeral
         urlCfg.waitsForConnectivity = false
         urlCfg.timeoutIntervalForRequest = 15
-        self.session = URLSession(configuration: urlCfg)
-        rebuildSymmetricKey()
+        urlCfg.urlCache = nil
+        urlCfg.urlCredentialStorage = nil
+        urlCfg.httpShouldSetCookies = false
+        self.session = URLSession(configuration: urlCfg, delegate: CapsuleRelayNoRedirect(), delegateQueue: nil)
+        if !config.pairId.isEmpty {
+            sequences = CapsuleRemoteSequence(defaults: defaults, configKey: configKey, pairId: config.pairId)
+        }
     }
 
     var currentConfig: CapsuleRemoteConfig { config }
@@ -134,15 +267,21 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
             setState(.disabled)
             return
         }
-        guard !config.relayURL.isEmpty, !config.pairId.isEmpty, loadMacToken() != nil else {
+        guard !config.relayURL.isEmpty, !config.pairId.isEmpty else {
             setState(.unconfigured)
             return
         }
         rebuildSymmetricKey()
+        guard loadMacToken() != nil, !config.isPaired || symmetricKey != nil else {
+            lastError = L("無法讀取配對憑證。請檢查鑰匙圈或重新配對。", "无法读取配对凭据。请检查钥匙串或重新配对。", "Unable to load pairing credentials. Check Keychain or pair again.")
+            setState(.unconfigured)
+            return
+        }
         connectWebSocket()
     }
 
     func stop() {
+        pairingRequest = nil
         isShuttingDown = true
         disconnectWebSocket()
         setState(config.enabled ? .pairedOffline : .disabled)
@@ -156,6 +295,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
             isShuttingDown = false
             startIfEnabled()
         } else {
+            pairingRequest = nil
             disconnectWebSocket()
             currentPairCode = nil
             setState(.disabled)
@@ -166,6 +306,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         config.allowLockedReplies = allow
         saveConfig()
         notifyState()
+        if let locked = lastMacLocked { pushLockState(locked: locked) }
     }
 
     func setAllowRemoteCommands(_ allow: Bool) {
@@ -175,19 +316,34 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         pushCaps()
     }
 
-    func updateRelaySettings(url: String, secret: String) {
-        let clean = normalizeRelayURL(url)
-        config.relayURL = clean
-        config.relaySecret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-        saveConfig()
-        notifyState()
+    // MARK: - Relay administration and pairing
+
+    private var relayAdmin: CapsuleRelayAdmin? {
+        ephemeral ? nil : CapsuleRelayAdmin.load(AppVariant.supportDirectory.appendingPathComponent("relay-admin.json"))
+    }
+    var configuredAdminURL: String? { relayAdmin?.relayURL }
+
+    @MainActor func updateWebPassword(relayURL: String, relaySecret: String, password: String, confirmation: String,
+                                      completion: @escaping @MainActor @Sendable (String?) -> Void) {
+        if let error = CapsuleRelayAdmin.passwordError(password, confirmation: confirmation) {
+            completion(error)
+            return
+        }
+        guard let base = CapsuleRelayAdmin.normalize(relayURL, loopback: ephemeral || AppVariant.isDevelopment),
+              var req = CapsuleRelayAdmin.request(.password, base: base, manual: relaySecret, admin: relayAdmin) else {
+            completion(L("請確認 HTTPS 中繼網址及管理密鑰。", "请确认 HTTPS 中继地址和管理密钥。", "Check the HTTPS relay URL and administrator secret."))
+            return
+        }
+        req.httpBody = try? JSONEncoder().encode(["password": password])
+        session.dataTask(with: req) { data, response, error in
+            let status = error == nil ? (response as? HTTPURLResponse)?.statusCode : nil
+            DispatchQueue.main.async { completion(CapsuleRelayAdmin.responseError(status: status, data: data)) }
+        }.resume()
     }
 
-    // MARK: - Pairing
-
     func startPairing(relayURL rawURL: String, relaySecret: String = "", macName: String? = nil, completion: @escaping @Sendable (Result<CapsuleRemotePairCode, Error>) -> Void) {
-        let cleanURL = normalizeRelayURL(rawURL)
-        guard !cleanURL.isEmpty, let endpoint = URL(string: cleanURL + "/v1/pair/create") else {
+        guard let cleanURL = CapsuleRelayAdmin.normalize(rawURL, loopback: ephemeral || AppVariant.isDevelopment),
+              var req = CapsuleRelayAdmin.request(.pair, base: cleanURL, manual: relaySecret, admin: relayAdmin) else {
             let err = NSError(domain: "CapsuleRemote", code: 1, userInfo: [NSLocalizedDescriptionKey: L("請輸入有效的伺服器網址（例如 https://relay.example.com）", "请输入有效的服务器地址（例如 https://relay.example.com）", "Enter a valid relay URL (e.g. https://relay.example.com)")])
             lastError = err.localizedDescription
             notifyState()
@@ -195,21 +351,11 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
             return
         }
 
-        // Revoke previous pairing cleanly if one existed
-        if !config.pairId.isEmpty, let oldToken = loadMacToken(), !config.relayURL.isEmpty {
-            fireAndForgetRevoke(relayURL: config.relayURL, token: oldToken)
-        }
-        disconnectWebSocket()
-
+        // Keep the current pairing working until the replacement is safely in Keychain.
+        let requestID = UUID()
+        pairingRequest = requestID
         let kp = CapsuleRemoteKeypair.generate()
         let hostName = macName ?? (Host.current().localizedName ?? "Mac")
-        var req = URLRequest(url: endpoint)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let trimmedSecret = relaySecret.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedSecret.isEmpty {
-            req.setValue(trimmedSecret, forHTTPHeaderField: "X-Relay-Secret")
-        }
         let body: [String: String] = ["mac_pub": kp.publicKeyBase64URL, "mac_name": hostName]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
@@ -218,6 +364,15 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
             let strongSelf = self
             DispatchQueue.main.async {
                 guard let self = strongSelf else { return }
+                guard self.pairingRequest == requestID else {
+                    if let data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let token = json["mac_token"] as? String, !token.isEmpty {
+                        self.fireAndForgetRevoke(relayURL: cleanURL, token: token)
+                    }
+                    completion(.failure(URLError(.cancelled)))
+                    return
+                }
+                self.pairingRequest = nil
                 if let error {
                     self.lastError = error.localizedDescription
                     self.notifyState()
@@ -228,9 +383,9 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
                       (200...299).contains(http.statusCode),
                       let data,
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let pairId = json["pair_id"] as? String,
-                      let pairCode = json["pair_code"] as? String,
-                      let macToken = json["mac_token"] as? String,
+                      let pairId = json["pair_id"] as? String, !pairId.isEmpty,
+                      let pairCode = json["pair_code"] as? String, !pairCode.isEmpty,
+                      let macToken = json["mac_token"] as? String, !macToken.isEmpty,
                       let expUnix = json["expires_at"] as? Double else {
                     let msg = self.extractServerError(data: data, response: response)
                     let err = NSError(domain: "CapsuleRemote", code: 2, userInfo: [NSLocalizedDescriptionKey: msg])
@@ -240,19 +395,34 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
                     return
                 }
 
-                self.savePrivateKey(kp.privateKeyRaw)
-                self.saveMacToken(macToken)
+                let oldURL = self.config.relayURL
+                let oldToken = self.loadMacToken()
+                let oldPairId = self.config.pairId
+                guard self.saveCredentials(Credentials(privateKey: kp.privateKeyRaw, token: macToken), for: pairId) else {
+                    self.fireAndForgetRevoke(relayURL: cleanURL, token: macToken)
+                    let message = L("鑰匙圈無法儲存配對憑證。請檢查存取權後再試。", "钥匙串无法保存配对凭据。请检查访问权限后重试。", "Unable to save pairing credentials in Keychain. Check access and try again.")
+                    self.lastError = message
+                    self.notifyState()
+                    completion(.failure(NSError(domain: "CapsuleRemote", code: 3, userInfo: [NSLocalizedDescriptionKey: message])))
+                    return
+                }
+                self.disconnectWebSocket()
+                self.sequences?.clear()
+                self.sequences = CapsuleRemoteSequence(defaults: self.ephemeral ? nil : self.defaults, configKey: self.configKey, pairId: pairId, newPair: true)
                 self.config.enabled = true
                 self.config.relayURL = cleanURL
-                self.config.relaySecret = trimmedSecret
                 self.config.pairId = pairId
                 self.config.macPublicKey = kp.publicKeyBase64URL
                 self.config.phonePublicKey = ""
                 self.config.phoneName = ""
                 self.symmetricKey = nil
-                self.outboundSeq = 1
-                self.lastInboundSeq = 0
                 self.saveConfig()
+                if !oldPairId.isEmpty, oldPairId != pairId {
+                    self.deleteCredentials(for: oldPairId)
+                    if let oldToken, !oldURL.isEmpty {
+                        self.fireAndForgetRevoke(relayURL: oldURL, token: oldToken)
+                    }
+                }
 
                 let codeObj = CapsuleRemotePairCode(
                     pairId: pairId,
@@ -271,6 +441,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
     }
 
     func revokePairing(completion: (@Sendable () -> Void)? = nil) {
+        pairingRequest = nil
         let oldURL = config.relayURL
         let oldToken = loadMacToken()
         disconnectWebSocket()
@@ -294,6 +465,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
     // MARK: - Encrypted Outbound Events
 
     func pushSnapshot(cards: [TaskCard], macLocked: Bool) {
+        lastMacLocked = macLocked
         let dtos = cards.map { RemoteTaskDTO(event: $0.event) }
         let msg = RemoteOutboundMessage(
             kind: "hello",
@@ -328,6 +500,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
     }
 
     func pushLockState(locked: Bool) {
+        lastMacLocked = locked
         let msg = RemoteOutboundMessage(kind: "lockState", macLocked: locked, allowLockedReplies: config.allowLockedReplies)
         sendEncrypted(msg, expires: nil)
     }
@@ -336,8 +509,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         guard config.enabled, config.isPaired, let key = symmetricKey, let ws = wsTask else { return }
         do {
             let payload = try JSONEncoder().encode(msg)
-            let seq = outboundSeq
-            outboundSeq += 1
+            guard let seq = sequences?.next() else { return }
             let envelopeData = try CapsuleRemoteCrypto.encryptEnvelope(
                 key: key,
                 pairId: config.pairId,
@@ -360,7 +532,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         guard config.enabled, !isShuttingDown,
               !config.relayURL.isEmpty,
               let token = loadMacToken(),
-              let wsURL = makeWebSocketURL(relayURL: config.relayURL, token: token) else {
+              let wsURL = makeWebSocketURL(relayURL: config.relayURL) else {
             setState(config.enabled ? .unconfigured : .disabled)
             return
         }
@@ -371,7 +543,9 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
             setState(.waitingForPair)
         }
 
-        let task = session.webSocketTask(with: wsURL)
+        var request = URLRequest(url: wsURL)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        let task = session.webSocketTask(with: request)
         wsTask = task
         task.resume()
         startPingTimer()
@@ -466,7 +640,8 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         case "pong":
             return
         case "paired":
-            if let phonePub = json["phone_pub"] as? String, !phonePub.isEmpty {
+            if config.hasPendingPair, json["pair_id"] as? String == config.pairId,
+               let phonePub = json["phone_pub"] as? String, Base64URL.decode(phonePub)?.count == 32 {
                 config.phonePublicKey = phonePub
                 config.phoneName = (json["phone_name"] as? String) ?? "Android"
                 currentPairCode = nil
@@ -476,7 +651,8 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
                 setState(.pairedOffline)
             }
         case "presence":
-            if let phonePub = json["phonePub"] as? String, !phonePub.isEmpty, config.phonePublicKey.isEmpty {
+            if config.hasPendingPair, let phonePub = json["phonePub"] as? String,
+               Base64URL.decode(phonePub)?.count == 32 {
                 config.phonePublicKey = phonePub
                 config.phoneName = (json["phoneName"] as? String) ?? "Android"
                 currentPairCode = nil
@@ -485,7 +661,10 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
             }
             let peerOnline = (json["peerOnline"] as? Bool) ?? false
             lastError = nil
-            if config.isPaired {
+            if config.isPaired && symmetricKey == nil {
+                lastError = L("無法建立加密連線，請重新配對。", "无法建立加密连接，请重新配对。", "Could not establish encryption. Please pair again.")
+                setState(.pairedOffline)
+            } else if config.isPaired {
                 setState(peerOnline ? .connected : .pairedOffline)
                 if peerOnline {
                     onRemoteAction?(.sync)
@@ -507,8 +686,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
             guard let key = symmetricKey, config.isPaired else { return }
             do {
                 let decrypted = try CapsuleRemoteCrypto.decryptEnvelope(key: key, pairId: config.pairId, envelopeData: data)
-                guard decrypted.from == "phone", decrypted.seq > lastInboundSeq else { return }
-                lastInboundSeq = decrypted.seq
+                guard decrypted.from == "phone", sequences?.accept(decrypted.seq) == true else { return }
                 let inbound = try JSONDecoder().decode(RemoteInboundMessage.self, from: decrypted.payload)
                 switch inbound.kind {
                 case "sync":
@@ -580,25 +758,12 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         defaults.set(data, forKey: configKey)
     }
 
-    private func normalizeRelayURL(_ raw: String) -> String {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        while s.hasSuffix("/") { s.removeLast() }
-        if !s.isEmpty && !s.hasPrefix("http://") && !s.hasPrefix("https://") {
-            s = "https://" + s
-        }
-        return s
-    }
-
-    private func makeWebSocketURL(relayURL: String, token: String) -> URL? {
-        var wsBase = relayURL
-        if wsBase.hasPrefix("https://") {
-            wsBase = "wss://" + wsBase.dropFirst("https://".count)
-        } else if wsBase.hasPrefix("http://") {
-            wsBase = "ws://" + wsBase.dropFirst("http://".count)
-        }
-        var comps = URLComponents(string: wsBase + "/v1/ws")
-        comps?.queryItems = [URLQueryItem(name: "token", value: token)]
-        return comps?.url
+    private func makeWebSocketURL(relayURL: String) -> URL? {
+        guard let base = CapsuleRelayAdmin.normalize(relayURL, loopback: ephemeral || AppVariant.isDevelopment),
+              var components = URLComponents(string: base + "/v1/ws"),
+              let scheme = components.scheme, ["https", "http"].contains(scheme) else { return nil }
+        components.scheme = scheme == "https" ? "wss" : "ws"
+        return components.url
     }
 
     private func extractServerError(data: Data?, response: URLResponse?) -> String {
@@ -613,7 +778,8 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
     }
 
     private func fireAndForgetRevoke(relayURL: String, token: String, completion: (@Sendable () -> Void)? = nil) {
-        guard let url = URL(string: relayURL + "/v1/pair/revoke") else {
+        guard let base = CapsuleRelayAdmin.normalize(relayURL, loopback: ephemeral || AppVariant.isDevelopment),
+              let url = URL(string: base + "/v1/pair/revoke") else {
             completion?()
             return
         }
@@ -625,33 +791,44 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         }.resume()
     }
 
-    // Keychain storage for private key & device token
-    private func savePrivateKey(_ data: Data) {
-        if ephemeral { ephemeralPrivateKey = data; return }
-        writeKeychain(account: "mac-x25519-priv", data: data)
+    // One Keychain item per pair. If a replacement cannot be saved, the previous
+    // key/token are still usable. Older installations used two separate accounts.
+    private func saveCredentials(_ credentials: Credentials, for pairId: String) -> Bool {
+        if ephemeral { ephemeralCredentials = credentials; return true }
+        guard let data = try? JSONEncoder().encode(credentials) else { return false }
+        return writeKeychain(account: "pair-" + pairId, data: data)
     }
-    private func loadPrivateKey() -> Data? {
-        if ephemeral { return ephemeralPrivateKey }
-        return readKeychain(account: "mac-x25519-priv")
+
+    private func loadCredentials() -> Credentials? {
+        guard !config.pairId.isEmpty else { return nil }
+        if ephemeral { return ephemeralCredentials }
+        if let data = readKeychain(account: "pair-" + config.pairId) {
+            return try? JSONDecoder().decode(Credentials.self, from: data)
+        }
+        guard let privateKey = readKeychain(account: "mac-x25519-priv"),
+              let data = readKeychain(account: "mac-relay-token"),
+              let token = String(data: data, encoding: .utf8) else { return nil }
+        return Credentials(privateKey: privateKey, token: token)
     }
-    private func saveMacToken(_ token: String) {
-        if ephemeral { ephemeralMacToken = token; return }
-        writeKeychain(account: "mac-relay-token", data: Data(token.utf8))
-    }
-    private func loadMacToken() -> String? {
-        if ephemeral { return ephemeralMacToken }
-        guard let d = readKeychain(account: "mac-relay-token") else { return nil }
-        return String(data: d, encoding: .utf8)
-    }
+
+    private func loadPrivateKey() -> Data? { loadCredentials()?.privateKey }
+    private func loadMacToken() -> String? { loadCredentials()?.token }
+
     private func clearSecrets() {
-        ephemeralPrivateKey = nil
-        ephemeralMacToken = nil
-        guard !ephemeral else { return }
+        sequences?.clear()
+        sequences = nil
+        ephemeralCredentials = nil
+        deleteCredentials(for: config.pairId)
+    }
+
+    private func deleteCredentials(for pairId: String) {
+        guard !ephemeral, !pairId.isEmpty else { return }
+        deleteKeychain(account: "pair-" + pairId)
         deleteKeychain(account: "mac-x25519-priv")
         deleteKeychain(account: "mac-relay-token")
     }
 
-    private func writeKeychain(account: String, data: Data) {
+    private func writeKeychain(account: String, data: Data) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -666,8 +843,9 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
             var insert = query
             insert[kSecValueData as String] = data
             insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            SecItemAdd(insert as CFDictionary, nil)
+            return SecItemAdd(insert as CFDictionary, nil) == errSecSuccess
         }
+        return status == errSecSuccess
     }
 
     private func readKeychain(account: String) -> Data? {

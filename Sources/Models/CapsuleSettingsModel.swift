@@ -84,7 +84,7 @@ final class CapsuleSettingsModel: ObservableObject {
     // 手機遠程同步狀態（由 CapsuleRemoteBridge 透過 CapsuleController 填入）
     @Published var remoteEnabled = false
     @Published var remoteRelayURL = ""
-    @Published var remoteRelaySecret = ""
+    @Published var remoteAdminURL = ""
     @Published var remoteStatus: RemoteStatus = .disabled
     @Published var remotePeerName = ""
     @Published var remotePairCode: String? = nil
@@ -124,5 +124,6 @@ final class CapsuleSettingsModel: ObservableObject {
     var setRemoteAllowLockedReplies: (Bool) -> Void = { _ in }
     var setRemoteAllowCommands: (Bool) -> Void = { _ in }
     var startRemotePairing: (String, String) -> Void = { _, _ in }
+    var saveRemoteWebPassword: @MainActor (String, String, String, String, @escaping @MainActor @Sendable (String?) -> Void) -> Void = { _, _, _, _, _ in }
     var revokeRemotePairing: () -> Void = {}
 }

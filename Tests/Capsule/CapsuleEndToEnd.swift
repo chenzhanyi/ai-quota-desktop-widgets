@@ -526,6 +526,42 @@ private final class Child {
         check(names.isSubset(of: [base, base + "-wal", base + "-shm"]) && names.contains(base),
               "Antigravity 只分析私有暫存副本，原資料夾未新增檔案")
 
+        do {
+            let cliDir = root.appendingPathComponent(".gemini/antigravity-cli/conversations")
+            try! fm.createDirectory(at:cliDir,withIntermediateDirectories:true)
+            let cli = cliDir.appendingPathComponent("agy-session.db")
+            var handle: OpaquePointer?
+            precondition(sqlite3_open(cli.path,&handle) == SQLITE_OK)
+            func agy(_ sql: String) -> [IslandEvent] {
+                precondition(sqlite3_exec(handle,sql,nil,nil,nil) == SQLITE_OK)
+                return shown(reader.poll(changedPaths:[cli.path+"-wal"]) + reader.poll(changedPaths:[]))
+            }
+            let input = agy("""
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE trajectory_meta(cascade_id TEXT, trajectory_id TEXT);
+                INSERT INTO trajectory_meta VALUES('agy-session','t');
+                CREATE TABLE parent_references(idx INTEGER PRIMARY KEY);
+                CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, has_subtrajectory INTEGER, error_details BLOB);
+                INSERT INTO steps VALUES(0,14,3,0,NULL);
+                """)
+            check(input.isEmpty && agy("INSERT INTO steps VALUES(1,15,3,1,NULL)").isEmpty &&
+                  agy("INSERT INTO steps VALUES(2,15,3,0,X'01')").isEmpty, "Antigravity CLI 輸入、子任務與錯誤不提示完成")
+            let reply = agy("INSERT INTO steps VALUES(3,15,3,0,NULL)")
+            check(reply.map(\.kind) == [.done] && reply.first?.provider == .antigravity &&
+                  agy("INSERT INTO steps VALUES(4,15,3,0,NULL)").isEmpty, "Antigravity CLI 每次使用者輸入僅提醒一次")
+            check(agy("INSERT INTO steps VALUES(5,14,3,0,NULL),(6,15,3,0,NULL)").map(\.kind) == [.done] &&
+                  agy("INSERT INTO parent_references VALUES(0); INSERT INTO steps VALUES(7,14,3,0,NULL),(8,15,3,0,NULL)").isEmpty,
+                  "Antigravity CLI 新回合可再次提醒，分支對話不提醒")
+            let lastTurn = "DELETE FROM parent_references; INSERT INTO steps VALUES(9,14,3,0,NULL),(10,15,3,0,NULL)"
+            precondition(sqlite3_exec(handle,lastTurn,nil,nil,nil) == SQLITE_OK)
+            var persist: Int32 = 0 // Match agy, which removes its WAL on close.
+            precondition(sqlite3_file_control(handle,"main",SQLITE_FCNTL_PERSIST_WAL,&persist) == SQLITE_OK)
+            precondition(sqlite3_close(handle) == SQLITE_OK)
+            check(!fm.fileExists(atPath:cli.path+"-wal") && reader.poll().isEmpty &&
+                  shown(reader.poll(changedPaths:[])).map(\.kind) == [.done] && reader.poll().isEmpty,
+                  "Antigravity CLI 結束後無 WAL 的資料庫仍可唯讀確認最後回合")
+        }
+
         // Codex may copy the parent's metadata and earlier turns into a child rollout.
         do {
             func rollout(_ fields: Packet, thread: UUID = UUID()) -> URL {

@@ -1,346 +1,289 @@
 package com.aiquota.remote
 
 import android.Manifest
-import android.net.Uri
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.zxing.client.android.Intents
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 
 class MainActivity : ComponentActivity() {
+    private var incoming by mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val store = PairStore(this)
-        store.load()?.let { saved ->
+        enableEdgeToEdge()
+        PairStore(this).load()?.let { saved ->
             RemoteStateBus.update { it.copy(profile = saved, lastRelayUrl = saved.relayUrl) }
-            if (!RemoteStateBus.state.value.socketConnected) {
-                RelayForegroundService.start(this)
+            if (!RemoteStateBus.state.value.socketConnected) RelayForegroundService.start(this)
+        }
+        if (savedInstanceState == null) incoming = intent
+        setContent {
+            RemoteTheme {
+                val state by RemoteStateBus.state.collectAsStateWithLifecycle()
+                val pair = state.profile
+                val initialTab = rememberSaveable { if (pair == null) Tab.Settings else Tab.Chats }
+                key(pair?.pairId) {
+                    if (pair == null) PairingScreen(state, incoming) { incoming = null }
+                    else {
+                        RequestNotifications()
+                        RemoteHome(state, initial = initialTab, incoming = incoming, consume = { incoming = null })
+                    }
+                }
             }
         }
+    }
 
-        val initialUri = intent?.data
-        setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    background = Ink.Bg,
-                    surface = Ink.Surface,
-                    primary = Ink.Violet,
-                    onSurface = Ink.Text,
-                    onBackground = Ink.Text,
-                ),
-            ) {
-                AIQuotaRemoteApp(initialUri = initialUri)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        incoming = intent
+    }
+}
+
+@Composable
+private fun PairingScreen(state: RemoteUiState, incoming: Intent?, consume: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var server by rememberSaveable { mutableStateOf(state.lastRelayUrl) }
+    var code by remember { mutableStateOf("") }
+    var phone by rememberSaveable { mutableStateOf("${Build.BRAND} ${Build.MODEL}".trim()) }
+    var scanned by remember { mutableStateOf<PairInvite?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(state.authError) }
+    fun readLink(link: String) {
+        val invite = Pairing.invite(link)
+        if (invite == null) {
+            error = "無法辨識配對連結，請掃描 Mac 上的配對 QR Code。"
+            return
+        }
+        server = invite.relay
+        code = invite.code
+        scanned = invite
+        error = null
+    }
+    var cameraDenied by rememberSaveable { mutableStateOf(false) }
+    val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
+        cameraDenied = result.originalIntent?.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false) == true
+        result.contents?.let { readLink(it) }
+    }
+    if (cameraDenied) AlertDialog(
+        onDismissRequest = { cameraDenied = false },
+        title = { Text("掃碼需要相機權限") },
+        text = { Text("在「權限」中允許使用相機，或返回手動輸入配對碼。") },
+        confirmButton = { TextButton(onClick = {
+            cameraDenied = false
+            context.openAppSettings(context.permissionPage())
+        }) { Text("前往設定") } },
+        dismissButton = { TextButton(onClick = { cameraDenied = false }) { Text("返回") } },
+    )
+    LaunchedEffect(incoming) {
+        incoming?.dataString?.let { readLink(it) }
+        consume()
+    }
+    PairingCard(
+        relayUrl = server, pairCode = code, phoneName = phone, error = error, busy = busy,
+        onRelayUrlChange = { raw ->
+            if (raw.contains("/app?") || raw.startsWith("aiquota://")) readLink(raw.trim())
+            else { server = raw; scanned = null; error = null }
+        },
+        onPairCodeChange = { code = it.take(12).uppercase(); scanned = null; error = null },
+        onPhoneNameChange = { phone = it.take(64) },
+        onScanQr = {
+            scan.launch(ScanOptions().apply {
+                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false)
+                setPrompt("掃描 Mac 上的配對 QR Code")
+                setBeepEnabled(false)
+                setOrientationLocked(false)
+            })
+        },
+        onPair = {
+            val relay = Pairing.server(server)
+            val normalized = Pairing.code(code)
+            when {
+                relay == null -> error = "請輸入完整的中繼伺服器網址。"
+                normalized == null -> error = "請核對 Mac 上的 8 碼配對碼。"
+                !busy -> scope.launch {
+                    busy = true
+                    error = null
+                    try {
+                        val profile = Pairing.claim(scanned ?: PairInvite(relay, normalized), phone)
+                        PairStore(context).save(profile)
+                        RemoteStateBus.update { RemoteUiState(profile = profile, lastRelayUrl = relay) }
+                        RelayForegroundService.start(context)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = when (e) {
+                            is PairError -> e.message
+                            is IOException -> "無法連上中繼，請確認網路與伺服器網址。"
+                            else -> "無法完成配對，請在 Mac 產生新碼再試。"
+                        }
+                    } finally { busy = false }
+                }
             }
+        },
+    )
+}
+
+@Composable
+private fun RequestNotifications() {
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var asked by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 && !asked) {
+            asked = true
+            notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }
 
-private enum class Tab(val label: String) { Tasks("提醒"), Chats("對話"), Settings("設定") }
+internal enum class Tab(val label: String) { Chats("對話"), Tasks("提醒"), Settings("設定") }
 
 @Composable
-private fun AIQuotaRemoteApp(initialUri: Uri?) {
+internal fun RemoteHome(state: RemoteUiState, initial: Tab = Tab.Chats, incoming: Intent? = null,
+                        consume: () -> Unit = {}) {
     val context = LocalContext.current
-    val uiState by RemoteStateBus.state.collectAsState()
-    val scope = rememberCoroutineScope()
-
-    var relayUrl by remember { mutableStateOf(initialUri?.let { "${it.scheme}://${it.host}${if (it.port > 0) ":${it.port}" else ""}" } ?: "") }
-    var pairCode by remember { mutableStateOf(initialUri?.getQueryParameter("code") ?: "") }
-    var phoneName by remember { mutableStateOf("${Build.BRAND} ${Build.MODEL}".trim()) }
-    var pairingBusy by remember { mutableStateOf(false) }
-    var pairError by remember { mutableStateOf<String?>(null) }
-    var tabName by rememberSaveable { mutableStateOf(Tab.Tasks.name) }
+    var tab by rememberSaveable { mutableStateOf(initial) }
     var openKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val tab = Tab.valueOf(tabName)
-
-    // Return to Server Info screen cleanly whenever auth/login fails, preserving last server URL
-    LaunchedEffect(uiState.authError, uiState.lastRelayUrl) {
-        if (uiState.profile == null) {
-            if (relayUrl.isBlank() && uiState.lastRelayUrl.isNotBlank()) {
-                relayUrl = uiState.lastRelayUrl
-            }
-            if (!uiState.authError.isNullOrBlank()) {
-                pairError = uiState.authError
-            }
+    val holder = rememberSaveableStateHolder()
+    LaunchedEffect(incoming) {
+        val request = incoming?.getStringExtra(LiveIslandNotifier.ACTIVE_REQUEST)
+        if (request != null) {
+            openKey = state.chats.entries.firstOrNull { it.value.sendReqId == request }?.key
+            tab = Tab.Chats
+        } else if (incoming?.hasExtra("task_id") == true) {
+            openKey = null
+            tab = Tab.Tasks
         }
+        consume()
     }
+    val pending = state.tasks.count { it.kind != "done" }
+    val reconnect = { RemoteStateBus.onReconnect?.invoke() ?: RelayForegroundService.start(context) }
 
-    val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val raw = result.contents ?: return@rememberLauncherForActivityResult
-        runCatching {
-            val u = Uri.parse(raw)
-            val base = "${u.scheme}://${u.host}${if (u.port > 0) ":${u.port}" else ""}"
-            if (base.startsWith("http")) relayUrl = base
-            u.getQueryParameter("code")?.let { pairCode = it }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33) {
-            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
-    // Chat overlay (slides over the tabs). Keep the last session around so the exit animation has content.
-    val openSession: RemoteSessionInfo? = openKey?.let { k ->
-        uiState.sessions.firstOrNull { RemoteChat.key(it.provider, it.id) == k }
-            ?: k.indexOf('/').takeIf { it > 0 }?.let { idx -> RemoteSessionInfo(provider = k.substring(0, idx), id = k.substring(idx + 1)) }
-    }
-    var shownSession by remember { mutableStateOf<RemoteSessionInfo?>(null) }
-    SideEffect { if (openSession != null) shownSession = openSession }
-
-    Box(Modifier.fillMaxSize().background(Ink.Bg)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp)) {
-                ConnectionPill(uiState)
-                if (uiState.profile != null && !uiState.socketConnected && uiState.statusNote.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Ink.RedDeep.copy(alpha = 0.16f))
-                            .border(1.dp, Ink.Red.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("連線失敗：${uiState.statusNote}", color = Ink.Amber, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { RemoteStateBus.onDisconnectAndUnpair?.invoke() }) {
-                            Text("返回填寫伺服器", color = Ink.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-            }
-
-            if (uiState.profile == null) {
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp)
-                        .navigationBarsPadding(),
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
-                ) {
-                    PairingCard(
-                        relayUrl = relayUrl,
-                        onRelayUrlChange = { relayUrl = it },
-                        pairCode = pairCode,
-                        onPairCodeChange = { pairCode = it },
-                        phoneName = phoneName,
-                        onPhoneNameChange = { phoneName = it },
-                        busy = pairingBusy,
-                        error = pairError,
-                        onScanQr = {
-                            val opts = ScanOptions().apply {
-                                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                setPrompt("掃描 Mac 偏好設定中的配對 QR Code")
-                                setBeepEnabled(false)
-                            }
-                            qrLauncher.launch(opts)
-                        },
-                        onPair = {
-                            scope.launch {
-                                pairingBusy = true
-                                pairError = null
-                                val res = claimPairing(relayUrl, pairCode, phoneName)
-                                pairingBusy = false
-                                res.onSuccess { prof ->
-                                    PairStore(context).save(prof)
-                                    RemoteStateBus.update { it.copy(profile = prof) }
-                                    RelayForegroundService.start(context)
-                                }.onFailure { err ->
-                                    pairError = err.message ?: "配對失敗"
-                                }
-                            }
-                        },
-                    )
-                    OemIslandSetupCard()
-                    Spacer(Modifier.height(12.dp))
+    Box(Modifier.fillMaxSize().background(Ink.Bg).safeDrawingPadding().padding(top = state.capsuleInsetDp.dp), contentAlignment = Alignment.TopCenter) {
+        AnimatedContent(targetState = openKey, modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(), transitionSpec = {
+            if (targetState == null) fadeIn(tween(150)) togetherWith slideOutHorizontally(tween(220)) { it }
+            else slideInHorizontally(tween(230)) { it } togetherWith fadeOut(tween(150))
+        }, label = "chat") { current ->
+            if (current != null) {
+                val session = state.sessions.firstOrNull { RemoteChat.key(it.provider, it.id) == current }
+                    ?: RemoteSessionInfo(current.substringBefore('/'), current.substringAfter('/'))
+                holder.SaveableStateProvider("thread:$current") {
+                    ChatScreen(session, state, onBack = { openKey = null })
                 }
             } else {
-                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
-                    Crossfade(targetState = tab, animationSpec = tween(180), label = "tabs") { t ->
-                        when (t) {
-                            Tab.Tasks -> TasksScreen(uiState)
-                            Tab.Chats -> SessionsScreen(uiState, onOpen = { s -> openKey = RemoteChat.key(s.provider, s.id) })
-                            Tab.Settings -> SettingsScreen(uiState)
-                        }
-                    }
-                }
-                NavigationBar(containerColor = Ink.Surface, contentColor = Ink.Text) {
-                    Tab.values().forEach { t ->
-                        val pending = if (t == Tab.Tasks) uiState.tasks.count { it.kind != "done" } else 0
-                        NavigationBarItem(
-                            selected = tab == t,
-                            onClick = { tabName = t.name },
-                            icon = {
-                                BadgedBox(badge = {
-                                    if (pending > 0) Badge(containerColor = Ink.Amber, contentColor = Color.Black) { Text("$pending") }
-                                }) {
-                                    Icon(
-                                        when (t) {
-                                            Tab.Tasks -> Icons.Default.Notifications
-                                            Tab.Chats -> Icons.Default.Forum
-                                            Tab.Settings -> Icons.Default.Settings
-                                        },
-                                        contentDescription = t.label,
-                                    )
-                                }
-                            },
-                            label = { Text(t.label, fontSize = 11.sp) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Ink.Text,
-                                selectedTextColor = Ink.Text,
-                                indicatorColor = Ink.SurfaceHi,
-                                unselectedIconColor = Ink.TextFaint,
-                                unselectedTextColor = Ink.TextFaint,
-                            ),
-                        )
-                    }
+                holder.SaveableStateProvider("home") {
+                    HomeTabs(state, pending, tab, onTab = { tab = it }, reconnect = reconnect,
+                        onOpen = { openKey = RemoteChat.key(it.provider, it.id) })
                 }
             }
-        }
-
-        AnimatedVisibility(
-            visible = openSession != null && uiState.profile != null,
-            enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(200)),
-            exit = slideOutHorizontally(tween(220)) { it } + fadeOut(tween(160)),
-        ) {
-            shownSession?.let { s -> ChatScreen(session = s, state = uiState, onBack = { openKey = null }) }
         }
     }
 }
 
 @Composable
-private fun ConnectionPill(uiState: RemoteUiState) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xFF0F0F15))
-            .border(1.dp, Ink.StrokeStrong, RoundedCornerShape(999.dp))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val dotColor = when {
-            uiState.profile == null -> Ink.TextFaint
-            uiState.macOnline -> Ink.Green
-            else -> Ink.Amber
+private fun HomeTabs(
+    state: RemoteUiState, pending: Int, tab: Tab, onTab: (Tab) -> Unit,
+    reconnect: () -> Unit, onOpen: (RemoteSessionInfo) -> Unit,
+) {
+    val holder = rememberSaveableStateHolder()
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, top = 8.dp, end = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(tab.label, color = Ink.Text, fontSize = 30.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f))
+            val status = when {
+                !state.socketConnected -> "連線中"
+                !state.macOnline -> "Mac 離線"
+                state.macLocked -> "Mac 已鎖定"
+                else -> state.profile?.macName?.ifBlank { null } ?: "Mac 在線"
+            }
+            Row(Modifier.widthIn(max = 176.dp).heightIn(min = 48.dp).clip(CircleShape)
+                .clickable { onTab(Tab.Settings) }.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(if (state.macOnline) Ink.Green else Ink.Amber, CircleShape))
+                Spacer(Modifier.width(7.dp))
+                Text(status, color = Ink.TextDim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
+            }
+            if (tab == Tab.Chats) {
+                IconButton(onClick = { RemoteChat.requestSessions() }, enabled = state.macOnline && !state.sessionsLoading) {
+                    if (state.sessionsLoading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Outlined.Refresh, "重新整理", tint = if (state.macOnline) Ink.Text else Ink.TextFaint)
+                }
+            }
         }
-        Box(Modifier.size(9.dp).clip(CircleShape).background(dotColor))
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text("AI 額度 · 遠程膠囊", color = Ink.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                when {
-                    uiState.profile == null -> "尚未配對 Mac"
-                    uiState.macOnline -> "已端對端加密連線 · ${uiState.profile?.macName}"
-                    else -> "等待 ${uiState.profile?.macName} 上線…"
-                },
-                color = Ink.TextDim,
-                fontSize = 11.5.sp,
-            )
+        if (!state.socketConnected && state.statusNote.isNotBlank()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
+                .background(Ink.Amber.copy(alpha = .09f), RoundedCornerShape(14.dp)).padding(start = 14.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("中繼連線中斷，正在重試", color = Ink.Amber, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = reconnect) { Text("立即重連") }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
+            holder.SaveableStateProvider(tab.name) {
+                when (tab) {
+                    Tab.Tasks -> TasksScreen(state, onChats = { onTab(Tab.Chats) })
+                    Tab.Chats -> SessionsScreen(state, onOpen = onOpen)
+                    Tab.Settings -> SettingsScreen(state, onReconnect = reconnect)
+                }
+            }
+        }
+        HorizontalDivider(color = Ink.Stroke)
+        NavigationBar(containerColor = Ink.Surface, windowInsets = WindowInsets(0,0,0,0), tonalElevation = 0.dp) {
+            Tab.entries.forEach { item ->
+                val selected = tab == item
+                val icon = when (item) {
+                    Tab.Tasks -> Icons.Outlined.Notifications
+                    Tab.Chats -> Icons.Outlined.Forum
+                    Tab.Settings -> Icons.Outlined.Settings
+                }
+                NavigationBarItem(selected = selected, onClick = { onTab(item) },
+                    icon = {
+                        BadgedBox(badge = { if (item == Tab.Tasks && pending > 0) Badge { Text("$pending") } }) {
+                            Icon(icon, contentDescription = null)
+                        }
+                    },
+                    label = { Text(item.label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Ink.Accent, selectedTextColor = Ink.Accent,
+                        indicatorColor = Ink.AccentSoft, unselectedIconColor = Ink.TextDim, unselectedTextColor = Ink.TextDim,
+                    ))
+            }
         }
     }
 }
-
-private suspend fun claimPairing(rawUrl: String, rawCode: String, rawPhoneName: String): Result<PairedProfile> =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanUrl = rawUrl.trim().trimEnd('/').let {
-                if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it"
-            }
-            val kp = RemoteCrypto.generateKeypair()
-            val bodyJson = """{"pair_code":"${rawCode.trim().uppercase()}","phone_pub":"${kp.publicKeyBase64Url}","phone_name":"${rawPhoneName.replace("\"", "")}"}"""
-            val req = Request.Builder()
-                .url("$cleanUrl/v1/pair/claim")
-                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            val resp = OkHttpClient().newCall(req).execute()
-            val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("伺服器回應 ${resp.code}: $text")
-            }
-            val obj = Json { ignoreUnknownKeys = true }.decodeFromString<JsonObject>(text)
-            PairedProfile(
-                relayUrl = cleanUrl,
-                pairId = obj["pair_id"]!!.jsonPrimitive.content,
-                phoneToken = obj["phone_token"]!!.jsonPrimitive.content,
-                phonePrivateKeyB64u = kp.privateKeyBase64Url,
-                macPublicKeyB64u = obj["mac_pub"]!!.jsonPrimitive.content,
-                macName = obj["mac_name"]?.jsonPrimitive?.content ?: "Mac",
-            )
-        }
-    }

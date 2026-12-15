@@ -1,56 +1,83 @@
-# AI 額度 · 遠程任務膠囊（Ubuntu 中繼 ＋ OPPO ColorOS 17 / vivo OriginOS 6 手機端）
+# AI 額度 · 手機遠端膠囊
 
-零第三方雲端、零知識端對端加密（`X25519` + `HKDF-SHA256` + `AES-256-GCM`），讓你的 Mac 任務膠囊無縫延伸到手機上：完成提醒、五平台問卷作答、權限單次拒絕（永遠只拒不放）。
+**尚未發佈，僅供 `feature/remote-capsule` 分支測試。** Mac 透過自建中繼與一台手機配對。Android 可以查看本機對話、接收任務提醒、回答問卷和拒絕單次操作。文字指令預設關閉。
 
----
+## 1. 準備測試版
 
-## 一、在你的 Ubuntu 伺服器部署中繼服務端（5 分鐘）
-
-### 方式 A：Docker Compose + Caddy 自動 HTTPS（推薦，需有網域）
+**Mac** 需 Apple Silicon、macOS 14+ 和 Command Line Tools。在此分支的專案根目錄執行以下指令。
 
 ```bash
-# 1. 上傳或 clone 本倉庫到 Ubuntu 伺服器，進入中繼目錄
-cd Remote/server
-
-# 2. 修改 Caddyfile 裡的網域為你的真實網域（DNS A 記錄指向伺服器 IP）
-sed -i 's/relay.example.com/你的網域.com/' Caddyfile
-
-# 3. 啟動中繼與自動 HTTPS
-docker compose up -d
-
-# 4. 驗證健康檢查
-curl https://你的網域.com/healthz
+AIQUOTA_VARIANT=dev bash build.sh
+open "build/AI 額度 Dev.app"
 ```
 
-### 方式 B：純 Ubuntu 22.04 / 24.04 裸機安裝（`systemd`，零 npm 依賴）
+「AI 額度 Dev」與正式版可同時開啟，設定、配對憑證和任務膠囊通道各自獨立。Dev 不支援 `--install`，接入助手僅供預覽。正式版收到的 Hook / MCP 事件不會自動轉給 Dev。**Dev 仍會讀取這台 Mac 上的實際對話紀錄**，只與自己信任的手機和中繼配對。
+
+**Android** 需 Android 10+。在專案根目錄使用 JDK 17、Gradle 8.11.1 和 Android SDK 36 建置測試 APK。
 
 ```bash
-cd Remote/server
-sudo bash install-ubuntu.sh
-# 預設監聽 127.0.0.1:8787，在前面掛 Caddy 或 Nginx 反代即可（記得開啟 WebSocket Upgrade）。
+cd Remote/android
+gradle testDebugUnitTest assembleDebug
 ```
 
-> 可選安全鎖：在環境變數設定 `AIQUOTA_RELAY_SECRET="一串長隨機密碼"`，即可防止未授權者向你的伺服器建立新配對。
+安裝 `app/build/outputs/apk/debug/app-debug.apk`。若此分支的 [Android 工作流程](../.github/workflows/build-android.yml) 已成功執行，也可下載對應提交的 `AIQuota-Remote-android-apk` 產物並解壓。
 
----
+## 2. 部署中繼
 
-## 二、Mac 端配對（AI 額度 `v1.7.0+`）
+在 Ubuntu 主機安裝 Docker Compose，將網域指向主機並開放 TCP 80、443。進入 [server](server/)，把 `Caddyfile` 裡的 `relay.example.com` 換成自己的網域。首次部署時產生管理密鑰，升級時沿用原值。
 
-1. 開啟 **「偏好設定 → 任務膠囊 → 手機遠程膠囊（OPPO / vivo）」**。
-2. 開啟 **「啟用自建中繼遠程同步」**，填入你的伺服器網址（例如 `https://relay.yourdomain.com`）。
-3. 點擊 **「產生配對 QR Code」**，畫面上會立刻顯示一次性 8 碼配對碼與 QR Code（有效 2 分鐘）。
+```bash
+if [ ! -e .env ]; then
+  (umask 077 && printf 'AIQUOTA_RELAY_SECRET=%s\n' "$(openssl rand -hex 32)" > .env)
+fi
+docker compose up -d --build
+curl -fsS https://relay.example.com/healthz
+```
 
----
+檢查時也要換成自己的網域。若改用 Ubuntu 22.04 / 24.04 的 systemd，可在同一目錄執行 `sudo bash install-ubuntu.sh`，首次安裝會產生 `/etc/aiquota-relay.env`。另設 HTTPS 反向代理至 `127.0.0.1:8787`，保留原始 Host 並支援 WebSocket 升級。
 
-## 三、手機端使用（OPPO ColorOS 17 / vivo OriginOS 6）
+**管理密鑰** 供受信任的 Mac 建立配對碼及設定網頁密碼。可在 Mac 設定頁手動輸入 `AIQUOTA_RELAY_SECRET` 的值，或由目前使用者在 `~/Library/Application Support/AIQuota-Dev/relay-admin.json` 儲存 `{"relayURL":"https://relay.example.com","secret":"管理密鑰的值"}`。檔案權限須為 `0600`，只會用於完全相符的 HTTPS 網址。請勿將密鑰提交到 Git 或填進網頁。
 
-### 方式 1：原生 Android App（支援流體雲／原子島＋頂部挖孔懸浮膠囊）
-- 程式碼位於 `Remote/android/`，推送至 GitHub 後 **GitHub Actions（`Build Android Remote APK`）** 會自動編譯並產出 `AIQuota-Remote-android.apk`，直接下載安裝到你的 OPPO / vivo 手機即可（無須本機裝 Android Studio）。
-- **首次打開建議權限**：
-  1. 允許通知（Android 16/17 自動啟用 `Notification.ProgressStyle` 原生即時更新，直接進入 **OPPO ColorOS 17 流體雲** 與 **vivo OriginOS 6 原子島**）。
-  2. 點頁底「開啟懸浮膠囊」授予懸浮窗，獲得與 Mac 1:1 相同的頂部挖孔黑色膠囊動效。
-  3. 點「允許後台保活」並在系統電池設定允許後台高耗電／自啟動，確保息屏長連線不斷線。
-- 點擊「掃描 Mac 配對 QR Code」掃一下 Mac 畫面，立刻完成端對端加密配對！
+## 3. 配對與驗收
 
-### 方式 2：免安裝手機網頁端（立即可測）
-- 直接用手機瀏覽器打開 Mac 產生的配對連結（`https://你的網域.com/app?code=...`），即可在瀏覽器內使用同樣的 `X25519 + AES-256-GCM` 端對端加密問卷介面。
+1. 在 **AI 額度 Dev → 偏好設定 → 任務膠囊** 開啟「啟用任務膠囊」，再到「手機遠端膠囊」開啟「啟用遠端同步」。
+2. 確認中繼網址，例如 `https://relay.example.com`。已設定本機密鑰的 Mac 可將「管理密鑰」留空。按「產生配對 QR Code」。一次性 8 碼有效 2 分鐘，請勿分享截圖或連結。
+3. 在手機「AI 額度膠囊」按「掃描 QR Code」。也可按「手動輸入配對碼」，貼上完整配對連結，或輸入網址和 8 碼。**核對中繼網址、配對碼和手機名稱，再按「確認配對」**。直接掃碼或貼上完整連結可額外核對配對識別碼與 Mac 公鑰。
+4. 首次配對後直接開啟「設定 → 權限快捷設定」。核對兩端裝置名稱和連線狀態，開啟「系統通知」和「懸浮膠囊」。相機只在掃碼時需要，手動配對可跳過。
+5. 小米手機點「懸浮膠囊」後選「其他權限 → 顯示懸浮窗」。若需要長時間背景收訊，在「背景執行」選「無限制」，點「自啟動」進入應用資訊開啟自啟動。這些設定可能增加耗電。不同系統版本的選單名稱可能不同。
+6. 按「測試提醒」檢查本機顯示。再將手機切回桌面，在已解鎖的 Mac「待處理與示範」按「單題」，點手機膠囊回覆，確認兩端同步移除。
+
+### 網頁登入
+
+1. 在 Mac「手機遠端膠囊 → 網頁訪問密碼」輸入並確認密碼，按「儲存密碼」。至少 12 個字元，最多 256 個 UTF-8 位元組，不能全是空白。設定前網頁保持鎖定，Android App 可獨立使用。
+2. 在支援 Web Crypto 與 X25519 的瀏覽器開啟配對連結，輸入網頁密碼後按「建立加密配對」。也可直接開啟網域並在登入後輸入配對碼。Android App 與網頁版擇一配對。**Mac 成功產生新碼時就會取代舊配對**，即使新裝置尚未確認。
+3. 保持網頁開啟以接收任務提醒、回答問卷及拒絕單次操作。登入有效 12 小時。修改密碼或重啟中繼會讓所有網頁重新登入，原配對保留。在公用裝置離開前，請先解除配對以清除瀏覽器內的配對憑證，再登出。
+
+## 4. 手機的三個分頁
+
+| 分頁 | 常用操作 |
+| --- | --- |
+| 對話 | 查看 Codex、Claude Code、Antigravity 和 DeepSeek Harness 的近期對話。用空格組合標題、專案或平台關鍵字，亦可按平台篩選。開啟後自動同步，頂端可載入更早訊息，右上角可手動重新整理。 |
+| 提醒 | 查看待處理及已完成項目。點問卷通知可快速作答。權限請求只能拒絕本次操作，如需允許請回 Mac 原程式。Mac 收起完成膠囊後，對應提醒也會移除。 |
+| 設定 | 查看連線、鎖屏回覆與可傳送指令的平台，調整通知與背景執行，或解除配對。 |
+
+- **提醒來源** 由 Dev 的任務膠囊決定。要監看本機紀錄，可開啟「監聽所有對話」，部分原生視窗需授予 Dev 輔助使用權限。Mac 睡眠或鎖定時可能收不到新事件。
+- **鎖屏回覆** 預設關閉。Mac 開啟「Mac 鎖屏時允許回覆 MCP / Hook 任務」後，僅符合條件的現有任務可回覆。原生視窗問卷仍須解鎖。
+- **傳送指令** 需在 Mac 另開「允許手機傳送文字指令」。只能接續現有對話，可能修改真實檔案。Codex、Claude Code 和 Antigravity 使用對應的 CLI。新版 agy 與桌面版分開存放對話時，桌面版獨有的對話只能查看。鎖屏回覆開關不限制對話讀取或 CLI 指令。詳見[對話協議與限制](PROTOCOL-chat.md)。
+- **DeepSeek Harness** 使用 Mac 上已登入的桌面程式，無須另外填 API 金鑰。允許「AI 額度 Dev」使用 macOS 輔助使用功能，解鎖 Mac，將同一條 Harness 對話留在前景，並保持輸入框空白。選錯對話、已有草稿或無法辨識介面時會停止傳送。開啟 Harness 或變更權限後，可讓手機重新連線更新狀態。
+- **Grok Bot** 支援任務提醒與可辨識的問卷。原生問卷需先在 Mac 開啟，後續換頁同步到手機。私人聊天和 Bot 對話未匯入對話清單。
+- **通知顯示** 完成和測試通知各自獨立，不會覆蓋待處理通知或搶走問卷的懸浮膠囊。在「設定 → 懸浮膠囊」允許顯示在其他應用程式上層，便能看到 App 自繪的膠囊。點一下開啟對應問題或對話，上滑收起，完成後約 3.5 秒自動收起。
+- **執行中** 從這支手機送出文字指令，收到 Mac 啟動確認後才顯示進度。未開懸浮權限時，Android 16 以上會嘗試使用[系統即時更新](https://developer.android.com/develop/ui/views/notifications/live-update)。顯示位置由手機決定，未串接廠商專有服務。
+- **通知隱私** 任務通知標記為私人，手機鎖定時隱藏懸浮膠囊，解鎖後恢復仍待回覆的問題。通知預覽可能含題目或操作細節，請按需要在系統隱藏鎖屏內容。
+
+## 5. 連線與重新配對
+
+| 狀況 | 處理方式 |
+| --- | --- |
+| 連不上中繼 | App 會自動重連，也可按「立即重連」或「設定 → 重試」。檢查網路、HTTPS 憑證、`/healthz` 和 WebSocket 反向代理。 |
+| 等待 Mac 上線 | 喚醒 Mac，確認 Dev 正在執行且兩個開關都已開啟。離線時只能查看已載入的內容。若在系統強制停止 App，需重新開啟才會恢復收訊。 |
+| 沒收到提醒 | 在「設定」檢查系統通知、背景執行和「查看通知診斷」，再用 Mac 的「單題」示範分辨通知問題和同步問題。 |
+| 送出後未收到確認 | 先在 Mac 核對任務或重新整理對話。手機不會自動重送文字指令，逾時後原指令仍可能執行。 |
+| 配對過期、驗證失敗或換手機 | 核對中繼網址。若舊配對仍在，連線時由手機「設定」或 Mac「手機遠端膠囊」按「解除配對」，再產生新碼。手機解除後會清除本機配對與對話快取。關閉遠端同步只會暫停連線。 |
+
+配對後的內容使用 X25519、HKDF-SHA256 及 AES-256-GCM 加密。中繼仍可見裝置名稱、公鑰、配對及連線資訊，並會短暫緩存密文。請使用自己信任的 HTTPS 中繼。

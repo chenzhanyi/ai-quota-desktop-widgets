@@ -80,7 +80,7 @@ try {
   const phoneKey = deriveSharedKey(phoneKP.privateKeyRaw, b64uDecode(claimed.mac_pub), claimed.pair_id);
 
   // 3. Phone opens WebSocket and receives Swift-encrypted ask + approval events
-  phoneWS = new WebSocket(`ws://127.0.0.1:${port}/v1/ws?token=${encodeURIComponent(claimed.phone_token)}`);
+  phoneWS = new WebSocket(`ws://127.0.0.1:${port}/v1/ws`, { headers: { Authorization: `Bearer ${claimed.phone_token}` } });
   const received = [];
   let seq = 1;
   await new Promise((resolve, reject) => {

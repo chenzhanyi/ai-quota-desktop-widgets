@@ -1,10 +1,11 @@
 import Foundation
+import CZstd
 import SQLite3
 
 // Mac side of the phone chat feature (Remote/PROTOCOL-chat.md):
 //  * RemoteSessionCatalog – lists recent local AI sessions (head-only reads)
 //  * RemoteSessionReader  – parses one transcript into RemoteChatItem[] (LRU cached)
-//  * RemoteSessionRunner  – runs `session.send` through the provider CLI (argv array, no shell)
+//  * RemoteSessionRunner  – runs `session.send` through the CLI or the active Harness window
 //  * RemoteChatService    – glue: turns RemoteChatRequest into reply messages (background queue)
 
 enum RemoteChatLimits {
@@ -14,6 +15,7 @@ enum RemoteChatLimits {
     static let defaultPageItems = 30
     static let maxFileBytes = 80 * 1024 * 1024
     static let headBytes = 256 * 1024
+    static let maxIndexBytes = 16 * 1024 * 1024
     static let defaultSessionsPerProvider = 30
     static let truncationMarker = "…（已截斷）"
     static let maxSendChars = 4000
@@ -32,7 +34,7 @@ enum RemoteChatProvider {
         }
     }
     static func isValidSessionId(_ id: String) -> Bool {
-        guard (1...128).contains(id.utf8.count) else { return false }
+        guard (1...128).contains(id.utf8.count), !id.hasPrefix("-") else { return false }
         return id.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 || $0 == 95 }
     }
 }
@@ -47,14 +49,24 @@ struct RemoteSessionInfo: Sendable, Equatable {
     var cwd: String
     let path: String
     let updatedAt: Int
+    var readOnly = false
 }
 
 // MARK: - Text helpers
 
 enum RemoteChatText {
-    static func truncate(_ s: String, max: Int = RemoteChatLimits.maxItemChars) -> String {
-        guard let idx = s.index(s.startIndex, offsetBy: max, limitedBy: s.endIndex), idx != s.endIndex else { return s }
-        return String(s[s.startIndex..<idx]) + RemoteChatLimits.truncationMarker
+    // A single Swift Character can contain many scalars. Reserve room for JSON escaping
+    // (up to five extra bytes per control character) and retain whole graphemes.
+    static func truncate(_ s: String, max: Int = RemoteChatLimits.maxItemChars, byteLimit: Int = 24_000) -> String {
+        var prefix = s.prefix(max)
+        if prefix.utf8.count > byteLimit {
+            var left = byteLimit
+            prefix = prefix.prefix { ch in
+                left -= ch.utf8.count
+                return left >= 0
+            }
+        }
+        return prefix.endIndex == s.endIndex ? s : String(prefix) + RemoteChatLimits.truncationMarker
     }
 
     static func oneLine(_ s: String, max: Int = 120) -> String {
@@ -71,7 +83,7 @@ enum RemoteChatText {
         }
         out = out.trimmingCharacters(in: .whitespaces)
         if out.count > max { out = String(out.prefix(max)) + "…" }
-        return out
+        return truncate(out, max: max + 1, byteLimit: 512)
     }
 
     /// Removes `<tag>…</tag>` blocks (an unclosed opening tag drops the rest).
@@ -99,7 +111,7 @@ enum RemoteChatText {
 
     /// User text → cleaned text, or nil when it is injected context (system reminders, command wrappers, AGENTS, …).
     static func cleanUser(_ raw: String) -> String? {
-        var s = stripBlocks(raw, tags: ["system-reminder"])
+        var s = stripBlocks(raw, tags: ["system-reminder", "environment_context"])
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.isEmpty { return nil }
         if s.hasPrefix("# AGENTS") || s.hasPrefix("Caveat: The messages below") || s.hasPrefix("[Request interrupted") { return nil }
@@ -203,10 +215,12 @@ final class RemoteSessionReader: @unchecked Sendable {
 
     /// Parsed (and LRU-cached) items of the session file. Safe to call from any queue.
     func items(forPath path: String, provider: String) -> [RemoteChatItem] {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else { return [] }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              attrs[.type] as? FileAttributeType == .typeRegular else { return [] }
+        let inode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
         let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
         let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let key = "\(provider)|\(path)|\(mtime)|\(size)"
+        let key = "\(provider)|\(path)|\(inode)|\(mtime)|\(size)"
         lock.lock()
         if let idx = cache.firstIndex(where: { $0.key == key }) {
             let hit = cache.remove(at: idx)
@@ -215,7 +229,8 @@ final class RemoteSessionReader: @unchecked Sendable {
             return hit.items
         }
         lock.unlock()
-        guard let data = Self.readFile(path: path, size: size) else { return [] }
+        let bytes = provider == "deepseek" ? Self.harnessData(path) : Self.readFile(path: path, size: size)
+        guard let data = bytes else { return [] }
         let parsed = Self.parse(data, provider: provider)
         lock.lock()
         parseCount += 1
@@ -226,29 +241,69 @@ final class RemoteSessionReader: @unchecked Sendable {
         return parsed
     }
 
+    private static func openRegularFile(_ path: String) -> FileHandle? {
+        let fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { close(fd); return nil }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
     /// Reads the whole file, or only its last 80 MB (starting at a line boundary) for huge files.
     static func readFile(path: String, size: Int, maxBytes: Int = RemoteChatLimits.maxFileBytes) -> Data? {
-        if size <= maxBytes {
-            return try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
-        }
-        guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
+        guard let fh = openRegularFile(path), size >= 0, maxBytes > 0 else { return nil }
         defer { try? fh.close() }
         do {
-            try fh.seek(toOffset: UInt64(size - maxBytes))
-            guard let tail = try fh.readToEnd() else { return nil }
-            if let nl = tail.firstIndex(of: 0x0A) {
-                return tail.subdata(in: tail.index(after: nl)..<tail.endIndex)
-            }
-            return tail
+            if size <= maxBytes { return try fh.read(upToCount: size) }
+            // Include the preceding byte so an exactly aligned first row is retained.
+            try fh.seek(toOffset: UInt64(size - maxBytes - 1))
+            guard let tail = try fh.read(upToCount: maxBytes + 1),
+                  let nl = tail.firstIndex(of: 0x0A) else { return nil }
+            return tail.subdata(in: tail.index(after: nl)..<tail.endIndex)
         } catch {
             return nil
         }
     }
 
     static func readHead(path: String, maxBytes: Int = RemoteChatLimits.headBytes) -> Data? {
-        guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
+        guard let fh = openRegularFile(path) else { return nil }
         defer { try? fh.close() }
         return try? fh.read(upToCount: maxBytes)
+    }
+
+    // Harness v4 appends independent zstd frames. Bound the input, decoder window and output.
+    static func harnessData(_ path: String, limit: Int = RemoteChatLimits.maxFileBytes) -> Data? {
+        guard let bytes = readHead(path: path, maxBytes: limit) else { return nil }
+        guard path.hasSuffix(".zstd") else { return bytes }
+        guard let stream = ZSTD_createDStream() else { return nil }
+        defer { ZSTD_freeDStream(stream) }
+        guard ZSTD_isError(ZSTD_DCtx_setParameter(stream, ZSTD_d_windowLogMax, 23)) == 0 else { return nil }
+        return bytes.withUnsafeBytes { raw in
+            var input = ZSTD_inBuffer(src: raw.baseAddress, size: raw.count, pos: 0)
+            var decoded = Data()
+            var chunk = [UInt8](repeating: 0, count: 64 << 10)
+            while decoded.count < limit {
+                let before = input.pos
+                let count = chunk.withUnsafeMutableBytes { buffer -> Int in
+                    var out = ZSTD_outBuffer(dst: buffer.baseAddress, size: min(buffer.count, limit - decoded.count), pos: 0)
+                    return ZSTD_isError(ZSTD_decompressStream(stream, &out, &input)) == 0 ? out.pos : -1
+                }
+                guard count >= 0 else { return nil }
+                if input.pos == before && count == 0 { break }
+                decoded.append(contentsOf: chunk.prefix(count))
+                if input.pos == input.size && count < chunk.count { break }
+            }
+            return decoded
+        }
+    }
+
+    static func harnessHeader(_ data: Data) -> [String: Any]? {
+        guard let end = data.firstIndex(of: 10),
+              let header = try? JSONSerialization.jsonObject(with: data[..<end]) as? [String: Any],
+              header["type"] as? String == "session", header["version"] as? Int == 4,
+              header["delegationDepth"] as? Int == 0, header["isSeeded"] as? Bool == false,
+              header["parentSession"] == nil, header["origin"] == nil, header["inheritedEventCount"] == nil else { return nil }
+        return header
     }
 
     static func forEachLine(_ data: Data, _ body: (Data) -> Void) {
@@ -270,13 +325,17 @@ final class RemoteSessionReader: @unchecked Sendable {
 
     /// Pure parser (used by tests too). Items are numbered 0… in file order.
     static func parse(_ data: Data, provider: String) -> [RemoteChatItem] {
+        if provider == "deepseek", harnessHeader(data) == nil { return [] }
         var entries: [Entry] = []
+        var harness = HarnessTurn()
         forEachLine(data) { line in
             guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
             switch provider {
             case "claude": entries.append(contentsOf: claudeEntries(obj))
             case "codex": entries.append(contentsOf: codexEntries(obj))
             case "antigravity": entries.append(contentsOf: antigravityEntries(obj))
+            case "deepseek":
+                if let entry = harness.consume(obj) { entries.append(entry) }
             default: break
             }
         }
@@ -286,6 +345,49 @@ final class RemoteSessionReader: @unchecked Sendable {
             out.append(RemoteChatItem(i: i, role: e.role, text: RemoteChatText.truncate(e.text), ts: e.ts))
         }
         return out
+    }
+
+    // A user/message may be injected context, a worker update or a real prompt. A turn can
+    // contain many assistant steps. Release only the final text of a completed human turn.
+    private struct HarnessTurn {
+        typealias Row = [String: Any]
+        var turn: Int?
+        var human = false
+        var answer: Entry?
+
+        mutating func consume(_ row: Row) -> Entry? {
+            guard let type = row["type"] as? String, let data = row["data"] as? Row else { return nil }
+            let ts = (row["time"] as? Int).map { $0 / 1000 }
+            func text(_ message: Row) -> String? {
+                guard let blocks = message["content"] as? [Row],
+                      !blocks.contains(where: { $0["type"] as? String == "tool-call" }) else { return nil }
+                let body = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+                return RemoteChatText.cleanUser(body.joined(separator: "\n"))
+            }
+            switch type {
+            case "turn/start":
+                self = HarnessTurn(turn: data["turn"] as? Int)
+            case "user/message":
+                guard turn != nil, data["role"] as? String == "user",
+                      (data["source"] as? Row)?["kind"] as? String == "user", let body = text(data) else { return nil }
+                human = true
+                answer = nil
+                return Entry(role: "user", text: body, ts: ts)
+            case "assistant/attempt", "tool/call", "tool/result":
+                answer = nil
+            case "assistant/message":
+                answer = nil
+                guard human, data["turn"] as? Int == turn, data["interrupted"] as? Bool != true,
+                      let message = data["message"] as? Row, message["role"] as? String == "assistant",
+                      (message["source"] as? Row)?["kind"] as? String == "model", let body = text(message) else { return nil }
+                answer = Entry(role: "assistant", text: body, ts: ts)
+            case "turn/end":
+                defer { self = HarnessTurn() }
+                if data["turn"] as? Int == turn, (data["reason"] as? Row)?["kind"] as? String == "completed" { return answer }
+            default: break
+            }
+            return nil
+        }
     }
 
     // MARK: Claude
@@ -333,20 +435,17 @@ final class RemoteSessionReader: @unchecked Sendable {
             guard let role = p["role"] as? String, role == "user" || role == "assistant" else { return [] }
             var text = ""
             if let s = p["content"] as? String {
-                text = s
+                text = role == "user" ? RemoteChatText.cleanUser(s) ?? "" : s
             } else if let parts = p["content"] as? [[String: Any]] {
                 text = parts.compactMap { part -> String? in
                     let t = part["type"] as? String
                     guard t == "input_text" || t == "output_text" || t == "text" else { return nil }
-                    return part["text"] as? String
+                    guard let value = part["text"] as? String else { return nil }
+                    return role == "user" ? RemoteChatText.cleanUser(value) : value
                 }.joined(separator: "\n")
             }
-            if role == "user" {
-                guard let c = RemoteChatText.cleanUser(text) else { return [] }
-                return [Entry(role: "user", text: c, ts: ts)]
-            }
             let c = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return c.isEmpty ? [] : [Entry(role: "assistant", text: c, ts: ts)]
+            return c.isEmpty ? [] : [Entry(role: role, text: c, ts: ts)]
         case "function_call", "custom_tool_call":
             guard let name = p["name"] as? String else { return [] }
             let raw = (p["arguments"] as? String) ?? (p["input"] as? String) ?? ""
@@ -397,6 +496,7 @@ final class RemoteSessionCatalog: @unchecked Sendable {
     private let fm = FileManager.default
     private let lock = NSLock()
     private var codexPathCache: [String: String] = [:]
+    private var titleCache: (inode: ino_t, date: timespec, size: off_t, names: [String: String])?
 
     init(home: String = NSHomeDirectory()) {
         self.home = home
@@ -407,6 +507,7 @@ final class RemoteSessionCatalog: @unchecked Sendable {
         switch provider {
         case "claude": return listClaude(limit: n)
         case "codex": return listCodex(limit: n)
+        case "deepseek": return harnessSessions(limit: n)
         case "antigravity": return listAntigravity(limit: n)
         default: return []
         }
@@ -420,30 +521,31 @@ final class RemoteSessionCatalog: @unchecked Sendable {
             guard let dirs = try? fm.contentsOfDirectory(atPath: root) else { return nil }
             for d in dirs {
                 let p = "\(root)/\(d)/\(id).jsonl"
-                if fm.fileExists(atPath: p) { return claudeInfo(path: p, id: id) }
+                if mtime(p) != nil { return claudeInfo(path: p, id: id) }
             }
             return nil
         case "codex":
+            let names = codexTitles()
             lock.lock(); let cached = codexPathCache[id]; lock.unlock()
-            if let cached, fm.fileExists(atPath: cached) { return codexInfo(path: cached) }
+            if let cached, let info = codexInfo(path: cached, titles: names), info.id == id { return info }
             for (path, _) in codexFiles() where path.hasSuffix("-\(id).jsonl") {
+                guard let info = codexInfo(path: path, titles: names), info.id == id else { continue }
                 lock.lock(); codexPathCache[id] = path; lock.unlock()
-                return codexInfo(path: path)
+                return info
             }
             return nil
+        case "deepseek": return harnessSessions(limit: 1, matching: id).first
         case "antigravity":
-            let p = "\(home)/.gemini/antigravity/brain/\(id)/.system_generated/logs/transcript.jsonl"
-            guard fm.fileExists(atPath: p) else { return nil }
-            let meta = loadAntigravitySummaries()
-            return antigravityInfo(path: p, id: id, meta: meta[id])
+            return listAntigravity(limit: 1, matching: id).first
         default:
             return nil
         }
     }
 
     private func mtime(_ path: String) -> Int? {
-        guard let d = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return nil }
-        return Int(d.timeIntervalSince1970)
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return info.st_mtimespec.tv_sec
     }
 
     private func shortName(_ cwd: String) -> String {
@@ -455,6 +557,42 @@ final class RemoteSessionCatalog: @unchecked Sendable {
         let items = RemoteSessionReader.parse(head, provider: provider)
         guard let first = items.first(where: { $0.role == "user" }) else { return "" }
         return RemoteChatText.oneLine(first.text, max: 80)
+    }
+
+    // .dsh/sessions/<workspace>/<session-id>/session.v4.jsonl[.zstd]
+    private func harnessSessions(limit: Int, matching: String? = nil) -> [RemoteSessionInfo] {
+        let root = "\(home)/.dsh/sessions"
+        guard let projects = try? fm.contentsOfDirectory(atPath: root) else { return [] }
+        var files: [(id: String, path: String, date: Int)] = []
+        func directory(_ path: String) -> Bool {
+            var info = stat()
+            return lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+        }
+        for project in projects where !project.hasPrefix(".") {
+            let folder = "\(root)/\(project)"
+            guard directory(folder) else { continue }
+            let ids = matching.map { [$0] } ?? (try? fm.contentsOfDirectory(atPath: folder)) ?? []
+            for id in ids where RemoteChatProvider.isValidSessionId(id) && directory("\(folder)/\(id)") {
+                let log = "\(folder)/\(id)/session.v4.jsonl"
+                for path in [log + ".zstd", log] {
+                    guard let date = mtime(path) else { continue }
+                    files.append((id, path, date))
+                    break
+                }
+            }
+        }
+        var result = [RemoteSessionInfo]()
+        for file in files.sorted(by: { $0.date > $1.date }) {
+            guard let head = RemoteSessionReader.harnessData(file.path, limit: RemoteChatLimits.headBytes),
+                  let header = RemoteSessionReader.harnessHeader(head), header["id"] as? String == file.id else { continue }
+            let title = titleFrom(head: head, provider: "deepseek")
+            guard !title.isEmpty else { continue }
+            let cwd = header["cwd"] as? String ?? ""
+            result.append(RemoteSessionInfo(provider: "deepseek", id: file.id, title: title,
+                                            workspace: shortName(cwd), cwd: cwd, path: file.path, updatedAt: file.date))
+            if result.count == limit { break }
+        }
+        return result
     }
 
     // MARK: Claude
@@ -497,6 +635,31 @@ final class RemoteSessionCatalog: @unchecked Sendable {
 
     // MARK: Codex
 
+    // The sidebar index is append-only. Cache the latest title by ID, never by name:
+    // two conversations may share a title, and a later rename should update both screens.
+    private func codexTitles() -> [String: String] {
+        let path = "\(home)/.codex/session_index.jsonl"
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0,
+              info.st_size <= RemoteChatLimits.maxIndexBytes else { return [:] }
+        let date = info.st_mtimespec
+        lock.lock(); let cached = titleCache; lock.unlock()
+        if let cached, cached.inode == info.st_ino, cached.size == info.st_size,
+           cached.date.tv_sec == date.tv_sec, cached.date.tv_nsec == date.tv_nsec { return cached.names }
+        guard let data = RemoteSessionReader.readHead(path: path, maxBytes: Int(info.st_size)) else { return [:] }
+        var names: [String: String] = [:]
+        RemoteSessionReader.forEachLine(data) { line in
+            guard let row = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let id = row["id"] as? String, RemoteChatProvider.isValidSessionId(id),
+                  let raw = row["thread_name"] as? String else { return }
+            let title = RemoteChatText.oneLine(raw, max: 80)
+            let placeholder = ["", "new chat", "新對話", "新对话", "新聊天"].contains(title.lowercased())
+            names[id.lowercased()] = placeholder ? nil : title
+        }
+        lock.lock(); titleCache = (info.st_ino, date, info.st_size, names); lock.unlock()
+        return names
+    }
+
     private func codexFiles() -> [(String, Int)] {
         let root = URL(fileURLWithPath: "\(home)/.codex/sessions")
         guard let en = fm.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
@@ -505,36 +668,54 @@ final class RemoteSessionCatalog: @unchecked Sendable {
         for case let url as URL in en {
             let name = url.lastPathComponent
             guard name.hasPrefix("rollout-"), name.hasSuffix(".jsonl") else { continue }
-            let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey])
-            files.append((url.path, Int(vals?.contentModificationDate?.timeIntervalSince1970 ?? 0)))
+            guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  vals.isRegularFile == true else { continue }
+            files.append((url.path, Int(vals.contentModificationDate?.timeIntervalSince1970 ?? 0)))
         }
         return files
     }
 
     private func listCodex(limit: Int) -> [RemoteSessionInfo] {
-        var files = codexFiles()
-        files.sort { $0.1 > $1.1 }
-        return files.prefix(limit).compactMap { codexInfo(path: $0.0) }
+        let titles = codexTitles()
+        let files = codexFiles().sorted { $0.1 == $1.1 ? $0.0 > $1.0 : $0.1 > $1.1 }
+        var sessions: [RemoteSessionInfo] = []
+        var paths: [String: String] = [:]
+        for (path, _) in files {
+            guard let session = codexInfo(path: path, titles: titles), paths[session.id] == nil else { continue }
+            sessions.append(session)
+            paths[session.id] = path
+            if sessions.count == limit { break }
+        }
+        lock.lock(); codexPathCache = paths; lock.unlock()
+        return sessions
     }
 
-    private func codexInfo(path: String) -> RemoteSessionInfo? {
-        let head = RemoteSessionReader.readHead(path: path)
-        var id = ""
-        var cwd = ""
-        if let head {
-            RemoteSessionReader.forEachLine(head) { line in
-                guard id.isEmpty, let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                      (o["type"] as? String) == "session_meta", let p = o["payload"] as? [String: Any] else { return }
-                id = (p["id"] as? String) ?? ""
-                cwd = (p["cwd"] as? String) ?? ""
-            }
+    private func codexInfo(path: String, titles: [String: String]) -> RemoteSessionInfo? {
+        guard var head = RemoteSessionReader.readHead(path: path) else { return nil }
+        // Only the opening metadata belongs to this rollout. A child can contain a
+        // complete copy of the parent's metadata and messages later in the file.
+        if head.count == RemoteChatLimits.headBytes, !head.contains(10) {
+            guard let extended = RemoteSessionReader.readHead(path: path, maxBytes: 2 << 20) else { return nil }
+            head = extended
         }
-        if id.isEmpty {
-            let base = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-            id = String(base.suffix(36))
+        let first = head.prefix { $0 != 10 }
+        guard let row = try? JSONSerialization.jsonObject(with: first) as? [String: Any],
+              let type = row["type"] as? String else { return nil }
+        var meta: [String: Any] = [:]
+        if type == "session_meta" {
+            guard let fields = row["payload"] as? [String: Any] else { return nil }
+            // Match the completion monitor's definition of a top-level user conversation.
+            let source = fields["source"]
+            guard (fields["thread_source"] as? String ?? "user") == "user",
+                  (fields["parent_thread_id"] as? String ?? "").isEmpty,
+                  source as? String != "subagent", (source as? [String: Any])?["subagent"] == nil else { return nil }
+            meta = fields
         }
-        guard RemoteChatProvider.isValidSessionId(id) else { return nil }
-        var title = titleFrom(head: head, provider: "codex")
+        let base = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        let id = meta["id"] as? String ?? String(base.suffix(36))
+        guard RemoteChatProvider.isValidSessionId(id), base.hasSuffix("-\(id)") else { return nil }
+        let cwd = meta["cwd"] as? String ?? ""
+        var title = titles[id.lowercased()] ?? titleFrom(head: head, provider: "codex")
         if title.isEmpty { title = String(id.prefix(8)) }
         return RemoteSessionInfo(provider: "codex", id: id, title: title, workspace: shortName(cwd), cwd: cwd,
                                  path: path, updatedAt: mtime(path) ?? 0)
@@ -548,12 +729,17 @@ final class RemoteSessionCatalog: @unchecked Sendable {
         var isChild: Bool
     }
 
-    func loadAntigravitySummaries() -> [String: AgyMeta] {
+    private func loadAntigravitySummaries(root: String) -> [String: AgyMeta] {
         var map: [String: AgyMeta] = [:]
-        let dbPath = "\(home)/.gemini/antigravity/conversation_summaries.db"
-        guard fm.fileExists(atPath: dbPath) else { return map }
+        // Resolve the parent only. macOS uses /var -> /private/var and SQLite NOFOLLOW checks ancestors.
+        guard let parent = realpath(root, nil) else { return map }
+        defer { free(parent) }
+        let dbPath = String(cString: parent) + "/conversation_summaries.db"
+        guard mtime(dbPath) != nil else { return map }
         var db: OpaquePointer?
-        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db else {
+        // agy removes its WAL after checkpointing. A read-only sandbox cannot create another one.
+        let location = fm.fileExists(atPath: dbPath + "-wal") ? dbPath : URL(fileURLWithPath: dbPath).absoluteString + "?immutable=1"
+        guard sqlite3_open_v2(location, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_URI | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK, let db else {
             if let db { sqlite3_close(db) }
             return map
         }
@@ -583,18 +769,24 @@ final class RemoteSessionCatalog: @unchecked Sendable {
         return first.hasPrefix("/") ? first : ""
     }
 
-    private func listAntigravity(limit: Int) -> [RemoteSessionInfo] {
-        let root = "\(home)/.gemini/antigravity/brain"
-        guard let dirs = try? fm.contentsOfDirectory(atPath: root) else { return [] }
-        let meta = loadAntigravitySummaries()
-        var files: [(String, String, Int)] = []
-        for d in dirs where RemoteChatProvider.isValidSessionId(d) {
-            if meta[d]?.isChild == true { continue }
-            let p = "\(root)/\(d)/.system_generated/logs/transcript.jsonl"
-            if let m = mtime(p) { files.append((d, p, m)) }
+    private func listAntigravity(limit: Int, matching: String? = nil) -> [RemoteSessionInfo] {
+        // Recent agy versions keep CLI conversations in a separate store. Prefer it on ID collisions.
+        var seen = Set<String>()
+        var files: [(id: String, path: String, date: Int, meta: AgyMeta?)] = []
+        for name in ["antigravity-cli", "antigravity"] {
+            let root = "\(home)/.gemini/\(name)"
+            let ids = matching.map { [$0] } ?? (try? fm.contentsOfDirectory(atPath: "\(root)/brain")) ?? []
+            guard !ids.isEmpty else { continue }
+            let meta = loadAntigravitySummaries(root: root)
+            for id in ids where RemoteChatProvider.isValidSessionId(id) {
+                let path = "\(root)/brain/\(id)/.system_generated/logs/transcript.jsonl"
+                guard let date = mtime(path), seen.insert(id).inserted, meta[id]?.isChild != true else { continue }
+                files.append((id, path, date, meta[id]))
+            }
         }
-        files.sort { $0.2 > $1.2 }
-        return files.prefix(limit).map { antigravityInfo(path: $0.1, id: $0.0, meta: meta[$0.0]) }
+        return files.sorted { $0.date > $1.date }.prefix(limit).map {
+            antigravityInfo(path: $0.path, id: $0.id, meta: $0.meta)
+        }
     }
 
     private func antigravityInfo(path: String, id: String, meta: AgyMeta?) -> RemoteSessionInfo {
@@ -603,7 +795,8 @@ final class RemoteSessionCatalog: @unchecked Sendable {
         if title.isEmpty { title = String(id.prefix(8)) }
         let cwd = meta?.cwd ?? ""
         return RemoteSessionInfo(provider: "antigravity", id: id, title: title, workspace: shortName(cwd), cwd: cwd,
-                                 path: path, updatedAt: mtime(path) ?? 0)
+                                 path: path, updatedAt: mtime(path) ?? 0,
+                                 readOnly: path.hasPrefix("\(home)/.gemini/antigravity/") && fm.fileExists(atPath: "\(home)/.gemini/antigravity-cli"))
     }
 }
 
@@ -677,16 +870,29 @@ final class RemoteSessionRunner: @unchecked Sendable {
             lock.lock()
             if let c = codexCache, Date().timeIntervalSince(c.at) < 60 { lock.unlock(); return c.path }
             lock.unlock()
-            let found = findInCodexApp()
+            let found = Self.bundledCodex(in: ["/Applications", "\(home)/Applications"])
             lock.lock(); codexCache = (found, Date()); lock.unlock()
             return found
         default: return nil
         }
     }
 
-    private func findInCodexApp() -> String? {
+    static func bundledCodex(in roots: [String]) -> String? {
         let fm = FileManager.default
-        for base in ["/Applications/Codex.app/Contents/Resources", "\(home)/Applications/Codex.app/Contents/Resources"] {
+        for root in roots {
+            for app in ["ChatGPT.app", "Codex.app"] {
+                let base = "\(root)/\(app)/Contents/Resources"
+                for relative in ["codex-cli/CodexCLI.app/Contents/MacOS/codex", "codex"] {
+                    let path = "\(base)/\(relative)"
+                    var isDir: ObjCBool = false
+                    if fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue,
+                       fm.isExecutableFile(atPath: path) { return path }
+                }
+            }
+        }
+        // Older standalone builds bundled the CLI under version-specific subfolders.
+        for root in roots {
+            let base = "\(root)/Codex.app/Contents/Resources"
             guard let en = fm.enumerator(atPath: base) else { continue }
             while let rel = en.nextObject() as? String {
                 if en.level > 4 { en.skipDescendants(); continue }
@@ -700,7 +906,10 @@ final class RemoteSessionRunner: @unchecked Sendable {
         return nil
     }
 
-    func canSend(provider: String) -> Bool { binaryPath(for: provider) != nil }
+    func canSend(provider: String) -> Bool {
+        if provider == "deepseek" { return overrides[provider] == nil && HarnessChat.app != nil }
+        return binaryPath(for: provider) != nil
+    }
 
     private func key(_ provider: String, _ id: String) -> String { "\(provider)/\(id)" }
 
@@ -709,13 +918,39 @@ final class RemoteSessionRunner: @unchecked Sendable {
         return running.contains(key(provider, id))
     }
 
+    // Called only on the chat worker. A button press alone does not prove the turn succeeded.
+    func sendHarness(_ info: RemoteSessionInfo, text: String, reader: RemoteSessionReader,
+                     report: (String, String?) -> Void) {
+        guard canSend(provider: info.provider) else { report("disabled", nil); return }
+        let k = key(info.provider, info.id)
+        lock.lock()
+        let inserted = running.insert(k).inserted
+        lock.unlock()
+        guard inserted else { report("busy", nil); return }
+        defer { lock.lock(); running.remove(k); lock.unlock() }
+        func messages() -> [RemoteChatItem] { reader.items(forPath: info.path, provider: info.provider) }
+        let count = messages().count
+        if let error = HarnessChat.submit(id: info.id, text: text) { report("failed", error); return }
+        report("started", nil)
+        let end = DispatchTime.now() + timeout
+        while DispatchTime.now() < end {
+            Thread.sleep(forTimeInterval: 0.8)
+            let next = messages().dropFirst(count)
+            if let prompt = next.first {
+                guard prompt.role == "user", prompt.text == RemoteChatText.truncate(text) else { break }
+                if next.dropFirst().first?.role == "assistant" { report("done", nil); return }
+            }
+        }
+        report("failed", "未確認回合結果，請查看 Harness 對話")
+    }
+
     static func arguments(provider: String, id: String, text: String) -> [String]? {
         // A leading space keeps option parsers from treating text that starts with "-" as a flag.
         let t = text.hasPrefix("-") ? " " + text : text
         switch provider {
         case "claude": return ["-p", "--resume", id, "--permission-mode", "acceptEdits", t]
         case "codex": return ["exec", "resume", id, t]
-        case "antigravity": return ["-p", "--conversation", id, "--mode", "accept-edits", t]
+        case "antigravity": return ["--conversation", id, "--mode", "accept-edits", "-p", t]
         default: return nil
         }
     }
@@ -737,7 +972,8 @@ final class RemoteSessionRunner: @unchecked Sendable {
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
         var isDir: ObjCBool = false
-        p.currentDirectoryURL = URL(fileURLWithPath: (!cwd.isEmpty && FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir) && isDir.boolValue) ? cwd : home)
+        let hasWorkspace = !cwd.isEmpty && FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir) && isDir.boolValue
+        p.currentDirectoryURL = URL(fileURLWithPath: hasWorkspace ? cwd : home)
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = (searchDirs + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]).joined(separator: ":")
         p.environment = env
@@ -802,7 +1038,7 @@ final class RemoteChatService: @unchecked Sendable {
     }
 
     func caps(commandsEnabled: Bool) -> RemoteOutboundMessage {
-        let providers = ["antigravity", "claude", "codex"].map {
+        let providers = RemoteChatProvider.all.map {
             RemoteProviderCap(id: $0, title: RemoteChatProvider.title($0), canSend: runner.canSend(provider: $0))
         }
         return RemoteOutboundMessage(kind: "caps", commandsEnabled: commandsEnabled, providers: providers)
@@ -831,17 +1067,21 @@ final class RemoteChatService: @unchecked Sendable {
     }
 
     func sessions(reqId: String, provider: String?, limit: Int?) -> RemoteOutboundMessage {
-        let providers = provider.map { [$0] } ?? ["antigravity", "claude", "codex", "deepseek"]
+        let providers = provider.map { [$0] } ?? RemoteChatProvider.all
         let n = limit ?? RemoteChatLimits.defaultSessionsPerProvider
         var all: [RemoteSessionInfo] = []
         for p in providers { all.append(contentsOf: catalog.list(provider: p, limit: n)) }
         all.sort { $0.updatedAt > $1.updatedAt }
-        var dtos = all.map {
-            RemoteSessionDTO(provider: $0.provider, id: $0.id, title: $0.title, workspace: $0.workspace,
-                             updatedAt: $0.updatedAt, running: runner.isRunning(provider: $0.provider, id: $0.id))
+        var dtos: [RemoteSessionDTO] = []
+        let encoder = JSONEncoder()
+        var remaining = RemoteChatLimits.maxPageBytes - 1024
+        for info in all {
+            let dto = RemoteSessionDTO(provider: info.provider, id: info.id, title: info.title, workspace: info.workspace,
+                                       updatedAt: info.updatedAt, running: runner.isRunning(provider: info.provider, id: info.id), readOnly: info.readOnly)
+            guard let bytes = try? encoder.encode(dto).count, bytes + 1 <= remaining else { break }
+            dtos.append(dto)
+            remaining -= bytes + 1
         }
-        // Keep the reply under the 48 KB budget.
-        while dtos.count > 1, ((try? JSONEncoder().encode(dtos).count) ?? 0) > RemoteChatLimits.maxPageBytes - 1024 { dtos.removeLast() }
         return RemoteOutboundMessage(kind: "sessions", reqId: reqId, sessions: dtos)
     }
 
@@ -886,6 +1126,16 @@ final class RemoteChatService: @unchecked Sendable {
         }
         guard let info = catalog.find(provider: provider, id: sessionId) else {
             reply(sendResult(reqId, provider, sessionId, "failed", error: "session not found"))
+            return
+        }
+        if info.readOnly {
+            reply(sendResult(reqId, provider, sessionId, "failed", error: "這個桌面對話無法由 agy 接續"))
+            return
+        }
+        if provider == "deepseek" {
+            runner.sendHarness(info, text: text, reader: reader) { state, error in
+                reply(sendResult(reqId, provider, sessionId, state, error: error))
+            }
             return
         }
         let result = runner.start(provider: provider, id: sessionId, cwd: info.cwd, text: text, onLaunch: { [self] in

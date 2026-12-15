@@ -227,6 +227,10 @@ final class CapsuleController: NSObject {
         m.setRemoteEnabled = { [weak self] on in self?.remoteBridge.setEnabled(on) }
         m.setRemoteAllowLockedReplies = { [weak self] on in self?.remoteBridge.setAllowLockedReplies(on) }
         m.setRemoteAllowCommands = { [weak self] on in self?.remoteBridge.setAllowRemoteCommands(on) }
+        m.saveRemoteWebPassword = { [weak self] url, secret, password, confirmation, completion in
+            self?.remoteBridge.updateWebPassword(relayURL: url, relaySecret: secret, password: password,
+                                                  confirmation: confirmation, completion: completion)
+        }
         m.startRemotePairing = { [weak self] url, secret in
             guard let self else { return }
             self.model.remoteBusy = true
@@ -243,6 +247,7 @@ final class CapsuleController: NSObject {
 
     /// 偏好設定頁打開時：重新整理螢幕、來源與授權狀態。
     private func refreshAll() {
+        model.remoteAdminURL = remoteBridge.configuredAdminURL ?? ""
         presenter.reconcileDisplays(NSScreen.screens)
         var displays = [CapsuleSettingsModel.Display(id:nil,name:L("跟隨滑鼠所在螢幕", "跟随鼠标所在屏幕", "Follow the pointer"))]
         for (i,screen) in NSScreen.screens.enumerated() {
@@ -255,8 +260,11 @@ final class CapsuleController: NSObject {
         let roots: [(Service,String)] = [(.codex,".codex/sessions"),(.claude,".claude/projects"),
                                          (.deepseek,".dsh/sessions"),(.antigravity,".gemini/antigravity/conversations")]
         model.sources = roots.map { service,path in
-            var isDir: ObjCBool = false
-            let present = FileManager.default.fileExists(atPath:home.appendingPathComponent(path).path,isDirectory:&isDir) && isDir.boolValue
+            let paths = service == .antigravity ? [path, ".gemini/antigravity-cli/conversations"] : [path]
+            let present = paths.contains { folder in
+                var isDir: ObjCBool = false
+                return FileManager.default.fileExists(atPath:home.appendingPathComponent(folder).path,isDirectory:&isDir) && isDir.boolValue
+            }
             let running = !NSRunningApplication.runningApplications(withBundleIdentifier:service.bundleID).isEmpty
             let watch = !present ? L("未找到本機紀錄", "未找到本地记录", "No local history")
                 : (monitoring && online ? L("唯讀監看中", "只读监看中", "Watching read-only") : L("監看未啟用", "监看未启用", "Not watching"))
@@ -438,8 +446,9 @@ final class CapsuleController: NSObject {
         awake=false
         cancelGrokAction()
         sounds.silence()
-        if !withdrawing && (mode.isResult || inbox.first?.event.kind == .done) {
-            if let id=inbox.first?.event.id { inbox.remove(id) }
+        if !withdrawing, let card = inbox.first, mode.isResult || card.event.kind == .done {
+            if !mode.isResult { remoteBridge.pushClose(taskId: card.event.id, state: "dismissed") }
+            inbox.remove(card.event.id)
         }
         withdrawing=false; deadline=nil; mode = .pill
         presenter.hide()
@@ -506,6 +515,7 @@ final class CapsuleController: NSObject {
         }
         let old = inbox.first
         if old?.event.kind == .done && e.kind != .done && !withdrawing,let id=old?.event.id {
+            if !mode.isResult { remoteBridge.pushClose(taskId: id, state: "dismissed") }
             inbox.remove(id)
         }
         guard inbox.add(e) else {
@@ -720,6 +730,7 @@ final class CapsuleController: NSObject {
                         self.complete(event.id,"expired"); return
                     }
                     self.grokPages[event.id] = next
+                    self.remoteBridge.pushEvent(updated)
                     self.mode = .expanded
                     self.presenter.present(first,.expanded)
                 case .success(nil): self.complete(event.id,open ? "opened" : "accepted")
@@ -811,12 +822,7 @@ final class CapsuleController: NSObject {
     ) {
         let m = model
         m.remoteEnabled = cfg.enabled
-        if m.remoteRelayURL.isEmpty && !cfg.relayURL.isEmpty {
-            m.remoteRelayURL = cfg.relayURL
-        }
-        if m.remoteRelaySecret.isEmpty && !cfg.relaySecret.isEmpty {
-            m.remoteRelaySecret = cfg.relaySecret
-        }
+        m.remoteRelayURL = cfg.relayURL
         m.remotePeerName = cfg.phoneName
         m.remotePairCode = pairCode?.pairCode
         m.remotePairURL = pairCode?.universalURL
@@ -840,11 +846,19 @@ final class CapsuleController: NSObject {
         switch action {
         case .chat(let request):
             let bridge = remoteBridge
+            let pairID = bridge.currentConfig.pairId
+            guard bridge.currentConfig.enabled, bridge.currentConfig.isPaired else { return }
             remoteChat.handle(request, commandsEnabled: bridge.currentConfig.allowRemoteCommands) { msg in
-                DispatchQueue.main.async { bridge.pushChat(msg) }
+                DispatchQueue.main.async {
+                    // A reply may outlive the paired phone that requested it.
+                    guard bridge.currentConfig.enabled, bridge.currentConfig.pairId == pairID else { return }
+                    bridge.pushChat(msg)
+                }
             }
         case .sync:
-            remoteBridge.pushSnapshot(cards: inbox.cards, macLocked: !unlocked)
+            // A completed card stays on screen briefly after the phone received its close.
+            let pending = inbox.cards.filter { !$0.event.expired && !(mode.isResult && inbox.first === $0) }
+            remoteBridge.pushSnapshot(cards: pending, macLocked: !unlocked)
         case .dismiss(let taskId):
             if inbox.first?.event.id == taskId {
                 dismiss(.normal)
@@ -871,46 +885,44 @@ final class CapsuleController: NSObject {
                 remoteBridge.pushClose(taskId: taskId, state: "cancelled")
                 return
             }
-            guard applyRemoteAnswers(answers, to: card) else { return }
-            if card.event.codexForm || card.event.clientForm || card.event.grokRoute != nil {
-                guard unlocked else {
-                    remoteBridge.pushLockState(locked: true)
-                    return
-                }
-                if inbox.first !== card {
-                    guard !withdrawing, inbox.first?.busy != true, !mode.isResult, inbox.bringToFront(taskId) else { return }
-                }
-                if card.event.codexForm { runCodex(card, submit: true) }
-                else if card.event.clientForm { runClientForm(card) }
-                else if card.event.grokRoute != nil { runGrok(card, open: false) }
-            } else {
-                guard unlocked || remoteBridge.currentConfig.allowLockedReplies else {
-                    remoteBridge.pushLockState(locked: true)
-                    return
-                }
-                send("answers", card)
+            let native = card.event.nativeForm || card.event.grokRoute != nil
+            guard unlocked || (!native && remoteBridge.currentConfig.allowLockedReplies) else {
+                remoteBridge.pushLockState(locked: true)
+                return
             }
+            guard let drafts = remoteDrafts(answers, for: card) else { return }
+            if native {
+                guard !withdrawing, inbox.first?.busy != true, !mode.isResult else { return }
+                if inbox.first !== card {
+                    guard inbox.bringToFront(taskId) else { return }
+                    showNext()
+                }
+            }
+            card.drafts = drafts
+            if card.event.codexForm { runCodex(card, submit: true) }
+            else if card.event.clientForm { runClientForm(card) }
+            else if card.event.grokRoute != nil { runGrok(card, open: false) }
+            else { send("answers", card) }
         }
     }
 
-    private func applyRemoteAnswers(_ answers: [RemoteAnswerDTO], to card: TaskCard) -> Bool {
+    private func remoteDrafts(_ answers: [RemoteAnswerDTO], for card: TaskCard) -> [Draft]? {
         let questions = card.event.questions
-        guard answers.count == questions.count, card.drafts.count == questions.count else { return false }
+        guard answers.count == questions.count, card.drafts.count == questions.count else { return nil }
         var rebuilt: [Draft] = []
         rebuilt.reserveCapacity(questions.count)
         for (q, ans) in zip(questions, answers) {
-            guard ans.id == q.id else { return false }
+            guard ans.id == q.id else { return nil }
             var picks = Set<Int>()
             for idx in ans.selected {
-                guard q.options.indices.contains(idx) else { return false }
+                guard q.options.indices.contains(idx) else { return nil }
                 picks.insert(idx)
             }
             let cleanOther = ans.other.trimmingCharacters(in: .whitespacesAndNewlines)
             let draft = Draft(selected: picks, custom: !cleanOther.isEmpty, text: cleanOther)
-            guard draft.valid(q) else { return false }
+            guard draft.valid(q) else { return nil }
             rebuilt.append(draft)
         }
-        card.drafts = rebuilt
-        return card.answered == questions.count
+        return rebuilt
     }
 }

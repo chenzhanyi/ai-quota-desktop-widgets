@@ -7,8 +7,8 @@ services:
       HOST: "0.0.0.0"
       PORT: "8787"
       DATA_FILE: "/data/relay-state.json"
-      # Optional: uncomment to require a shared secret header when creating new Mac pairings
-      # AIQUOTA_RELAY_SECRET: "change-me-to-a-long-random-string"
+      # Shared with trusted Macs only. The browser password is managed from the Mac.
+      AIQUOTA_RELAY_SECRET: "${AIQUOTA_RELAY_SECRET:?Set AIQUOTA_RELAY_SECRET before starting the relay}"
     volumes:
       - ./data:/data
     expose:

@@ -18,11 +18,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,7 +33,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -44,7 +50,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -77,70 +82,42 @@ fun ChatScreen(session: RemoteSessionInfo, state: RemoteUiState, onBack: () -> U
 
     BackHandler(onBack = onBack)
 
-    LaunchedEffect(key) { RemoteChat.openChat(provider, sid) }
-
-    // Re-open when the Mac comes back online while this screen is visible.
-    LaunchedEffect(state.macOnline) {
-        if (state.macOnline) RemoteChat.openChat(provider, sid)
-    }
-
-    // Silent polling – Mac answers "unchanged" when nothing new was written, so this stays cheap.
-    val runningNow by rememberUpdatedState(chat.running)
-    val macOnlineNow by rememberUpdatedState(state.macOnline)
-    LaunchedEffect(key) {
-        while (true) {
-            delay(if (runningNow) 3000L else 8000L)
-            if (macOnlineNow) RemoteChat.refresh(provider, sid)
-        }
-    }
-
-    // A request that never gets answered becomes a readable error instead of an endless spinner.
-    LaunchedEffect(chat.loading, chat.requestedAtMs) {
-        if (chat.loading && !chat.loaded) {
-            delay(14_000L)
-            RemoteStateBus.update { st ->
-                val cur = st.chats[key] ?: return@update st
-                if (cur.loading && !cur.loaded) {
-                    st.copy(chats = st.chats + (key to cur.copy(loading = false, error = "Mac 沒有回應，可能已離線或睡眠。")))
-                } else st
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val runningNow by rememberUpdatedState(chat.running || chat.sending)
+    LaunchedEffect(lifecycle, key, state.macOnline) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (state.macOnline) RemoteChat.openChat(provider, sid)
+            var elapsed = 0
+            while (true) {
+                delay(1000L)
+                RemoteChat.expireRequests(provider, sid)
+                if (state.macOnline && ++elapsed >= (if (runningNow) 3 else 8)) {
+                    elapsed = 0
+                    RemoteChat.refresh(provider, sid)
+                }
             }
         }
     }
-
     val listState = rememberLazyListState()
-    var initialScrolled by remember(key) { mutableStateOf(false) }
-    var pendingText by remember(key) { mutableStateOf<String?>(null) }
-    var pendingBaseTotal by remember(key) { mutableIntStateOf(0) }
-
-    val itemCount = 1 + chat.items.size + (if (chat.running || pendingText != null) 1 else 0)
+    val scope = rememberCoroutineScope()
+    var initialScrolled by rememberSaveable(key) { mutableStateOf(false) }
+    val pendingText = chat.pendingText?.takeIf { chat.sendError == null }
+    val last = chat.items.size + (if (pendingText != null) 1 else 0) + (if (chat.running || pendingText != null) 1 else 0)
+    val showJump by remember { derivedStateOf { listState.canScrollForward } }
     LaunchedEffect(chat.items.lastOrNull()?.i, chat.loaded, chat.running, pendingText) {
         if (chat.items.isEmpty() && pendingText == null) return@LaunchedEffect
-        val last = itemCount - 1
         if (!initialScrolled) {
             listState.scrollToItem(last)
             initialScrolled = true
-        } else {
-            val visibleLast = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            if (visibleLast >= last - 3) listState.animateScrollToItem(last)
-        }
-    }
-
-    // Drop the optimistic bubble once the real user message lands in the transcript (or sending failed).
-    LaunchedEffect(chat.items.size, chat.sendError, chat.running, chat.total) {
-        val p = pendingText ?: return@LaunchedEffect
-        val landed = chat.items.any { it.role == "user" && it.i >= pendingBaseTotal && it.text.trim() == p.trim() }
-        if (landed || chat.sendError != null || (!chat.running && !chat.sending && chat.total > pendingBaseTotal)) {
-            pendingText = null
+        } else if (pendingText != null || (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= last - 2) {
+            listState.animateScrollToItem(last)
         }
     }
 
     Column(
         Modifier
             .fillMaxSize()
-            .background(Ink.Bg)
-            .statusBarsPadding()
-            .imePadding()
-            .navigationBarsPadding(),
+            .background(Ink.Surface),
     ) {
         // ----- header
         Row(
@@ -150,31 +127,30 @@ fun ChatScreen(session: RemoteSessionInfo, state: RemoteUiState, onBack: () -> U
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onBack),
+                Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onBack),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = Ink.Text) }
-            Spacer(Modifier.width(2.dp))
+            ProviderMark(provider, 38.dp)
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     chat.title.ifBlank { session.title.ifBlank { "未命名對話" } },
-                    color = Ink.Text, fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
+                    color = Ink.Text, fontSize = 17.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ProviderDot(provider, 7.dp)
-                    Spacer(Modifier.width(6.dp))
                     Text(
                         buildString {
                             append(providerLabel(provider))
                             if (session.workspace.isNotBlank()) append(" · ").append(session.workspace)
                             if (chat.total > 0) append(" · ").append(chat.total).append(" 則")
                         },
-                        color = Ink.TextDim, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = Ink.TextDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
             Box(
-                Modifier.size(42.dp).clip(CircleShape).clickable { RemoteChat.openChat(provider, sid, force = true) },
+                Modifier.size(48.dp).clip(CircleShape).clickable(enabled = state.macOnline && !chat.loading) { RemoteChat.openChat(provider, sid, force = true) },
                 contentAlignment = Alignment.Center,
             ) {
                 if (chat.loading) {
@@ -185,13 +161,14 @@ fun ChatScreen(session: RemoteSessionInfo, state: RemoteUiState, onBack: () -> U
             }
         }
 
-        if (!state.macOnline) {
-            Banner("Mac 目前離線，內容可能不是最新。", Ink.Amber)
-        }
+        HorizontalDivider(color = Ink.Stroke)
+        if (!state.macOnline) Banner("Mac 離線，顯示上次同步的訊息。", Ink.Amber)
+        else if (chat.loaded && chat.error != null) Banner(chat.error, Ink.Amber)
 
         // ----- transcript
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
+                !state.macOnline && !chat.loaded -> CenterNote("Mac 離線", "重新連線後會自動載入對話。")
                 !chat.loaded && chat.loading -> ChatSkeleton()
                 !chat.loaded && chat.error != null -> CenterNote(
                     title = "無法載入對話",
@@ -206,14 +183,14 @@ fun ChatScreen(session: RemoteSessionInfo, state: RemoteUiState, onBack: () -> U
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     item(key = "top") {
                         Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
                             when {
                                 chat.loadingOlder -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = brand)
-                                chat.hasMore -> Text(
+                                chat.hasMore && state.macOnline -> Text(
                                     "載入更早的 ${minOf(chat.from, RemoteChat.PAGE)} 則",
                                     color = brand, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
@@ -222,39 +199,47 @@ fun ChatScreen(session: RemoteSessionInfo, state: RemoteUiState, onBack: () -> U
                                         .clickable { RemoteChat.loadOlder(provider, sid) }
                                         .padding(horizontal = 14.dp, vertical = 7.dp),
                                 )
-                                else -> Text("— 對話開頭 —", color = Ink.TextFaint, fontSize = 11.sp)
+                                !chat.hasMore -> Spacer(Modifier.height(2.dp))
+                                else -> Unit
                             }
                         }
                     }
                     items(chat.items, key = { it.i }) { item -> MessageRow(item, brand) }
                     if (pendingText != null) {
-                        item(key = "pending") { UserBubble(pendingText.orEmpty(), brand, faded = true) }
+                        item(key = "pending") { UserBubble(pendingText, faded = true) }
                     }
                     if (chat.running || pendingText != null) {
                         item(key = "typing") { TypingRow(brand) }
                     }
                 }
             }
+            if (showJump && chat.loaded) IconButton(
+                onClick = { scope.launch { listState.animateScrollToItem(last) } },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).size(48.dp)
+                    .background(Ink.AccentSoft, CircleShape),
+            ) { Icon(Icons.Default.ArrowDownward, "跳到最新訊息", tint = Ink.Accent) }
         }
 
         // ----- composer
         val canSendProvider = provider in state.sendableProviders
         val blockedReason: String? = when {
+            session.readOnly -> "此對話僅供查看"
             !state.macOnline -> "Mac 離線中，無法傳送"
-            !state.commandsEnabled -> "Mac 端未開啟「允許手機傳送文字指令」，目前僅能查看"
+            !state.commandsEnabled -> "唯讀模式 · 可在 Mac 的任務膠囊開啟傳送指令"
+            !canSendProvider && provider == "deepseek" -> "請開啟 DeepSeek Harness 並允許 Mac 輔助使用"
             !canSendProvider -> "${providerLabel(provider)} 暫不支援從手機傳送"
             else -> null
         }
+        if (provider == "deepseek" && blockedReason == null && chat.sendError == null) {
+            Text("請先在 Mac 的 DeepSeek Harness 開啟此對話", color = Ink.TextDim,
+                fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        }
         Composer(
-            brand = brand,
             blockedReason = blockedReason,
             busy = chat.running || chat.sending,
             error = chat.sendError,
-            onSend = { text ->
-                pendingBaseTotal = chat.total
-                pendingText = text
-                RemoteChat.sendText(provider, sid, text)
-            },
+            restoreText = if (chat.sendError != null) chat.pendingText else null,
+            onSend = { text -> RemoteChat.sendText(provider, sid, text) },
             draftKey = key,
         )
     }
@@ -321,7 +306,7 @@ private fun ChatSkeleton() {
 @Composable
 private fun MessageRow(item: ChatItem, brand: Color) {
     when (item.role) {
-        "user" -> UserBubble(item.text, brand)
+        "user" -> UserBubble(item.text)
         "tool" -> ToolLine(item.text)
         "system" -> Text(
             item.text,
@@ -333,20 +318,19 @@ private fun MessageRow(item: ChatItem, brand: Color) {
 }
 
 @Composable
-private fun UserBubble(text: String, brand: Color, faded: Boolean = false) {
+private fun UserBubble(text: String, faded: Boolean = false) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         SelectionContainer {
             Text(
                 text,
                 color = Ink.Text,
-                fontSize = 14.5.sp,
-                lineHeight = 21.sp,
+                fontSize = 16.sp,
+                lineHeight = 24.sp,
                 modifier = Modifier
                     .widthIn(max = 300.dp)
                     .alpha(if (faded) 0.55f else 1f)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 5.dp))
-                    .background(brand.copy(alpha = 0.20f))
-                    .border(1.dp, brand.copy(alpha = 0.38f), RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 5.dp))
+                    .background(Ink.AccentSoft)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             )
         }
@@ -359,7 +343,7 @@ private fun ToolLine(text: String) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0x0FFFFFFF))
+            .background(Ink.SurfaceHi)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -368,7 +352,7 @@ private fun ToolLine(text: String) {
         Text(
             text,
             color = Ink.TextDim,
-            fontSize = 11.5.sp,
+            fontSize = 13.sp,
             fontFamily = FontFamily.Monospace,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -396,18 +380,18 @@ private fun AssistantBlock(text: String, brand: Color) {
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF0F0F15))
+                                .background(Ink.SurfaceHi)
                                 .border(1.dp, Ink.Stroke, RoundedCornerShape(12.dp))
                                 .horizontalScroll(rememberScrollState())
                                 .padding(12.dp),
                         ) {
-                            Text(b.code, color = Color(0xFFD7D8E4), fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 17.sp)
+                            Text(b.code, color = Ink.Text, fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 17.sp)
                         }
                         is MdBlock.Para -> Text(
-                            remember(b.text) { inlineMarkdown(b.text, brand) },
+                            remember(b.text,brand) { inlineMarkdown(b.text, brand) },
                             color = Ink.Text,
-                            fontSize = 14.5.sp,
-                            lineHeight = 22.sp,
+                            fontSize = 16.sp,
+                            lineHeight = 25.sp,
                         )
                     }
                 }
@@ -430,44 +414,46 @@ private fun TypingRow(brand: Color) {
             Spacer(Modifier.width(5.dp))
         }
         Spacer(Modifier.width(4.dp))
-        Text("Mac 正在處理…", color = Ink.TextDim, fontSize = 11.5.sp)
+        Text("Mac 正在處理…", color = Ink.TextDim, fontSize = 13.sp)
     }
 }
 
 @Composable
 private fun Composer(
-    brand: Color,
+    restoreText: String?,
     blockedReason: String?,
     busy: Boolean,
     error: String?,
-    onSend: (String) -> Unit,
+    onSend: (String) -> Boolean,
     draftKey: String,
 ) {
     var draft by rememberSaveable(draftKey) { mutableStateOf("") }
+    LaunchedEffect(restoreText) { if (draft.isBlank() && restoreText != null) draft = restoreText }
     val enabled = blockedReason == null && !busy
+    HorizontalDivider(color = Ink.Stroke)
     Column(
         Modifier
             .fillMaxWidth()
             .background(Ink.Surface)
-            .border(1.dp, Ink.Stroke)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         if (blockedReason != null) {
-            Text(blockedReason, color = Ink.Amber, fontSize = 11.5.sp, modifier = Modifier.padding(bottom = 8.dp, start = 4.dp))
+            Text(blockedReason, color = Ink.Amber, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp, start = 4.dp))
         } else if (error != null) {
-            Text(error, color = Ink.Red, fontSize = 11.5.sp, modifier = Modifier.padding(bottom = 8.dp, start = 4.dp))
+            Text(error, color = Ink.Red, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp, start = 4.dp))
         }
+        if (blockedReason != null && draft.isBlank()) return@Column
         Row(verticalAlignment = Alignment.Bottom) {
             OutlinedTextField(
                 value = draft,
-                onValueChange = { draft = it.take(4000) },
-                enabled = enabled,
-                placeholder = { Text(if (busy) "Mac 正在執行…" else "傳送文字指令到這個對話", fontSize = 14.sp) },
+                onValueChange = { if (it.length <= 4000) draft = it },
+                enabled = true,
+                placeholder = { Text(if (busy) "Mac 正在處理…" else "輸入訊息", fontSize = 14.sp) },
                 modifier = Modifier.weight(1f),
                 maxLines = 5,
                 shape = RoundedCornerShape(22.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = brand,
+                    focusedBorderColor = Ink.Accent,
                     unfocusedBorderColor = Ink.Stroke,
                     disabledBorderColor = Ink.Stroke,
                     focusedContainerColor = Ink.SurfaceHi,
@@ -481,21 +467,20 @@ private fun Composer(
                 Modifier
                     .size(52.dp)
                     .clip(CircleShape)
-                    .background(if (ready) brand else Ink.SurfaceHi)
+                    .background(if (ready) Ink.Accent else Ink.SurfaceHi)
                     .clickable(enabled = ready) {
                         val text = draft.trim()
-                        draft = ""
-                        onSend(text)
+                        if (onSend(text)) draft = ""
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 if (busy) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = brand)
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Ink.Accent)
                 } else {
                     Icon(
                         Icons.AutoMirrored.Filled.Send,
                         contentDescription = "傳送",
-                        tint = if (ready) Color.White else Ink.TextFaint,
+                        tint = if (ready) Ink.OnAccent else Ink.TextFaint,
                     )
                 }
             }
@@ -543,7 +528,7 @@ internal fun parseBlocks(src: String): List<MdBlock> {
 }
 
 internal fun inlineMarkdown(text: String, accent: Color): AnnotatedString = buildAnnotatedString {
-    val codeBg = Color(0x24FFFFFF)
+    val codeBg = accent.copy(alpha = 0.1f)
     val lines = text.lines()
     lines.forEachIndexed { idx, raw ->
         var line = raw
@@ -559,7 +544,7 @@ internal fun inlineMarkdown(text: String, accent: Color): AnnotatedString = buil
             val indent = line.length - trimmed.length
             line = " ".repeat(indent) + "• " + trimmed.substring(2)
         }
-        val base = if (headingLevel > 0) SpanStyle(fontWeight = FontWeight.Bold, fontSize = (17 - headingLevel).sp) else SpanStyle()
+        val base = if (headingLevel > 0) SpanStyle(fontWeight = FontWeight.Bold, fontSize = (21 - headingLevel).sp) else SpanStyle()
         withStyle(base) {
             var i = 0
             while (i < line.length) {

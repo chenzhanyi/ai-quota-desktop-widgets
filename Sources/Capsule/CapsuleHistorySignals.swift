@@ -31,7 +31,8 @@ final class HistorySignals {
     func start(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
         if stream != nil { return true }
         let roots = [".codex/sessions", ".claude/projects", ".dsh/sessions",
-                     ".gemini/antigravity/conversations"].map { home.appendingPathComponent($0).path }
+                     ".gemini/antigravity/conversations", ".gemini/antigravity-cli/conversations"]
+            .map { home.appendingPathComponent($0).path }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot)

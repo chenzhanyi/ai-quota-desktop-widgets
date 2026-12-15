@@ -6,6 +6,7 @@ import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -55,6 +56,7 @@ data class RemoteSessionInfo(
     val workspace: String = "",
     val updatedAt: Double = 0.0,
     val running: Boolean = false,
+    val readOnly: Boolean = false,
 )
 
 @Serializable
@@ -127,6 +129,13 @@ data class ChatState(
     val sendError: String? = null,
     val error: String? = null,
     val requestedAtMs: Long = 0L,
+    val pendingText: String? = null,
+    val pendingBaseTotal: Int = 0,
+    val sendRequestedAtMs: Long = 0L,
+    val olderRequestedAtMs: Long = 0L,
+    val sendReqId: String? = null,
+    val pageReqId: String? = null,
+    val olderReqId: String? = null,
 ) {
     val hasMore: Boolean get() = from > 0
 }
@@ -145,6 +154,7 @@ data class RemoteUiState(
     val profile: PairedProfile? = null,
     val lastRelayUrl: String = "",
     val socketConnected: Boolean = false,
+    val capsuleInsetDp: Int = 0,
     val macOnline: Boolean = false,
     val macLocked: Boolean = false,
     val allowLockedReplies: Boolean = false,
@@ -159,6 +169,7 @@ data class RemoteUiState(
     val sessionsLoaded: Boolean = false,
     val sessionsError: String? = null,
     val sessionsRequestedAtMs: Long = 0L,
+    val sessionsReqId: String? = null,
     val chats: Map<String, ChatState> = emptyMap(),
 )
 
@@ -166,11 +177,41 @@ object RemoteStateBus {
     private val _state = MutableStateFlow(RemoteUiState())
     val state: StateFlow<RemoteUiState> = _state.asStateFlow()
 
-    var onSendAction: ((PhoneOutboundPayload) -> Unit)? = null
+    var onSendAction: ((PhoneOutboundPayload) -> Boolean)? = null
+    var testCapsule: (() -> Unit)? = null
+    var onReconnect: (() -> Unit)? = null
     var onDisconnectAndUnpair: (() -> Unit)? = null
 
     fun update(transform: (RemoteUiState) -> RemoteUiState) {
-        _state.value = transform(_state.value)
+        _state.update(transform)
+    }
+}
+
+/** Main-thread only. Reserve a block before sending so process restarts cannot reuse a sequence.
+ * Gaps are valid in the v1 protocol. Incoming watermarks advance only after authentication. */
+internal class EnvelopeSequence(
+    private var reservedThrough: Int,
+    private var lastReceived: Int,
+    private val reserve: (Int) -> Boolean,
+    private val received: (Int) -> Unit,
+) {
+    private var issued = reservedThrough
+
+    fun next(): Int? {
+        if (issued == Int.MAX_VALUE) return null
+        if (issued == reservedThrough) {
+            val end = issued + minOf(256, Int.MAX_VALUE - issued)
+            if (!reserve(end)) return null
+            reservedThrough = end
+        }
+        return ++issued
+    }
+
+    fun accept(value: Int): Boolean {
+        if (value <= lastReceived) return false
+        lastReceived = value
+        received(value)
+        return true
     }
 }
 
@@ -199,7 +240,11 @@ class PairStore(context: Context) {
     }
 
     fun save(p: PairedProfile) {
-        prefs.edit()
+        val edit = prefs.edit()
+        if (prefs.getString("pairId", null) != p.pairId) {
+            edit.putInt("reservedThrough", 0).putInt("lastReceived", 0)
+        }
+        edit
             .putString("relayUrl", p.relayUrl)
             .putString("pairId", p.pairId)
             .putString("phoneToken", p.phoneToken)
@@ -207,6 +252,24 @@ class PairStore(context: Context) {
             .putString("macPub", p.macPublicKeyB64u)
             .putString("macName", p.macName)
             .apply()
+    }
+
+    internal fun sequences(pairId: String): EnvelopeSequence {
+        // Older installs did not save counters. Jump beyond old low sequence values once,
+        // without changing the wire format or resetting the peer's replay filter.
+        return EnvelopeSequence(
+            reservedThrough = prefs.getInt("reservedThrough", 1 shl 28),
+            lastReceived = prefs.getInt("lastReceived", 0),
+            reserve = { end ->
+                prefs.getString("pairId", null) == pairId &&
+                    prefs.edit().putInt("reservedThrough", end).commit()
+            },
+            received = { seq ->
+                if (prefs.getString("pairId", null) == pairId) {
+                    prefs.edit().putInt("lastReceived", seq).apply()
+                }
+            },
+        )
     }
 
     fun clear() {

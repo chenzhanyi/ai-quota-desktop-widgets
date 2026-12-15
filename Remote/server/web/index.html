@@ -1,102 +1,164 @@
 <!doctype html>
 <html lang="zh-Hant">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-  <meta name="theme-color" content="#0B0B0F" />
-  <title>AI 額度 · 遠程任務膠囊</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="theme-color" media="(prefers-color-scheme:light)" content="#f3f6fb">
+  <meta name="theme-color" media="(prefers-color-scheme:dark)" content="#0f141f">
+  <meta name="referrer" content="no-referrer">
+  <title>AI 額度 · 遠端膠囊</title>
   <style>
     :root {
-      --bg: #0B0B0F; --card: #15151B; --elev: #1E1E27;
-      --border: rgba(255,255,255,.11); --text: #F5F5F7; --sub: rgba(255,255,255,.68);
-      --green: #43DEAE; --amber: #FFD37C; --red: #E04F5F; --accent: #6366F1;
+      color-scheme: light dark;
+      --bg:#f3f6fb; --card:#fff; --elev:#edf1f8; --line:#dde4ef; --ink:#16243a; --dim:#50617a;
+      --accent:#2055c9; --on:#fff; --soft:#dde8ff; --green:#007354; --red:#b5263c; --amber:#8e5000;
     }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    @media (prefers-color-scheme:dark) {
+      :root {
+        --bg:#0f141f; --card:#1a2230; --elev:#242f40; --line:#303c50; --ink:#edf3ff; --dim:#b9c6da;
+        --accent:#a7c6ff; --on:#082c6f; --soft:#253f68; --green:#66dfbd; --red:#ffa9b4; --amber:#ffd184;
+      }
+    }
+    * { box-sizing:border-box }
     body {
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
-      background: var(--bg); color: var(--text); min-height: 100dvh;
-      padding: calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 24px);
+      margin:0; background:var(--bg); color:var(--ink);
+      font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Microsoft JhengHei",sans-serif;
+      padding:calc(16px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-left), env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom));
     }
-    .wrap { max-width: 460px; margin: 0 auto; }
-    .pill {
-      display: flex; align-items: center; gap: 10px; padding: 10px 16px;
-      background: linear-gradient(180deg,#16161C,#070709); border: 1px solid rgba(255,255,255,.16);
-      border-radius: 999px; box-shadow: 0 12px 32px rgba(0,0,0,.55); margin-bottom: 18px;
+    h1,h2,p { margin:0 }
+    h1 { font-size:clamp(25px,6vw,30px); line-height:1.3; letter-spacing:-.02em }
+    label { display:block; color:var(--dim); font-size:14px; font-weight:600; margin-bottom:6px }
+    input,textarea,button { font:inherit; color:inherit; border-radius:14px; width:100% }
+    input,textarea { padding:13px 15px; border:1px solid var(--line); background:var(--card) }
+    input::placeholder,textarea::placeholder { color:var(--dim); opacity:.86 }
+    :focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+    button { min-height:48px; padding:10px 16px; border:0; background:var(--accent); color:var(--on); font-weight:600; cursor:pointer; touch-action:manipulation }
+    button:active { opacity:.8 }
+    button:disabled { cursor:default; background:var(--elev); color:var(--dim) }
+    .error { color:var(--red); font-size:14px; margin-top:12px; text-align:center; overflow-wrap:anywhere }
+    .error:empty { margin:0 }
+    .wrap { max-width:660px; margin:auto }
+    header,.brand,.status,.bar,.task-head,.row-btns,.privacy { display:flex; align-items:center; gap:10px }
+    header,.bar { justify-content:space-between }
+    .brand { font-weight:700; font-size:17px }
+    .status { gap:6px; font-size:13px; color:var(--dim); font-weight:400 }
+    .dot { width:8px; height:8px; border-radius:50%; background:var(--dim); flex:none }
+    .dot.on { background:var(--green) }
+    .dot.warn { background:var(--amber) }
+    #pillSub,.session { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+    .brand,.brand>div,.status,.origin { min-width:0 }
+    .brand>svg { flex:none }
+    .ghost { width:auto; background:none; color:var(--accent); font-size:14px; font-weight:500; padding:10px; flex:none }
+    #logoutBtn { color:var(--dim); display:flex; align-items:center; gap:6px }
+    #pairBox { max-width:374px; margin:clamp(22px,7vh,80px) auto 0 }
+    .pair-art { display:block; width:min(82%,300px); margin:0 auto 24px }
+    #pairBox h1,.instructions { text-align:center }
+    .instructions { margin:12px auto 24px; color:var(--dim); font-size:15px; line-height:1.7; text-wrap:balance }
+    #pairBox input { margin-bottom:18px }
+    #codeInput { font-variant-numeric:tabular-nums; letter-spacing:.09em; text-transform:uppercase }
+    #pairBtn { min-height:52px; margin-top:4px }
+    .privacy { justify-content:center; font-size:13px; gap:6px; color:var(--dim); margin-top:20px }
+    .bar { margin:28px 0 8px }
+    #unpairBtn { color:var(--red); display:none }
+    .lock-banner { background:var(--card); color:var(--amber); border-radius:14px; padding:14px; font-size:14px }
+    h2 { font-size:15px; color:var(--dim); margin:18px 4px 12px }
+    .card { padding:clamp(16px,4vw,24px); border-radius:22px; background:var(--card); border:1px solid var(--line); margin-bottom:14px; overflow-wrap:anywhere }
+    .empty { text-align:center; padding:44px 18px }
+    .empty svg { display:block; margin:0 auto 14px; color:var(--accent) }
+    .empty p { color:var(--dim); font-size:14px; margin-top:6px }
+    .origin { flex:1 }
+    .session,.opt-desc { color:var(--dim); font-size:13px; margin-top:3px }
+    .mark,.chip { color:var(--green); background:color-mix(in srgb,currentColor 11%,transparent) }
+    .mark { width:40px; height:40px; flex:none; border-radius:14px; display:grid; place-items:center }
+    .mark.claude { color:#b84a22 }
+    .mark.deepseek,.mark.chat { color:var(--accent) }
+    .mark.antigravity { color:#7354c4 }
+    .mark.grok { color:var(--ink) }
+    @media (prefers-color-scheme:dark) {
+      .mark.claude { color:#ffad8d }
+      .mark.antigravity { color:#c2b2ff }
     }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: #666; flex: none; }
-    .dot.on { background: var(--green); box-shadow: 0 0 8px var(--green); }
-    .dot.warn { background: var(--amber); }
-    .pill-title { font-size: 13.5px; font-weight: 600; flex: 1; }
-    .pill-sub { font-size: 11px; color: var(--sub); }
-    .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 20px;
-      padding: 18px; margin-bottom: 14px;
-    }
-    h2 { margin: 0 0 8px; font-size: 17px; }
-    p.muted { margin: 0 0 12px; font-size: 12.5px; color: var(--sub); line-height: 1.5; }
-    input, textarea {
-      width: 100%; background: var(--elev); color: var(--text); border: 1px solid var(--border);
-      border-radius: 12px; padding: 11px 12px; font-size: 14px; margin-bottom: 10px; outline: none;
-    }
-    input:focus, textarea:focus { border-color: var(--accent); }
-    .btn {
-      width: 100%; border: 0; border-radius: 12px; padding: 12px 14px; font-size: 14px;
-      font-weight: 600; cursor: pointer; color: #fff; background: var(--accent);
-    }
-    .btn:disabled { opacity: .42; }
-    .btn.danger { background: #AE313A; }
-    .btn.ghost { background: rgba(255,255,255,.08); color: var(--text); }
-    .row-btns { display: flex; gap: 10px; margin-top: 12px; }
-    .chip {
-      display: inline-block; font-size: 11px; font-weight: 600; padding: 3px 8px;
-      border-radius: 999px; background: rgba(99,102,241,.2); color: #A5B4FC;
-    }
-    .q-title { font-size: 15px; font-weight: 600; margin: 12px 0 8px; line-height: 1.4; }
-    .opt {
-      display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
-      background: rgba(255,255,255,.05); border: 1px solid transparent; border-radius: 12px;
-      margin-bottom: 7px; cursor: pointer;
-    }
-    .opt.sel { border-color: var(--accent); background: rgba(99,102,241,.16); }
-    .opt-desc { font-size: 12px; color: var(--sub); margin-top: 2px; }
-    .segs { display: flex; gap: 3px; margin: 8px 0 12px; }
-    .seg { flex: 1; height: 6px; border-radius: 2px; background: rgba(255,255,255,.12); }
-    .seg.on { background: var(--accent); }
-    .detail {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
-      background: rgba(255,255,255,.06); padding: 11px; border-radius: 12px; white-space: pre-wrap;
-    }
-    .lock-banner {
-      background: rgba(255,211,124,.12); border: 1px solid rgba(255,211,124,.35);
-      color: var(--amber); padding: 10px 12px; border-radius: 12px; font-size: 12.5px; margin-bottom: 12px;
-    }
+    .chip { padding:4px 8px; font-size:12px; border-radius:8px; flex:none; font-weight:500 }
+    .chip.warn { color:var(--amber) }
+    .q-title { font-size:17px; font-weight:600; margin:22px 0 10px }
+    .q-title span { color:var(--dim); font-size:14px; font-weight:500 }
+    .opt { background:var(--elev); display:flex; align-items:center; gap:12px; text-align:left; color:var(--ink); font-size:15px; font-weight:500; margin:8px 0; padding:12px 14px; overflow-wrap:anywhere }
+    .opt.sel { background:var(--soft) }
+    .opt-desc { display:block; font-weight:400 }
+    .choice { flex:none; width:19px; height:19px; border:2px solid var(--dim); border-radius:50%; display:grid; place-items:center }
+    .choice.multi { border-radius:5px }
+    .sel .choice { border-color:var(--accent) }
+    .sel .choice::after { content:""; width:9px; height:9px; background:var(--accent); border-radius:50% }
+    .sel .multi { background:var(--accent) }
+    .sel .multi::after { width:4px; height:9px; border:solid var(--on); border-width:0 2px 2px 0; transform:translateY(-1px) rotate(45deg); border-radius:0 }
+    textarea { display:block; border-color:var(--dim); resize:vertical; margin-top:10px }
+    .detail { font:14px/1.6 ui-monospace,monospace; background:var(--elev); border-radius:12px; padding:12px; white-space:pre-wrap; margin-top:16px }
+    .row-btns { margin-top:16px }
+    .danger { background:var(--red); color:var(--bg) }
+    .close { width:40px; min-height:44px; padding:8px; color:var(--dim); display:grid; place-items:center; margin-right:-8px }
+    @media (min-width:700px) { header { padding:10px 0 18px; border-bottom:1px solid var(--line) } }
+    @media (max-height:680px) { #pairBox { margin-top:12px } .pair-art { width:180px; margin-bottom:12px } }
   </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="pill">
-    <span id="dot" class="dot"></span>
-    <div>
-      <div id="pillTitle" class="pill-title">AI 額度 · 遠程膠囊</div>
-      <div id="pillSub" class="pill-sub">尚未配對 Mac</div>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 54 32" width="42" height="26" aria-hidden="true">
+        <rect width="54" height="32" rx="16" fill="var(--accent)"/>
+        <circle cx="16" cy="16" r="9" fill="var(--on)"/>
+        <circle cx="16" cy="16" r="5" fill="var(--green)"/>
+        <path d="M32 16h10" stroke="var(--on)" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <div id="pillTitle">AI 額度 · 遠端膠囊</div>
+        <div class="status"><span id="dot" class="dot"></span><span id="pillSub" role="status">尚未配對 Mac</span></div>
+      </div>
     </div>
-    <button id="unpairBtn" class="btn ghost" style="width:auto;padding:6px 10px;font-size:12px;display:none">解除</button>
-  </div>
-
-  <div id="pairBox" class="card">
-    <h2>配對你的 Mac</h2>
-    <p class="muted">在 Mac 上打開「偏好設定 → 任務膠囊 → 遠程配對」，掃描二維碼或貼上一次性配對碼即可建立端對端加密連線。</p>
-    <input id="codeInput" placeholder="輸入 8 碼配對碼（例如 ABCD-2345）" autocomplete="off" />
-    <input id="nameInput" placeholder="這台手機名稱（例如 vivo X200 / OPPO Find）" />
-    <button id="pairBtn" class="btn">建立加密配對</button>
-    <p id="pairErr" class="muted" style="color:var(--amber);margin-top:8px"></p>
-  </div>
-
-  <div id="lockBanner" class="lock-banner" style="display:none">
-    Mac 目前已鎖定：原生視窗問卷需解鎖 Mac 後才能提交，你的草稿會保留。
-  </div>
-
-  <div id="tasksBox"></div>
+    <button id="logoutBtn" class="ghost">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/>
+      </svg>登出
+    </button>
+  </header>
+  <main>
+    <form id="pairBox">
+      <svg class="pair-art" viewBox="0 0 310 140" fill="none" aria-hidden="true">
+        <rect x="2" y="18" width="306" height="110" rx="55" fill="var(--soft)"/>
+        <g stroke="var(--ink)" stroke-width="4.5" fill="var(--card)">
+          <rect x="24" y="24" width="142" height="92" rx="11"/>
+          <rect x="224" y="6" width="66" height="128" rx="15"/>
+        </g>
+        <path d="M12 118h166" stroke="var(--ink)" stroke-width="8" stroke-linecap="round"/>
+        <path d="M80 28h30m139-12h16m-26 110h36" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/>
+        <path d="M55 80h80M55 92h47m142 1h26m-21 11h16" stroke="var(--soft)" stroke-width="6" stroke-linecap="round"/>
+        <rect x="51" y="47" width="88" height="18" rx="9" fill="var(--accent)"/>
+        <path d="M66 56h.1m9 0h.1m9 0h.1m10 0h29" stroke="var(--on)" stroke-width="5" stroke-linecap="round"/>
+        <path d="M181 64h.1m10 0h.1m10 0h.1m10 0h.1" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
+        <rect x="215" y="42" width="88" height="34" rx="17" fill="var(--accent)"/>
+        <circle cx="233" cy="59" r="9" fill="var(--on)"/><circle cx="233" cy="59" r="5" fill="var(--green)"/>
+        <path d="M251 55h37m-37 9h23" stroke="var(--on)" stroke-width="4" stroke-linecap="round"/>
+      </svg>
+      <h1>連接你的 Mac</h1>
+      <p class="instructions">在 Mac 上開啟「AI 額度」偏好設定，<br>到「任務膠囊」取得一次性配對碼。</p>
+      <label for="codeInput">配對碼</label>
+      <input id="codeInput" placeholder="ABCD-2345" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+      <label for="nameInput">裝置名稱（選填）</label>
+      <input id="nameInput" placeholder="我的手機" autocomplete="off" enterkeyhint="go">
+      <button id="pairBtn" type="submit">建立加密配對</button>
+      <p id="pairErr" class="error" role="alert"></p>
+      <p class="privacy">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>
+        </svg>提醒與回覆皆採用端對端加密
+      </p>
+    </form>
+    <div id="tasksHeader" hidden>
+      <div class="bar"><h1>提醒</h1><button id="unpairBtn" class="ghost">解除配對</button></div>
+      <p id="lockBanner" class="lock-banner" style="display:none">Mac 已鎖定。請先解鎖再回覆原生視窗的問題，草稿會保留。</p>
+    </div>
+    <div id="tasksBox"></div>
+  </main>
 </div>
 
 <script>
@@ -105,7 +167,25 @@ const b64uEnc = (u8) => btoa(String.fromCharCode(...u8)).replace(/\+/g,'-').repl
 const b64uDec = (s) => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
 
 const STORE_KEY = 'aiquota_remote_pair_v1';
-let state = { pair: null, aesKey: null, ws: null, seq: 1, macOnline: false, macLocked: false, tasks: [], drafts: {} };
+const sentKey = (pairId) => STORE_KEY + ':sent:' + pairId;
+let state = { pair: null, aesKey: null, ws: null, macOnline: false, macLocked: false, tasks: [], drafts: Object.create(null) };
+let pendingSend = Promise.resolve();
+
+function nextSequence(pairId) {
+  // Existing v1 pairings only counted in memory. Skip old low values once on upgrade.
+  const key = sentKey(pairId);
+  const saved = localStorage.getItem(key);
+  const last = saved === null ? 1 << 28 : Number(saved);
+  if (!Number.isInteger(last) || last < 0 || last >= 0x7fffffff) throw new Error('請解除並重新配對');
+  // Gaps are allowed. Persist before encryption so a reload cannot reuse this number.
+  localStorage.setItem(key, String(last + 1));
+  return last + 1;
+}
+
+function clearPair() {
+  if (state.pair) localStorage.removeItem(sentKey(state.pair.pairId));
+  localStorage.removeItem(STORE_KEY);
+}
 
 async function deriveAesKey(privJwk, macPubB64u, pairId) {
   const privKey = await crypto.subtle.importKey('jwk', privJwk, { name: 'X25519' }, false, ['deriveBits']);
@@ -122,7 +202,7 @@ async function deriveAesKey(privJwk, macPubB64u, pairId) {
 }
 
 async function encryptPayload(payload) {
-  const seq = state.seq++;
+  const seq = nextSequence(state.pair.pairId);
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const aad = new TextEncoder().encode(`${state.pair.pairId}|phone|${seq}`);
   const pt = new TextEncoder().encode(JSON.stringify(payload));
@@ -141,61 +221,91 @@ async function decryptPayload(env) {
 function updatePill() {
   const dot = document.getElementById('dot');
   const sub = document.getElementById('pillSub');
+  document.getElementById('tasksHeader').hidden = !state.pair;
   if (!state.pair) { dot.className = 'dot'; sub.textContent = '尚未配對 Mac'; return; }
   dot.className = state.macOnline ? 'dot on' : 'dot warn';
   sub.textContent = state.macOnline ? `已加密連線 · ${state.pair.macName}` : `等待 ${state.pair.macName} 上線…`;
   document.getElementById('lockBanner').style.display = state.macLocked ? 'block' : 'none';
 }
 
+function providerMark(provider) {
+  const icons = {
+    codex: 'M8 7l-5 5 5 5m8-10 5 5-5 5',
+    claude: 'M12 3v4m0 10v4M3 12h4m10 0h4M5 5l3 3m8 8 3 3M5 19l3-3m8-8 3-3',
+    antigravity: 'M10 5l2.3 6L18 13l-5.7 2.2L10 21l-2-5.8L2 13l6-2zM19 2v6m-3-3h6',
+    grok: 'M14 2 4 14h7l-1 8 10-12h-7z',
+    deepseek: 'M3 8q4-4 9 0t9 0M3 13q4-4 9 0t9 0M3 18q4-4 9 0t9 0',
+    chat: 'M3 4h18v13H9l-6 4zM8 9h8M8 13h5'
+  };
+  const key = Object.hasOwn(icons, provider) ? provider : 'chat';
+  return `<span class="mark ${key}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[key]}"/></svg></span>`;
+}
+
 function renderTasks() {
   const box = document.getElementById('tasksBox');
-  if (!state.pair) { box.innerHTML = ''; return; }
+  box.replaceChildren();
+  if (!state.pair) return;
   if (!state.tasks.length) {
-    box.innerHTML = '<div class="card"><p class="muted" style="margin:0;text-align:center">目前沒有待處理任務。當 Mac 上的 AI 完成工作或發起問卷時，這裡會即時彈出。</p></div>';
+    box.innerHTML = `<div class="card empty">
+      <svg width="52" height="52" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+        <circle cx="24" cy="24" r="24" fill="var(--soft)" stroke="none"/>
+        <path d="M24 11v2m-9 9a9 9 0 0 1 18 0v5l3 4H12l3-4zm6 13q3 4 6 0"/>
+      </svg><strong>目前沒有待處理的提醒</strong><p>Mac 上有新問題或任務完成時，會顯示在這裡。</p></div>`;
     return;
   }
-  box.innerHTML = '';
-  for (const t of state.tasks) {
-    const el = document.createElement('div');
+  const pending = state.tasks.filter(t => t.kind !== 'done');
+  const done = state.tasks.filter(t => t.kind === 'done');
+  for (const t of [...pending, ...done]) {
+    if (t === pending[0] || t === done[0]) {
+      const title = document.createElement('h2');
+      title.textContent = t.kind === 'done' ? '已完成' : `待處理 · ${pending.length}`;
+      box.appendChild(title);
+    }
+    const el = document.createElement('article');
     el.className = 'card';
-    const d = state.drafts[t.id] || (state.drafts[t.id] = (t.questions || []).map(() => ({ selected: [], other: '' })));
-    const head = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-      <div><strong>${esc(t.providerTitle || t.provider)}</strong> <span class="pill-sub">${esc(t.session || '')}</span></div>
-      <span class="chip">${esc(t.source || t.kind)}</span>
+    const questions = t.questions || [];
+    // A revised form can reuse its task ID. Never apply an earlier choice to a new option.
+    const schema = JSON.stringify(questions);
+    if (state.drafts[t.id]?.schema !== schema) {
+      state.drafts[t.id] = { schema, answers: questions.map(() => ({ selected: [], other: '' })) };
+    }
+    const d = state.drafts[t.id].answers;
+    const label = t.kind === 'done' ? '已完成' : t.kind === 'ask' ? '等待回覆' : t.kind === 'approval' ? '權限請求' : '待確認';
+    const close = `<button class="ghost close" aria-label="移除提醒" data-act="dismiss">
+      <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>`;
+    const head = `<div class="task-head">${providerMark(t.provider)}
+      <div class="origin"><strong>${esc(t.providerTitle || t.provider)}</strong>${t.session ? `<div class="session">${esc(t.session)}</div>` : ''}</div>
+      <span class="chip ${t.kind === 'approval' ? 'warn' : ''}">${label}</span>${t.kind === 'done' ? close : ''}
     </div>`;
     if (t.kind === 'done') {
-      el.innerHTML = head + `<h2 style="color:var(--green)">✓ 任務已完成</h2><div class="row-btns"><button class="btn ghost" data-act="dismiss">知道了</button></div>`;
+      el.innerHTML = head;
     } else if (t.kind === 'approval') {
-      el.innerHTML = head + `<h2>權限裁定</h2><div class="detail">${esc(t.detail || '')}</div>
-        <div class="row-btns"><button class="btn ghost" data-act="dismiss">回電腦處理</button><button class="btn danger" data-act="decline">拒絕本次操作</button></div>`;
+      el.innerHTML = head + `<div class="detail">${esc(t.detail || '')}</div>
+        <div class="row-btns"><button class="ghost" data-act="dismiss">回 Mac 處理</button><button class="danger" data-act="decline">拒絕本次操作</button></div>`;
     } else if (t.kind === 'ask') {
-      let answered = 0;
-      (t.questions || []).forEach((q, idx) => {
-        const cur = d[idx] || { selected: [], other: '' };
-        if (cur.selected.length > 0 || cur.other.trim()) answered++;
-      });
-      const segs = Array.from({ length: 16 }, (_, i) => `<div class="seg ${i < Math.round(answered * 16 / Math.max(1, t.questions.length)) ? 'on' : ''}"></div>`).join('');
-      let qsHtml = `<h2>回覆問題 <span class="pill-sub">${answered}/${t.questions.length}</span></h2><div class="segs">${segs}</div>`;
-      (t.questions || []).forEach((q, qi) => {
+      let qsHtml = '';
+      questions.forEach((q, qi) => {
         const cur = d[qi];
-        qsHtml += `<div class="q-title">${String(qi+1).padStart(2,'0')} · ${esc(q.question)}</div>`;
+        const prompt = q.allowOther && q.mode !== 'text' ? '其他回答' : '輸入你的回答';
+        qsHtml += `<div class="q-title">${questions.length > 1 ? `<span>${qi+1} / ${questions.length}　</span>` : ''}${esc(q.question)}</div>`;
         (q.options || []).forEach((o, oi) => {
           const sel = cur.selected.includes(oi);
-          qsHtml += `<div class="opt ${sel?'sel':''}" data-qi="${qi}" data-oi="${oi}">
-            <span>${q.mode==='multiple' ? (sel?'☑':'☐') : (sel?'◉':'○')}</span>
-            <div><div>${esc(o.label)} ${o.recommended?'<span class="chip">推薦</span>':''}</div>${o.description?`<div class="opt-desc">${esc(o.description)}</div>`:''}</div>
-          </div>`;
+          qsHtml += `<button class="opt ${sel?'sel':''}" data-qi="${qi}" data-oi="${oi}" aria-pressed="${sel}">
+            <span class="choice ${q.mode==='multiple'?'multi':''}"></span>
+            <span>${esc(o.label)} ${o.recommended?'<span class="chip">推薦</span>':''}${o.description?`<span class="opt-desc">${esc(o.description)}</span>`:''}</span>
+          </button>`;
         });
         if (q.allowOther || q.mode === 'text') {
-          qsHtml += `<textarea rows="2" placeholder="輸入你的回答…" data-text-qi="${qi}">${esc(cur.other)}</textarea>`;
+          qsHtml += `<textarea rows="2" placeholder="${prompt}" aria-label="${prompt}" data-text-qi="${qi}">${esc(cur.other)}</textarea>`;
         }
       });
       const lockedNative = state.macLocked && t.isNativeForm;
-      qsHtml += `<div class="row-btns"><button class="btn ghost" data-act="dismiss">忽略</button>
-        <button class="btn" data-act="submit" ${(answered < t.questions.length || lockedNative) ? 'disabled' : ''}>${lockedNative ? 'Mac 已鎖定' : '提交回答'}</button></div>`;
+      const ready = questions.length && questions.every((q, i) => d[i].selected.length || d[i].other.trim());
+      qsHtml += `<div class="row-btns"><button class="ghost" data-act="dismiss">移除提醒</button>
+        <button data-act="submit" ${(!ready || lockedNative) ? 'disabled' : ''}>${lockedNative ? 'Mac 已鎖定' : '送出回答'}</button></div>`;
       el.innerHTML = head + qsHtml;
     } else {
-      el.innerHTML = head + `<h2>請在原程式確認</h2><div class="detail">${esc(t.detail || '')}</div><div class="row-btns"><button class="btn ghost" data-act="dismiss">移除提醒</button></div>`;
+      el.innerHTML = head + `<div class="q-title">請在原程式確認</div><div class="detail">${esc(t.detail || '')}</div><div class="row-btns"><button class="ghost" data-act="dismiss">移除提醒</button></div>`;
     }
     el.addEventListener('click', async (ev) => {
       const opt = ev.target.closest('[data-qi]');
@@ -216,7 +326,7 @@ function renderTasks() {
       } else if (act === 'decline') {
         await sendRemote({ kind: 'decline', taskId: t.id });
       } else if (act === 'dismiss') {
-        await sendRemote({ kind: 'dismiss', taskId: t.id });
+        if (!await sendRemote({ kind: 'dismiss', taskId: t.id })) return;
         state.tasks = state.tasks.filter(x => x.id !== t.id);
         renderTasks();
       }
@@ -239,22 +349,39 @@ function renderTasks() {
 
 function esc(s) { return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
 
-async function sendRemote(payload) {
-  if (!state.ws || state.ws.readyState !== 1) return;
-  const env = await encryptPayload(payload);
-  state.ws.send(JSON.stringify(env));
+function sendRemote(payload) {
+  const { pair, ws } = state;
+  const active = () => pair && pair === state.pair && ws && ws === state.ws && ws.readyState === 1;
+  if (!active()) return Promise.resolve(false);
+  const send = async () => {
+    if (!active()) return false;
+    const env = await encryptPayload(payload);
+    if (!active()) return false;
+    ws.send(JSON.stringify(env));
+    return true;
+  };
+  // Web Crypto is asynchronous. Keep allocation, encryption and send in order, even
+  // when the old and new page overlap during a reload.
+  pendingSend = pendingSend.then(() => navigator.locks
+    ? navigator.locks.request(sentKey(pair.pairId), send)
+    : send()
+  ).catch(() => {
+    document.getElementById('pillSub').textContent = '無法傳送，請檢查瀏覽器儲存空間或重新配對';
+    return false;
+  });
+  return pendingSend;
 }
 
 function connectWS() {
   if (!state.pair) return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new WebSocket(`${proto}//${location.host}/v1/ws?token=${encodeURIComponent(state.pair.phoneToken)}`);
+  const ws = new WebSocket(`${proto}//${location.host}/v1/ws`, ['aiquota-v1', `bearer.${state.pair.phoneToken}`]);
   state.ws = ws;
   ws.onopen = async () => { await sendRemote({ kind: 'sync' }); };
   ws.onmessage = async (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === 'presence') { state.macOnline = !!msg.peerOnline; updatePill(); return; }
-    if (msg.type === 'revoked') { localStorage.removeItem(STORE_KEY); location.reload(); return; }
+    if (msg.type === 'revoked') { clearPair(); location.reload(); return; }
     if (msg.type === 'envelope') {
       try {
         const inner = await decryptPayload(msg);
@@ -273,14 +400,27 @@ function connectWS() {
       } catch (e) { console.error('decrypt failed', e); }
     }
   };
-  ws.onclose = () => { state.macOnline = false; updatePill(); if (state.pair) setTimeout(connectWS, 3000); };
+  ws.onclose = async ({ code }) => {
+    if (ws !== state.ws) return;
+    if (code === 4003) return location.reload();
+    state.macOnline = false;
+    updatePill();
+    if (!state.pair) return;
+    const session = await fetch('/v1/web/session', { cache: 'no-store' }).catch(() => null);
+    if (session?.status === 401) return location.reload();
+    if (ws === state.ws && state.pair) setTimeout(connectWS, 3000);
+  };
 }
+
+const invite = new URLSearchParams(location.search);
+const compactCode = code => (code || '').toUpperCase().replace(/[\s-]/g, '');
 
 async function claimPair() {
   const errEl = document.getElementById('pairErr'); errEl.textContent = '';
-  const code = document.getElementById('codeInput').value.trim().toUpperCase();
+  const compact = compactCode(document.getElementById('codeInput').value);
   const phoneName = document.getElementById('nameInput').value.trim() || navigator.userAgent.slice(0, 24);
-  if (!code) { errEl.textContent = '請輸入配對碼'; return; }
+  if (!/^[A-HJ-NP-Z2-9]{8}$/.test(compact)) { errEl.textContent = '請輸入 Mac 顯示的 8 碼配對碼。'; return; }
+  const code = compact.slice(0, 4) + '-' + compact.slice(4);
   try {
     const kp = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
     const pubSpki = new Uint8Array(await crypto.subtle.exportKey('spki', kp.publicKey));
@@ -290,33 +430,55 @@ async function claimPair() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pair_code: code, phone_pub: b64uEnc(pubRaw), phone_name: phoneName })
     });
+    if (res.status === 401) return location.reload();
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || '配對失敗');
-    state.pair = { pairId: data.pair_id, phoneToken: data.phone_token, macPub: data.mac_pub, macName: data.mac_name, privJwk };
-    localStorage.setItem(STORE_KEY, JSON.stringify(state.pair));
+    if (!res.ok) throw new Error(res.status === 404 || res.status === 409 ? '配對碼無效或已過期，請在 Mac 產生新碼。' : '請稍後再試。');
+    if (compactCode(invite.get('code')) === compact &&
+        ((invite.has('pair') && invite.get('pair') !== data.pair_id) || (invite.has('pub') && invite.get('pub') !== data.mac_pub))) {
+      throw new Error('配對資料與連結不符，請在 Mac 產生新碼。');
+    }
     state.aesKey = await deriveAesKey(privJwk, data.mac_pub, data.pair_id);
+    state.pair = { pairId: data.pair_id, phoneToken: data.phone_token, macPub: data.mac_pub, macName: data.mac_name, privJwk };
+    if (invite.has('code')) history.replaceState(null, '', location.pathname);
+    localStorage.setItem(sentKey(data.pair_id), '0');
+    localStorage.setItem(STORE_KEY, JSON.stringify(state.pair));
     document.getElementById('pairBox').style.display = 'none';
     document.getElementById('unpairBtn').style.display = 'inline-block';
     updatePill(); renderTasks(); connectWS();
   } catch (e) { errEl.textContent = '配對失敗：' + e.message; }
 }
 
-document.getElementById('pairBtn').onclick = claimPair;
+document.getElementById('pairBox').onsubmit = async event => {
+  event.preventDefault();
+  const button = document.getElementById('pairBtn');
+  if (button.disabled) return;
+  button.disabled = true;
+  try { await claimPair(); } finally { button.disabled = false; }
+};
+document.getElementById('logoutBtn').onclick = async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  const response = await fetch('/v1/web/logout', { method: 'POST' }).catch(() => null);
+  if (response?.ok || response?.status === 401) return location.reload();
+  button.disabled = false;
+  button.textContent = '重試登出';
+};
 document.getElementById('unpairBtn').onclick = async () => {
   if (state.pair) {
     await fetch('/v1/pair/revoke', { method: 'POST', headers: { 'Authorization': 'Bearer ' + state.pair.phoneToken } }).catch(() => {});
-    localStorage.removeItem(STORE_KEY);
+    clearPair();
     location.reload();
   }
 };
 
 (async () => {
-  const params = new URLSearchParams(location.search);
-  if (params.get('code')) document.getElementById('codeInput').value = params.get('code');
+  if (invite.get('code')) document.getElementById('codeInput').value = invite.get('code');
   const saved = localStorage.getItem(STORE_KEY);
   if (saved) {
     try {
-      state.pair = JSON.parse(saved);
+      const pair = JSON.parse(saved);
+      if (invite.get('code') && invite.get('pair') !== pair.pairId) return;
+      state.pair = pair;
       state.aesKey = await deriveAesKey(state.pair.privJwk, state.pair.macPub, state.pair.pairId);
       document.getElementById('pairBox').style.display = 'none';
       document.getElementById('unpairBtn').style.display = 'inline-block';
