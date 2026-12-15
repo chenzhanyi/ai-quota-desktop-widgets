@@ -48,8 +48,6 @@
 | 開啟，顯示名稱 | 1034×466 px | 467×466 px |
 | 關閉，隱藏名稱 | 1095×574 px | 527×574 px |
 
-**iOS 17 以上**的開發專案位於 [AIQuotaPhone.xcodeproj](https://github.com/chenzhanyi/ai-quota-desktop-widgets/tree/v1.8.0/Remote/ios/AIQuotaPhone.xcodeproj)。目前只完成模擬器測試，沒有 iPhone 實機安裝包。可從 [GitHub Actions](https://github.com/chenzhanyi/ai-quota-desktop-widgets/actions/workflows/ios.yml) 取得近期的模擬器 App 和測試畫面。
-
 ## 1. 部署自己的中繼
 
 下列兩種方式擇一。解壓服務端 ZIP 後進入 `AIQuota-v1.8.0-server/server/`。若使用原始碼，對應目錄是 `Remote/server/`。把以下範例的 `relay.example.com` 換成自己的網域。

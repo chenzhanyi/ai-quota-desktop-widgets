@@ -22,7 +22,7 @@
 
 其他 Android 10 以上機型（含 OPPO）尚未完成同等實機驗證。背景膠囊由 App 繪製，需要懸浮窗權限。
 
-Mac 版適用於 Apple Silicon、macOS 14 以上，採用本機簽章，未經 Apple 公證。iOS 17 以上專案提供原始碼及模擬器測試，尚未提供 iPhone 實機安裝包。
+Mac 版適用於 Apple Silicon、macOS 14 以上，採用本機簽章，未經 Apple 公證。
 
 [安裝與配對指南](Remote/README.md)
 

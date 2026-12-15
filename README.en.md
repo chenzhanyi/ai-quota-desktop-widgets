@@ -36,7 +36,7 @@ Keep your Mac awake with AIQuota running. Android can show a capsule over other 
 | **vivo X300 Pro** (V2502A, Android 17, OriginOS 7) | Tested pairing, encrypted conversations and replies, forms, background capsules, quota sync, access revocation, reconnection and home screen widgets with sample data. Background connections occasionally dropped. Check background activity and auto-start permissions if updates stall. |
 | **Xiaomi 10S** (M2102J2SC, Android 13, HyperOS 1.0.4.0) | Tested pairing, conversations and replies, background capsules, forms, completion alerts, reconnection and unpairing in v1.7.0. The new widgets still need verification on this model. |
 
-Other Android 10+ devices, including OPPO phones, have limited test coverage. The app draws its own capsule and requires overlay permission. The [iOS 17+ project](Remote/ios/AIQuotaPhone.xcodeproj) has only been tested in the simulator. There is no iPhone release build.
+Other Android 10+ devices, including OPPO phones, have limited test coverage. The app draws its own capsule and requires overlay permission.
 
 ### Quotas and Android home screen widgets
 
