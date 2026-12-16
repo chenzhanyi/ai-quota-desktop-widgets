@@ -4,21 +4,21 @@ Track AI quotas, token usage and remaining mobile data on your Mac. On Android, 
 
 [繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**　｜　[Changelog](CHANGELOG.md) · [All releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-## Download v1.8.1
+## Downloads · Mac v1.8.2
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| **Mac** | [DMG installer](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.dmg) · [ZIP archive](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.zip) | Apple Silicon, macOS 14 or later. Choose either format. |
-| **Android** | [Release APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 or later, paired with a Mac. |
-| **Server** | [Relay and web client ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | Host your own HTTPS relay with Docker Compose or Ubuntu and systemd. |
+| **Mac** | [v1.8.2 source ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/AIQuota-v1.8.2-macOS-source.zip) · [Build guide](docs/macos-signing.md#build-on-your-mac) | Apple Silicon, macOS 14 or later and Apple Command Line Tools. |
+| **Android v1.8.1** | [Release APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 or later, paired with a Mac. |
+| **Server v1.8.1** | [Relay and web client ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | Host your own HTTPS relay with Docker Compose or Ubuntu and systemd. |
 
-[SHA-256 checksums](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
+[Mac source SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/SHA256SUMS-v1.8.2.txt) · [Android and server SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
 
-**New in v1.8.1**　When your Mac is locked but awake, you can review native questions from session logs on your phone. Select answers now and submit them after unlocking the Mac. This release also fixes a crash when scrolling to the end of the Claude session list and adds previews for all eight Android widgets.
+**Mac v1.8.2 is source-only.** Prebuilt DMG and app ZIP downloads are paused until we can sign with Developer ID and complete Apple notarization. Keep Gatekeeper enabled.
 
-**Upgrading**　Update the Mac and Android apps together. You can keep your pairing and existing relay. If you use the browser client, [update the server and web files](Remote/README.md#升級既有中繼) too.
+**Build on your Mac**　Unzip the archive and open its folder in Terminal. After reviewing the source, run `bash build.sh`. No paid developer account is needed. If you already have a code signing identity, you can run `bash build.sh --choose-signing` once to select it. Quit the previous app and drag `build/AI 額度.app` into Applications. When switching from a prebuilt version, macOS may ask you to confirm permissions again.
 
-**For local widgets and reminders, the Mac app is all you need.** Quit the previous version from the menu bar and drag `AI 額度.app` into Applications. This build is locally signed and hasn't been notarized by Apple. Review permissions under **Settings → Access** if prompted after upgrading.
+**Android and relay**　Both stay at v1.8.1. If you already use those versions, keep your installation and pairing.
 
 ![AIQuota widgets on the Mac desktop](docs/images/en/overview-desktop.png)
 
@@ -125,7 +125,7 @@ Add widgets from the menu bar. In edit mode, move or resize them and choose a di
 
 Remote sync is off by default. When enabled, the Mac and phone use X25519, HKDF-SHA256 and AES-256-GCM to encrypt tasks, conversations, quota readings and tool icons. The relay sees device names, public keys, pairing and connection metadata, and briefly buffers encrypted messages. Browsers store pairing credentials locally. On shared devices, unpair before signing out.
 
-**Settings → Updates** compares your build with GitHub `main` and compiles updates locally. For custom signing, see the [signing and verification guide](docs/AI額度-1.6.4-簽章與原生問卷驗收.md).
+For local builds, **Settings → Updates** checks GitHub `main` and runs the selected repository’s build script after you confirm. Only use a repository you trust. Updates check the existing signing identity if you selected a certificate. See the [Mac signing guide](docs/macos-signing.md#build-on-your-mac).
 
 ## Build from source
 

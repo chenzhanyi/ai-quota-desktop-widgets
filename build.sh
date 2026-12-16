@@ -5,7 +5,8 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="AI 額度"
 EXEC_NAME="AIQuota"
 BUNDLE_ID="com.local.aiquota"
-APP_VERSION="1.8.1"
+APP_VERSION="1.8.2"
+BUILD_NUMBER=28
 # AIQUOTA_VARIANT=dev 產生可與正式版並存的開發驗收版：獨立 Bundle ID、設定資料夾與任務膠囊通道，
 # 不執行線上更新，也不支援 --install（避免替換 /Applications 內使用中的正式版）。
 VARIANT="${AIQUOTA_VARIANT:-}"
@@ -13,34 +14,72 @@ if [[ "$VARIANT" == "dev" ]]; then
   APP_NAME="AI 額度 Dev"
   BUNDLE_ID="com.local.aiquota.dev"
 elif [[ -n "$VARIANT" ]]; then
-  echo "❌ 未知的 AIQUOTA_VARIANT：$VARIANT（僅支援 dev）" >&2
+  echo "❌ 未知的 AIQUOTA_VARIANT：${VARIANT}（僅支援 dev）" >&2
   exit 1
 fi
 DEFAULT_REPO_URL="https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
-GIT_SHA_FULL="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo "")"
+GIT_SHA_FULL=""
+if [[ -e "$ROOT_DIR/.git" ]]; then
+  GIT_SHA_FULL="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || true)"
+elif [[ -f "$ROOT_DIR/SOURCE_REVISION" ]]; then
+  GIT_SHA_FULL="$(cat "$ROOT_DIR/SOURCE_REVISION")"
+  [[ "$GIT_SHA_FULL" =~ ^[[:xdigit:]]{40}$ ]] || { echo "無效的 SOURCE_REVISION" >&2; exit 1; }
+fi
 BUILD_DIR="$ROOT_DIR/build"
-APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
-CONTENTS_DIR="$APP_BUNDLE/Contents"
-MACOS_DIR="$CONTENTS_DIR/MacOS"
-RES_DIR="$CONTENTS_DIR/Resources"
 
 INSTALL=0
+CHOOSE_SIGNING=0
+RELEASE_MODE=""
 for arg in "$@"; do
-  if [[ "$arg" == "--install" ]]; then
-    INSTALL=1
-  fi
+  case "$arg" in
+    --install) INSTALL=1 ;;
+    --choose-signing) CHOOSE_SIGNING=1 ;;
+    --release|--check-release) RELEASE_MODE="$arg" ;;
+    *) echo "用法：bash build.sh [--choose-signing] [--install] | --check-release | --release" >&2; exit 2 ;;
+  esac
 done
-if [[ "$INSTALL" -eq 1 && "$VARIANT" == "dev" ]]; then
-  echo "❌ 開發驗收版不可安裝至 /Applications，請直接開啟 build 內的 App。" >&2
+if [[ "$VARIANT" == dev && ( "$INSTALL" == 1 || "$CHOOSE_SIGNING" == 1 || -n "$RELEASE_MODE" ) ]]; then
+  echo "❌ 開發驗收版僅供本機測試，請直接開啟 build 內的 App。" >&2
   exit 1
 fi
+
+RELEASE_WORK=""
+ZSTD_OBJ=""
+cleanup_build() {
+  if [[ -n "$ZSTD_OBJ" ]]; then rm -rf "$ZSTD_OBJ"; fi
+  if [[ -n "$RELEASE_WORK" ]]; then rm -rf "$RELEASE_WORK"; fi
+}
+trap cleanup_build EXIT
 
 # Optional per-Mac certificate pin. The private key never leaves the user's
 # Keychain. A missing identity must fail a pinned build, never fall back to ad hoc.
 SIGN_IDENTITY="${AIQUOTA_SIGN_IDENTITY:--}"
 SIGN_PIN="$HOME/Library/Application Support/AIQuota/signing-identity.sha1"
 VERIFY_SIGNING=()
-if [[ "$VARIANT" != dev && ( -e "$SIGN_PIN" || -L "$SIGN_PIN" ) ]]; then
+if [[ -n "$RELEASE_MODE" ]]; then
+  if [[ "$#" -ne 1 || -n "${AIQUOTA_SIGN_IDENTITY:-}" ]]; then
+    echo "❌ 發行建置不能混用本機簽章、安裝或其他選項。" >&2
+    exit 2
+  fi
+  source "$ROOT_DIR/scripts/macos-release.sh"
+  check_release_credentials
+  if [[ "$RELEASE_MODE" == --check-release ]]; then exit 0; fi
+  VARIANT="distribution"
+  mkdir -p "$BUILD_DIR/releases"
+  RELEASE_DEST="$BUILD_DIR/releases/v$APP_VERSION"
+  if [[ -e "$RELEASE_DEST" || -L "$RELEASE_DEST" ]]; then
+    echo "❌ 已有發行目錄，請先核對並移走舊檔：$RELEASE_DEST" >&2
+    exit 1
+  fi
+  RELEASE_WORK="$(mktemp -d "$BUILD_DIR/.release.XXXXXX")"
+  BUILD_DIR="$RELEASE_WORK"
+  SIGN_IDENTITY="$AIQUOTA_DEVELOPER_ID_SHA1"
+  VERIFY_SIGNING+=("-R=identifier \"$BUNDLE_ID\" and $DEVELOPER_ID_REQUIREMENT")
+elif [[ "$CHOOSE_SIGNING" == 1 ]]; then
+  source "$ROOT_DIR/scripts/local-signing.sh"
+  choose_local_identity
+  VERIFY_SIGNING+=("-R=identifier \"$BUNDLE_ID\" and certificate leaf = H\"$SIGN_IDENTITY\"")
+elif [[ "$VARIANT" != dev && ( -e "$SIGN_PIN" || -L "$SIGN_PIN" ) ]]; then
   if [[ ! -f "$SIGN_PIN" || -L "$SIGN_PIN" || ! -O "$SIGN_PIN" ]]; then
     echo "❌ 請檢查 AI 額度的本機簽章設定檔與擁有者。" >&2
     exit 1
@@ -58,6 +97,11 @@ if [[ "$VARIANT" != dev && ( -e "$SIGN_PIN" || -L "$SIGN_PIN" ) ]]; then
   SIGN_IDENTITY="$PIN"
   VERIFY_SIGNING+=("-R=identifier \"$BUNDLE_ID\" and certificate leaf = H\"$PIN\"")
 fi
+
+APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
+CONTENTS_DIR="$APP_BUNDLE/Contents"
+MACOS_DIR="$CONTENTS_DIR/MacOS"
+RES_DIR="$CONTENTS_DIR/Resources"
 
 # On a direct installation preserve any existing certificate requirement even
 # if the user removed the pin file. A first transition from ad hoc is allowed.
@@ -87,12 +131,12 @@ while IFS= read -r file; do
 done < <(find "$ROOT_DIR/Sources" -name '*.swift' | sort)
 
 MOD_CACHE="/tmp/aiquota-swift-module-cache"
+if [[ -n "$RELEASE_WORK" ]]; then MOD_CACHE="$RELEASE_WORK/module-cache"; fi
 mkdir -p "$MOD_CACHE"
 
 echo "==> 編譯內附 Zstandard 1.5.7 解碼器（僅解壓功能，BSD 授權）..."
 ZSTD_SRC="$ROOT_DIR/ThirdParty/zstd/lib"
 ZSTD_OBJ="$(mktemp -d "${TMPDIR:-/tmp}/aiquota-zstd.XXXXXX")"
-trap 'rm -rf "$ZSTD_OBJ"' EXIT
 for unit in common/debug common/entropy_common common/error_private common/fse_decompress common/pool \
             common/threading common/xxhash common/zstd_common decompress/huf_decompress decompress/zstd_ddict \
             decompress/zstd_decompress decompress/zstd_decompress_block; do
@@ -152,7 +196,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>27</string>
+    <string>${BUILD_NUMBER}</string>
     <key>GitCommitSHA</key>
     <string>${GIT_SHA_FULL}</string>
     <key>GitRepoURL</key>
@@ -267,10 +311,22 @@ try! icns.write(to: URL(fileURLWithPath: outFile))
 SWIFT_ICON
 
 echo "==> 簽章與驗證..."
-/usr/bin/codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
-verify_bundle "$APP_BUNDLE"
+if [[ "$RELEASE_MODE" == --release ]]; then
+  /usr/bin/codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp "$APP_BUNDLE"
+else
+  /usr/bin/codesign --force --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+fi
+if ! verify_bundle "$APP_BUNDLE"; then
+  echo "❌ App 簽章或身分不符，已停止。若從舊安裝檔轉為自行建置，請參閱 Mac 簽章指南。" >&2
+  exit 1
+fi
 
-echo "✅ 編譯完成：$APP_BUNDLE"
+if [[ "$RELEASE_MODE" == --release ]]; then
+  package_macos_release
+  exit 0
+fi
+if [[ "$CHOOSE_SIGNING" == 1 ]]; then remember_local_identity; fi
+echo "✅ 本機編譯完成（未經 Apple 公證，僅供自用）：$APP_BUNDLE"
 
 if [[ "$INSTALL" -eq 1 ]]; then
   TARGET="/Applications/${APP_NAME}.app"

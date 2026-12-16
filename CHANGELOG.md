@@ -1,5 +1,20 @@
 # AI 額度更新日誌
 
+## v1.8.2（2026-12-16）
+
+**Mac 改為從原始碼安裝。** 這次只提供原始碼 ZIP，沒有預先編譯的 App 或 DMG。待 Developer ID 簽章、Apple 公證和票證驗證完成後，再恢復提供 Mac 安裝檔。請保留 Gatekeeper 的安全檢查。
+
+[Mac 原始碼 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/AIQuota-v1.8.2-macOS-source.zip) · [SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/SHA256SUMS-v1.8.2.txt) · [安裝與簽章指南](docs/macos-signing.md)
+
+- Apple Silicon、macOS 14 以上。安裝 Apple Command Line Tools，確認下載來源可信後，在解壓縮的資料夾執行 `bash build.sh`。本機建置無須付費的開發者帳號。
+- 若鑰匙圈已有自己的程式碼簽章憑證及私鑰，第一次可改用 `bash build.sh --choose-signing`。驗證成功後會保存公開指紋，後續建置沿用同一身分。
+- 從舊版 DMG 或 App ZIP 轉用自己的簽章時，先結束舊版，手動將 `build/AI 額度.app` 拖入「應用程式」。macOS 可能要求再次確認權限。
+- 原始碼更新保留 macOS 隔離標記，編譯等待上限由 3 分鐘延長至 15 分鐘。未來的 Developer ID 發行版會檢查 GitHub Releases，不會執行遠端建置腳本。
+
+Android 和服務端維持 v1.8.1，已配對的裝置可以繼續使用。[Android APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) · [服務端與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) · [SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt)
+
+---
+
 ## v1.8.1（2026-12-15）
 
 Mac 鎖定但仍保持喚醒時，已配對的手機可以收到會話紀錄中的原生問卷。你可以先在手機選好答案，解鎖 Mac 後再送出。

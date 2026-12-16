@@ -4,10 +4,10 @@
 
 | 下載 | 使用條件 |
 | --- | --- |
-| [Mac 安裝映像 DMG](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.dmg) · [Mac 壓縮檔 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.zip) | Apple Silicon、macOS 14 以上。兩者擇一，將「AI 額度.app」放入「應用程式」。 |
+| [Mac v1.8.2 原始碼 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/AIQuota-v1.8.2-macOS-source.zip) · [安裝指南](../docs/macos-signing.md) | Apple Silicon、macOS 14 以上。安裝 Apple Command Line Tools 後，在解壓縮資料夾執行 `bash build.sh`。 |
 | [Android APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 以上。安裝後開啟「AI 額度膠囊」。 |
 | [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | 準備可連上網際網路的主機、自己的網域與 HTTPS。已有中繼可直接進行 Mac 設定。 |
-| [SHA-256 校驗碼](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) | 可用 `shasum -a 256 檔名` 核對下載內容。 |
+| [Mac 原始碼 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/SHA256SUMS-v1.8.2.txt) · [Android 和服務端 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) | 可用 `shasum -a 256 檔名` 核對下載內容。 |
 
 ## Android 適配機型
 
@@ -24,7 +24,7 @@
 
 ## 手機額度與桌面掛件
 
-請將 Mac 和 Android 都升級至 v1.8.1。使用 Android 可沿用 v1.7.0 或 v1.8.0 中繼及現有配對。若使用瀏覽器，請一併[更新中繼與網頁](#升級既有中繼)，讓作答按鈕跟隨 Mac 的鎖定狀態。
+Mac v1.8.2 調整了簽章與發行流程，遠端功能沿用 v1.8.1。Android 和服務端最新版本為 v1.8.1。使用 Android 可沿用 v1.7.0 或 v1.8.0 中繼及現有配對。若使用瀏覽器，請一併[更新中繼與網頁](#升級既有中繼)，讓作答按鈕跟隨 Mac 的鎖定狀態。
 
 1. 在 Mac 小工具完成資料來源授權，確認卡片已有讀數。配對手機後開啟「額度」，即可查看 Codex、Claude、Antigravity、DeepSeek、eSIM、Grok Bot 和 Token 總覽。手機不需要開發工具的帳密或 API 金鑰。
 2. 在 Android 主畫面長按空白處，在小工具清單找到「AI 額度膠囊」。可選「AI 額度」總覽或任一張獨立卡片。點一下卡片可開啟完整額度頁。桌面會直接顯示用量，請留意旁人可見的內容。

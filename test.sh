@@ -14,6 +14,8 @@ export CFFIXED_USER_HOME="$OUT_DIR/home" DSH_HOME="$OUT_DIR/home/.dsh" GROKBOT_P
 echo "==> [1/6] Shell 語法檢查 (build.sh & test.sh)..."
 bash -n "$ROOT_DIR/build.sh"
 bash -n "$ROOT_DIR/test.sh"
+for script in scripts/*.sh; do bash -n "$script"; done
+bash Tests/MacSigningTests.sh "$OUT_DIR"
 bash -n "$ROOT_DIR/Tests/Capsule/run-capsule-tests.sh"
 
 echo "==> [2/6] ClaudeReadyTests..."

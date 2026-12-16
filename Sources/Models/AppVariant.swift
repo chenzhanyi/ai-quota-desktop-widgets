@@ -5,6 +5,8 @@ import Foundation
 enum AppVariant {
     static let identifier: String = (Bundle.main.object(forInfoDictionaryKey: "AIQuotaVariant") as? String) ?? ""
     static var isDevelopment: Bool { identifier == "dev" }
+    /// Public builds check GitHub Releases. They must never execute a fetched build.sh.
+    static var isDistribution: Bool { identifier == "distribution" }
     /// ~/Library/Application Support 底下的資料夾名稱
     static var supportFolderName: String { isDevelopment ? "AIQuota-Dev" : "AIQuota" }
 

@@ -15,6 +15,7 @@ enum UpdatePhase: Equatable {
     case checking
     case upToDate(currentSHA: String)
     case updateAvailable(currentSHA: String, remote: RemoteCommitInfo)
+    case releaseChecked(newerVersion: String?)
     case pulling
     case building
     case installing
@@ -24,6 +25,8 @@ enum UpdatePhase: Equatable {
 @MainActor
 final class AppUpdater: ObservableObject {
     nonisolated static let defaultRepoURL = "https://github.com/chenzhanyi/ai-quota-desktop-widgets.git"
+    nonisolated static let releasesURL = URL(string: "https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases")!
+    let usesReleaseUpdates: Bool
 
     @Published var phase: UpdatePhase = .idle
     @Published var progressLog: [String] = []
@@ -34,7 +37,8 @@ final class AppUpdater: ObservableObject {
     typealias RemoteLookup = @MainActor (String) async -> RemoteCommitInfo?
     private let lookupRemote: RemoteLookup
 
-    init(lookupRemote: RemoteLookup? = nil) {
+    init(usesReleaseUpdates: Bool = AppVariant.isDistribution, lookupRemote: RemoteLookup? = nil) {
+        self.usesReleaseUpdates = usesReleaseUpdates
         self.lookupRemote = lookupRemote ?? { repo in
             if let info = await Self.fetchGitHubCommitAPI(repoURL: repo) { return info }
             return await Self.fetchViaGitLsRemote(repoURL: repo)
@@ -88,6 +92,7 @@ final class AppUpdater: ObservableObject {
 
     var hasUpdateAvailable: Bool {
         if case .updateAvailable = phase { return true }
+        if case .releaseChecked(.some) = phase { return true }
         return false
     }
 
@@ -114,11 +119,29 @@ final class AppUpdater: ObservableObject {
 
     func checkForUpdates(repoURL: String) async {
         guard !isActivelyUpdating else { return }
-        let cleanRepo = Self.normalizeRepoURL(repoURL)
+        let cleanRepo = usesReleaseUpdates ? Self.defaultRepoURL : Self.normalizeRepoURL(repoURL)
         checkRequestSeq &+= 1
         let mySeq = checkRequestSeq
         lastCheckedRepoURL = cleanRepo
         phase = .checking
+
+        if usesReleaseUpdates {
+            let result: UpdatePhase
+            do {
+                let url = URL(string: "https://api.github.com/repos/chenzhanyi/ai-quota-desktop-widgets/releases")!
+                var request = URLRequest(url: url, timeoutInterval: 12)
+                request.setValue("AIQuota-Mac-Updater/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+                result = .releaseChecked(newerVersion: try Self.newerMacRelease(in: data, than: currentVersion))
+            } catch {
+                result = .failed(L("無法檢查發行版本，請稍後再試。", "无法检查发布版本，请稍后重试。", "Could not check releases. Try again later."))
+            }
+            guard mySeq == checkRequestSeq else { return }
+            lastCheckedAt = Date()
+            phase = result
+            return
+        }
 
         // 優先查詢 GitHub REST API（可拿到 commit 訊息與時間），若遇限流回退 git ls-remote
         let remoteInfo = await lookupRemote(cleanRepo)
@@ -142,10 +165,35 @@ final class AppUpdater: ObservableObject {
         }
     }
 
+    /// Only use version metadata for the notification. Never open an API-provided URL
+    /// or treat a mobile-only release, source archive or older tag as a Mac update.
+    nonisolated static func newerMacRelease(in data: Data, than current: String) throws -> String? {
+        struct Release: Decodable {
+            struct Asset: Decodable { let name: String }
+            let tag_name: String
+            let draft, prerelease: Bool
+            let assets: [Asset]
+        }
+        let releases = try JSONDecoder().decode([Release].self, from: data)
+        var latest = current
+        for release in releases where !release.draft && !release.prerelease {
+            let tag = release.tag_name
+            guard tag.wholeMatch(of: #/v[0-9]+\.[0-9]+\.[0-9]+/#) != nil,
+                  release.assets.contains(where: { $0.name == "AIQuota-\(tag)-macOS-arm64.dmg" }) else { continue }
+            let version = String(tag.dropFirst())
+            if version.compare(latest, options: .numeric) == .orderedDescending { latest = version }
+        }
+        return latest == current ? nil : latest
+    }
+
     // MARK: - 2. 先比對線上與本機版本，有新版才拉取編譯並自動重啟（force=true 時才強制重編）
 
     func performUpdate(repoURL: String, expectedSHA: String? = nil, force: Bool = false) async {
         guard !isBusy else { return }
+        guard !usesReleaseUpdates else {
+            phase = .failed(L("請從 GitHub Releases 下載 Mac 發行版。", "请从 GitHub Releases 下载 Mac 发布版。", "Download the Mac app from GitHub Releases."))
+            return
+        }
         let cleanRepo = Self.normalizeRepoURL(repoURL)
         lastCheckedRepoURL = cleanRepo
         progressLog = []
@@ -270,14 +318,14 @@ final class AppUpdater: ObservableObject {
         let requiredIdentity = signing.requirement
         // Step 2: 執行 build.sh 編譯最新 App Bundle 並驗證簽章
         phase = .building
-        appendLog(L("正在使用系統 Swift 編譯新版本（約需 15～30 秒）…", "正在使用系统 Swift 编译新版本（约需 15～30 秒）…", "Compiling with system Swift (~15–30s)…"))
+        appendLog(L("正在本機編譯新版，可能需要幾分鐘…", "正在本机编译新版，可能需要几分钟…", "Building locally. This may take a few minutes…"))
 
         let buildResult = await Task.detached(priority: .userInitiated) { () -> Result<URL, Error> in
             let buildScript = repoDir.appendingPathComponent("build.sh")
             guard FileManager.default.fileExists(atPath: buildScript.path) else {
                 return .failure(Self.err(L("倉庫中找不到 build.sh 編譯腳本", "仓库中找不到 build.sh 编译脚本", "build.sh not found in repository")))
             }
-            let res = Self.runShell("/bin/bash", args: [buildScript.path], cwd: repoDir.path, timeout: 180)
+            let res = Self.runShell("/bin/bash", args: [buildScript.path], cwd: repoDir.path, timeout: 900)
             guard res.status == 0 else {
                 let tail = String((res.stderr.isEmpty ? res.stdout : res.stderr).suffix(300))
                 return .failure(Self.err(L("編譯失敗：\(tail)", "编译失败：\(tail)", "Build failed: \(tail)")))
@@ -421,7 +469,6 @@ final class AppUpdater: ObservableObject {
             launch_replacement >/dev/null 2>&1 || true
             exit 1
           fi
-          /usr/bin/xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
           if ! launch_replacement >/dev/null 2>&1; then
             log_err "New version failed to launch; rolled back to previous version."
             rm -rf "$TARGET" 2>/dev/null || true

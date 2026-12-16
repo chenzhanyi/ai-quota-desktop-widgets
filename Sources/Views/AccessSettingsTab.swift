@@ -286,7 +286,10 @@ struct AccessSettingsTab: View {
         let kind: String
         switch AppSigning.running {
         case .adHoc: kind = L("臨時簽章，重新建置後可能需要再次授權。","临时签名，重新构建后可能需要再次授权。","Ad-hoc signature. Rebuilding may require new permissions.")
-        case .certificate: kind = L("憑證簽章 · 更新時核對程式身分","证书签名 · 更新时核对程序身份","Certificate signature · Identity checked on update")
+        case .certificate:
+            kind = AppVariant.isDistribution
+                ? L("發行版 · 請從 GitHub Releases 更新", "发布版 · 请从 GitHub Releases 更新", "Distribution build · Update from GitHub Releases")
+                : L("本機憑證簽章 · 更新時核對程式身分","本地证书签名 · 更新时核对程序身份","Local certificate · Identity checked on update")
         case .invalid: kind = L("無法核對程式簽章","无法核对程序签名","Cannot verify signing identity")
         }
         return "\(Bundle.main.bundleURL.lastPathComponent) \(version)  ·  \(kind)"

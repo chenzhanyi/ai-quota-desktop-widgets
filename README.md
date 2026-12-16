@@ -4,21 +4,21 @@
 
 **繁體中文** · [简体中文](README.zh-CN.md) · [English](README.en.md)　｜　[更新日誌](CHANGELOG.md) · [歷史版本](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-## 下載 v1.8.1
+## 下載 · Mac v1.8.2
 
 | 平台 | 下載 | 使用條件 |
 | --- | --- | --- |
-| **Mac** | [DMG 安裝映像](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.dmg) · [ZIP 壓縮檔](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-macOS-arm64.zip) | Apple Silicon，macOS 14 以上。兩種格式擇一。 |
-| **Android** | [正式版 APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 以上，需配對 Mac。 |
-| **服務端** | [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | 自架 HTTPS 中繼。支援 Docker Compose 或 Ubuntu 搭配 systemd。 |
+| **Mac** | [v1.8.2 原始碼 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/AIQuota-v1.8.2-macOS-source.zip) · [安裝指南](docs/macos-signing.md) | Apple Silicon、macOS 14 以上，需 Apple Command Line Tools。 |
+| **Android v1.8.1** | [正式版 APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 以上，需配對 Mac。 |
+| **服務端 v1.8.1** | [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | 自架 HTTPS 中繼。支援 Docker Compose 或 Ubuntu 搭配 systemd。 |
 
-[SHA-256 校驗碼](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [部署、配對與疑難排解](Remote/README.md) · [Mac 任務膠囊指南](Resources/Capsule/CapsuleGuide.md)
+[Mac 原始碼 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/SHA256SUMS-v1.8.2.txt) · [Android 與服務端 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [部署、配對與疑難排解](Remote/README.md) · [Mac 任務膠囊指南](Resources/Capsule/CapsuleGuide.md)
 
-**v1.8.1 更新重點**　Mac 鎖定但仍保持喚醒時，手機可收到會話紀錄中的原生問卷，先選答案，解鎖 Mac 後再送出。修正 Android 滑到 Claude 對話列表底部時的閃退，並補齊八款桌面掛件的預覽。
+**Mac v1.8.2 只提供原始碼。** 這次暫停提供預先編譯的 DMG 和 App ZIP，等 Developer ID 簽章和 Apple 公證完成後再恢復。請保留 Gatekeeper 的安全檢查。
 
-**升級方式**　更新 Mac 與 Android，保留現有配對。只用 Android 可沿用原中繼。使用瀏覽器時，請一併[更新服務端與網頁](Remote/README.md#升級既有中繼)。
+**在自己的 Mac 安裝**　解壓縮後，在「終端機」進入原始碼資料夾，確認來源可信後執行 `bash build.sh`。無須付費開發者帳號。若已有自己的程式碼簽章憑證，第一次可改用 `bash build.sh --choose-signing`。結束舊版後，把 `build/AI 額度.app` 拖到「應用程式」。從舊安裝檔換版時，macOS 可能要求重新確認權限。
 
-**只在 Mac 使用**，下載 Mac 版即可。先從選單列結束舊版，把 `AI 額度.app` 拖入「應用程式」。這個版本使用本機簽章，未經 Apple 公證。更新後若系統要求，請在「偏好設定 → 授權中心」重新確認權限。
+**手機與中繼**　Android 和服務端維持 v1.8.1。已使用這兩個版本的使用者無須重裝或重新配對。
 
 ![Mac 桌面上的 AI 額度小工具](docs/images/overview-desktop.png)
 
@@ -125,7 +125,7 @@ Mac 保持開機並執行「AI 額度」。手機可以在其他 App 上方顯�
 
 手機遠端同步預設關閉。啟用後，Mac 與手機使用 X25519、HKDF-SHA256 和 AES-256-GCM 加密傳送額度、工具圖示、任務與對話內容。中繼可見裝置名稱、公鑰、配對與連線資訊，會短暫緩存密文。瀏覽器在本機保存配對憑證，公用裝置用完請先解除配對再登出。
 
-「偏好設定 → 版本更新」可比對 GitHub `main`，在本機編譯更新。自訂簽章請參閱[簽章與驗收說明](docs/AI額度-1.6.4-簽章與原生問卷驗收.md)。
+原始碼版的「偏好設定 → 版本更新」會比對 GitHub `main`。確認後會執行所選倉庫的建置腳本，請只使用信任的來源。若已選用本機憑證，更新會核對原有身分。[本機簽章與發行說明](docs/macos-signing.md)
 
 ## 從原始碼建置
 

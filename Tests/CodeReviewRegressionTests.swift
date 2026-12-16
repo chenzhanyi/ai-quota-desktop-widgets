@@ -132,6 +132,30 @@ enum CodeReviewRegressionTests {
         let pinned = AppUpdater.makeSafeSwapScript(currentPID:999_999,stagedPath:"/demo/from",targetPath:"/demo/to",
             errorLogPath:"/demo/log",requiredIdentity:example)
         precondition(pinned.contains("'-R="+example+"'") && pinned.contains("--verify --deep --strict"))
+        precondition(!pinned.contains("quarantine") && !pinned.contains("xattr"))
+        let distribution = AppUpdater(usesReleaseUpdates: true) { _ in
+            preconditionFailure("Release builds must never fetch a source update")
+        }
+        for force in [false, true] {
+            await distribution.performUpdate(repoURL: "https://example.org/other", force: force)
+            guard case .failed = distribution.phase else { preconditionFailure("Rebuild must be disabled") }
+        }
+        func release(_ tag: String, draft: Bool = false, prerelease: Bool = false, sourceOnly: Bool = false) -> [String: Any] {
+            let suffix = sourceOnly ? "source.zip" : "arm64.dmg"
+            return ["tag_name": tag, "draft": draft, "prerelease": prerelease,
+                    "assets": [["name": "AIQuota-\(tag)-macOS-\(suffix)"]]]
+        }
+        let releases = try JSONSerialization.data(withJSONObject: [
+            release("v1.11.0", draft: true), release("v1.12.0", prerelease: true),
+            release("v3.0.0", sourceOnly: true), release("v2.0.0-rc.1"), release("v1.10.2"), release("v1.9.3")
+        ])
+        let newer = try AppUpdater.newerMacRelease(in: releases, than: "1.9.1")
+        let current = try AppUpdater.newerMacRelease(in: releases, than: "1.10.2")
+        precondition(newer == "1.10.2" && current == nil)
+        distribution.phase = .releaseChecked(newerVersion: newer)
+        precondition(distribution.hasUpdateAvailable)
+        distribution.phase = .releaseChecked(newerVersion: current)
+        precondition(!distribution.hasUpdateAvailable)
         print("Accessibility changes preserve monitoring. Staged updates check the current certificate requirement.")
         try await checkKeychainWindowReturn()
         checkCompactStatusMenu()

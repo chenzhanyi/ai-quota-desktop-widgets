@@ -847,7 +847,48 @@ struct SettingsView: View {
 
     // MARK: - Online GitHub Repo Updater ("版本與更新")
 
-    private var updateTab: some View {
+    @ViewBuilder private var updateTab: some View {
+        if state.updater.usesReleaseUpdates {
+            releaseUpdateTab
+        } else {
+            sourceUpdateTab
+        }
+    }
+
+    private var releaseUpdateTab: some View {
+        @ObservedObject var updater = state.updater
+        return VStack(alignment: .leading, spacing: 16) {
+            settingsCard(title: L("Mac 發行版", "Mac 发布版", "Mac release") + " · v" + updater.currentVersion) {
+                updatePhaseStatusView(updater: updater)
+                HStack(spacing: 10) {
+                    Link(L("前往 GitHub Releases", "前往 GitHub Releases", "Open GitHub Releases"), destination: AppUpdater.releasesURL)
+                        .buttonStyle(.borderedProminent)
+                    Button(L("檢查更新", "检查更新", "Check for Updates")) {
+                        Task { await updater.checkForUpdates(repoURL: AppUpdater.defaultRepoURL) }
+                    }
+                    .disabled(updater.isBusy)
+                }
+                Text(L("從發行頁下載 Mac 安裝檔，結束舊版後再替換 App。此版本不會拉取或執行線上建置腳本。",
+                       "从发布页下载 Mac 安装包，退出旧版后再替换 App。此版本不会拉取或执行在线构建脚本。",
+                       "Download the Mac installer from Releases and quit the previous version before replacing the app. This build never runs remote build scripts."))
+                    .font(.system(size: 12))
+                    .foregroundColor(HUDTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(L("啟動時檢查新版", "启动时检查新版", "Check for updates on launch"), isOn: Binding(
+                    get: { state.settings.autoCheckUpdatesOnLaunch },
+                    set: { state.settings.autoCheckUpdatesOnLaunch = $0; state.saveSettings() }
+                )).toggleStyle(.switch)
+            }
+        }
+        .padding(20)
+        .onAppear {
+            if case .idle = updater.phase, !state.isEphemeralShotMode {
+                Task { await updater.checkForUpdates(repoURL: AppUpdater.defaultRepoURL) }
+            }
+        }
+    }
+
+    private var sourceUpdateTab: some View {
         @ObservedObject var updater = state.updater
 
         return VStack(alignment: .leading, spacing: 16) {
@@ -991,6 +1032,7 @@ struct SettingsView: View {
 
             settingsCard(title: L("更新運作原理", "更新运作原理", "How Updates Work")) {
                 VStack(alignment: .leading, spacing: 6) {
+                    bullet(L("更新會執行所選倉庫的 build.sh。請只使用你信任的原始碼。", "更新会执行所选仓库的 build.sh。请只使用你信任的源代码。", "Updating runs build.sh from the selected repository. Only use sources you trust."))
                     bullet(L("1. 檢查版本：比對本機 App 內嵌的 Git Commit SHA 與 GitHub main 分支最新 Commit。", "1. 检查版本：比对本地 App 内嵌的 Git Commit SHA 与 GitHub main 分支最新 Commit。", "1. Version check: Compares embedded Git Commit SHA with GitHub main HEAD."))
                     bullet(L("2. 增量拉取：於 ~/Library/Application Support/AIQuota/updater-repo 透過 git fetch 增量同步最新原始碼。", "2. 增量拉取：在 ~/Library/Application Support/AIQuota/updater-repo 通过 git fetch 增量同步最新源码。", "2. Incremental fetch: Syncs source into ~/Library/Application Support/AIQuota/updater-repo."))
                     bullet(L("3. 本機編譯：呼叫系統內建 swiftc 執行 build.sh 產出全新簽章的 AI 額度.app（若編譯失敗則安全中止，絕不破壞現有程式）。", "3. 本地编译：调用系统内置 swiftc 执行 build.sh 产出全新签名的 AI 额度.app（编译失败则安全中止，绝不破坏现有程序）。", "3. Local build: Compiles with system swiftc via build.sh (aborts safely on error without affecting current app)."))
@@ -1015,9 +1057,19 @@ struct SettingsView: View {
                 .foregroundColor(HUDTheme.textSecondary)
         case .checking:
             HStack(spacing: 8) {
-                Text(L("正在比對本機（\(updater.currentShortSHA)）與 GitHub 最新版本…", "正在比对本地（\(updater.currentShortSHA)）与 GitHub 最新版本…", "Comparing local (\(updater.currentShortSHA)) with GitHub…"))
+                Text(updater.usesReleaseUpdates
+                     ? L("正在檢查 Mac 發行版…", "正在检查 Mac 发布版…", "Checking Mac releases…")
+                     : L("正在比對本機（\(updater.currentShortSHA)）與 GitHub 最新版本…", "正在比对本地（\(updater.currentShortSHA)）与 GitHub 最新版本…", "Comparing local (\(updater.currentShortSHA)) with GitHub…"))
                     .font(.system(size: 12))
                     .foregroundColor(HUDTheme.textSecondary)
+            }
+        case .releaseChecked(let version):
+            if let version {
+                Text(L("可下載新版 v\(version)", "可下载新版 v\(version)", "Version \(version) is available"))
+                    .font(.system(size: 12.5, weight: .bold))
+            } else {
+                Text(L("目前沒有更新的 Mac 安裝檔。", "目前没有更新的 Mac 安装包。", "No newer Mac installer is available."))
+                    .font(.system(size: 12))
             }
         case .upToDate(let sha):
             HStack(spacing: 7) {

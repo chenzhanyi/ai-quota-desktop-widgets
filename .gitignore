@@ -18,6 +18,8 @@ relay-admin.json
 *.jks
 *.keystore
 *.p12
+*.p8
+*.certSigningRequest
 Remote/android/.gradle/
 Remote/android/.kotlin/
 Remote/android/local.properties
