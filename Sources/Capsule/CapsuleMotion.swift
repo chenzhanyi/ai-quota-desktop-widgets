@@ -15,7 +15,14 @@ enum Geometry {
             66 + (q.mode == "text" ? 48 : (q.options.count + (q.allowOther ? 1 : 0)) * 36) +
             (q.question.count > 22 ? 22 : 0) + q.options.filter { !$0.description.isEmpty }.count * 17
         }.reduce(0,+)
-        let extra = e.grokRoute != nil && e.questions.first?.allowOther == true ? 60 : 0
+        // Keep the panel still when Other opens or a warning replaces the instructions.
+        let extra: Int
+        if e.codexForm {
+            let writeIn = e.questions.contains { $0.allowOther && $0.mode != "text" }
+            extra = (e.detail.isEmpty ? 0 : 28) + (writeIn ? 52 : 0)
+        } else {
+            extra = e.grokRoute != nil && e.questions.first?.allowOther == true ? 60 : 0
+        }
         let noticeHeight = e.grokRoute?.isForm == true ? 256 : 296
         let height = e.questions.isEmpty ? noticeHeight : max(342,214+lines+extra)
         return CGSize(width:min(402,available.width-20),height:min(CGFloat(height), available.height-26))

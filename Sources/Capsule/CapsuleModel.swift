@@ -133,7 +133,7 @@ struct IslandEvent: Codable {
     }
 }
 
-struct Draft {
+struct Draft: Equatable {
     var selected = Set<Int>()
     var custom = false
     var text = ""
@@ -147,11 +147,15 @@ struct Draft {
     }
 }
 
+enum HandoffFailure: Error {
+    case app, accessibility, codexTitle, codexWindow, codexRow, codexQuestion, codexDraft, codexField
+}
+
 final class TaskCard: ObservableObject {
     let event: IslandEvent
     @Published var drafts: [Draft]
     @Published var busy = false
-    @Published var handoffFailed = false
+    @Published var handoffFailure: HandoffFailure?
     @Published var count = 0
     @Published var recent: IslandEvent?
     var recentUntil: Date?

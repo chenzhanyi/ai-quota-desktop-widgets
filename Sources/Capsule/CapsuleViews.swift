@@ -53,6 +53,7 @@ private struct TinyButton: View {
 }
 struct IslandView: View {
     @ObservedObject var card: TaskCard
+    @FocusState private var focusedAnswer: Int?
     let mode: Presentation
     let size: CGSize
     let action: (Intent) -> Void
@@ -85,7 +86,7 @@ struct IslandView: View {
     private var success: Bool { e.kind == .done }
     private var caption: String {
         if case let .result(s,_) = mode { return s }
-        if success { return card.handoffFailed ? L("請手動開啟", "请手动打开", "Open manually") : localizedCompletion(e) }
+        if success { return card.handoffFailure != nil ? L("請手動開啟", "请手动打开", "Open manually") : localizedCompletion(e) }
         if card.busy { return L("等待確認", "等待确认", "Confirming") }
         if native || e.kind == .ask || !e.questions.isEmpty { return L("等待作答", "等待作答", "Reply needed") }
         return grokNotice ? L("需要處理", "需要处理", "Needs action") : L("需要裁定", "需要裁定", "Review needed")
@@ -207,7 +208,7 @@ struct IslandView: View {
             }
             scroller {
                 VStack(alignment:.leading,spacing:0) {
-                    if !e.detail.isEmpty {
+                    if !e.detail.isEmpty && !(e.codexForm && card.handoffFailure != nil) {
                         Text(verbatim:e.detail).font(e.kind == .approval ? .system(size:13,design:.monospaced) : .system(size:13))
                             .lineSpacing(3).fixedSize(horizontal:false,vertical:true)
                             .frame(maxWidth:.infinity,alignment:.leading)
@@ -215,17 +216,22 @@ struct IslandView: View {
                     }
                     ForEach(e.questions.indices,id:\.self) { i in
                         if i > 0 { divider.frame(height:1).padding(.top,14) }
-                        question(e.questions[i],i)
+                        VStack(alignment:.leading,spacing:0) { question(e.questions[i],i) }
+                            .padding(.bottom,i == e.questions.indices.last ? 10 : 0)
+                            .id(i)
                     }
-                }.padding(.bottom,10).frame(maxWidth:.infinity,alignment:.leading)
+                }.frame(maxWidth:.infinity,alignment:.leading)
             }.disabled(card.busy)
-            if card.handoffFailed {
-                Text(e.provider == .codex
-                     ? L("無法唯一核對原對話或問卷。請在 Codex 打開原對話並檢查作答進度。", "无法唯一核对原对话或问卷。请在 Codex 打开原对话并检查作答进度。", "Could not uniquely match the original Codex chat or form. Open Codex to check your answers.")
-                     : native
-                     ? L("未能核對原問卷。請檢查 Grok 視窗或回原對話處理。", "未能核对原问卷。请检查 Grok 窗口或回原对话处理。", "Could not verify the original Grok form. Check the Grok window or original chat.")
-                     : L("無法切換到原程式，請手動開啟並核對會話。", "无法切换到原程序，请手动打开并核对会话。", "Could not switch to the original app. Open it manually to check the session."))
-                    .font(.caption).foregroundStyle(amber).padding(.bottom,8)
+            if let failure = card.handoffFailure {
+                HStack(alignment:.firstTextBaseline,spacing:7) {
+                    Image(systemName:"exclamationmark.circle.fill").accessibilityHidden(true)
+                    Text(failureMessage(failure)).fixedSize(horizontal:false,vertical:true)
+                }
+                .font(.system(size:12,weight:.medium)).foregroundStyle(amber)
+                .padding(.horizontal,10).padding(.vertical,8)
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .background(amber.opacity(0.09),in:RoundedRectangle(cornerRadius:9))
+                .padding(.vertical,6).layoutPriority(1)
             }
             divider.frame(height:1)
             HStack(spacing:10) {
@@ -262,9 +268,48 @@ struct IslandView: View {
         }.padding(17)
     }
     @ViewBuilder private func scroller<C:View>(@ViewBuilder content:() -> C) -> some View {
+        let body = content()
         if staticPreview {
-            content().frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).clipped()
-        } else { ScrollView { content() } }
+            body.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).clipped()
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView { body }
+                    .onChange(of:card.drafts) { old, new in
+                        guard old.count == new.count, let i = new.indices.first(where:{
+                            (new[$0].custom && !old[$0].custom) || new[$0].text != old[$0].text
+                        }) else { return }
+                        if new[i].custom && !old[i].custom { focusedAnswer = i }
+                        proxy.scrollTo(i,anchor:.bottom)
+                    }
+                    .onChange(of:card.handoffFailure) { _, failure in
+                        guard failure != nil, e.kind == .ask,
+                              let i = focusedAnswer ?? card.drafts.indices.last else { return }
+                        proxy.scrollTo(i,anchor:.bottom)
+                    }
+            }
+        }
+    }
+    private func failureMessage(_ failure:HandoffFailure) -> String {
+        switch failure {
+        case .accessibility:
+            return L("請在「系統設定」為「AI 額度」開啟「輔助使用」。", "请在“系统设置”为“AI 额度”开启“辅助功能”。", "Allow AIQuota in System Settings → Accessibility.")
+        case .codexTitle:
+            return L("請在 Codex 為原對話取個不重複的名稱再試。", "请在 Codex 为原对话设置不重复的名称再试。", "Give the original Codex chat a unique name and try again.")
+        case .codexWindow:
+            return L("請只保留一個 Codex 主視窗，並確認視窗已展開。", "请只保留一个 Codex 主窗口，并确认窗口已展开。", "Keep one Codex window open and restore it if minimized.")
+        case .codexRow:
+            return L("請展開 Codex 側欄，選取原對話後再試。", "请展开 Codex 侧栏，选中原对话后再试。", "Show the Codex sidebar, select the original chat and try again.")
+        case .codexDraft:
+            return L("Codex 已有作答內容。請回原問卷繼續填寫。", "Codex 已有作答内容。请回原问卷继续填写。", "Codex already has a draft. Continue in the original form.")
+        case .codexField:
+            return L("無法填入文字。請回 Codex 原問卷輸入回答。", "无法填入文字。请回 Codex 原问卷输入回答。", "Enter your text in the original Codex form.")
+        case .codexQuestion:
+            return L("無法核對題目或進度。請回 Codex 原問卷確認。", "无法核对题目或进度。请回 Codex 原问卷确认。", "Check the questions and progress in the original Codex form.")
+        case .app:
+            return native
+                ? L("未能核對原問卷。請檢查 Grok 視窗或回原對話處理。", "未能核对原问卷。请检查 Grok 窗口或回原对话处理。", "Could not verify the original Grok form. Check the Grok window or original chat.")
+                : L("無法切換到原程式，請手動開啟並核對會話。", "无法切换到原程序，请手动打开并核对会话。", "Could not switch to the original app. Open it manually to check the session.")
+        }
     }
     private var ready: Bool { !card.busy && (e.kind != .ask || card.answered == card.drafts.count) }
     private var filled: Int {
@@ -319,7 +364,7 @@ struct IslandView: View {
                             .frame(maxWidth:.infinity,alignment:.leading)
                     } else {
                         TextField(L("輸入你的回答", "输入你的回答", "Type your answer"),text:$card.drafts[i].text,axis:.vertical)
-                            .textFieldStyle(.plain).lineLimit(1...5)
+                            .textFieldStyle(.plain).lineLimit(1...5).focused($focusedAnswer,equals:i)
                     }
                 }.font(.system(size:14))
                     .accessibilityLabel(q.question).padding(11).frame(minHeight:44)

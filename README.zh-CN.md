@@ -4,17 +4,17 @@
 
 [繁體中文](README.md) · **简体中文** · [English](README.en.md)　｜　[更新日志](CHANGELOG.md) · [历史版本](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-## 下载 · Mac v1.8.2
+## 下载 · Mac v1.8.3
 
 | 平台 | 下载 | 使用条件 |
 | --- | --- | --- |
-| **Mac** | [v1.8.2 源代码 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/AIQuota-v1.8.2-macOS-source.zip) · [安装指南](docs/macos-signing.md) | Apple Silicon、macOS 14 及以上，需要 Apple Command Line Tools。 |
+| **Mac** | [v1.8.3 源代码 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/AIQuota-v1.8.3-macOS-source.zip) · [安装指南](docs/macos-signing.md) | Apple Silicon、macOS 14 及以上，需要 Apple Command Line Tools。 |
 | **Android v1.8.1** | [正式版 APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 及以上，需要与 Mac 配对。 |
 | **服务端 v1.8.1** | [中继服务与网页 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | 自建 HTTPS 中继。支持 Docker Compose 或 Ubuntu 搭配 systemd。 |
 
-[Mac 源代码 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/SHA256SUMS-v1.8.2.txt) · [Android 与服务端 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [部署、配对与故障排查](Remote/README.md) · [Mac 任务胶囊指南](Resources/Capsule/CapsuleGuide.md)
+[Mac 源代码 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/SHA256SUMS-v1.8.3.txt) · [Android 与服务端 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [部署、配对与故障排查](Remote/README.md) · [Mac 任务胶囊指南](Resources/Capsule/CapsuleGuide.md)
 
-**Mac v1.8.2 只提供源代码。** 暂停提供预编译的 DMG 和 App ZIP，等 Developer ID 签名和 Apple 公证完成后再恢复。请保留 Gatekeeper 的安全检查。
+**Mac v1.8.3 只提供源代码。** 暂停提供预编译的 DMG 和 App ZIP，等 Developer ID 签名和 Apple 公证完成后再恢复。请保留 Gatekeeper 的安全检查。
 
 **在自己的 Mac 上安装**　解压后，在「终端」进入源代码目录，确认来源可信后执行 `bash build.sh`。无需付费开发者账号。若已有自己的代码签名证书，第一次可以改用 `bash build.sh --choose-signing`。退出旧版后，将 `build/AI 額度.app` 拖到「应用程序」。从旧安装包切换时，macOS 可能要求重新确认权限。
 

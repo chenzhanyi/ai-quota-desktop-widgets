@@ -376,6 +376,58 @@ private final class Child {
         return try! Wire.json(["type":"response_item","payload":["type":"message","role":"user","content":[["text":body]]]]) + Data([10])
     }
 
+    static func codexTargetChecks(_ directory:URL,_ id:UUID) {
+        let index = directory.appendingPathComponent("session_index.jsonl")
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open(directory.appendingPathComponent("state_5.sqlite").path,&db) == SQLITE_OK else { fatalError() }
+        func run(_ sql:String) {
+            precondition(sqlite3_exec(db,sql,nil,nil,nil) == SQLITE_OK)
+        }
+        let thread = id.uuidString.lowercased()
+        run("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE threads(id TEXT PRIMARY KEY,name TEXT,cwd TEXT,thread_source TEXT,archived INTEGER);
+            INSERT INTO threads VALUES ('\(thread)',NULL,'/Work/專案','user',0),
+                ('child',NULL,'/Work/專案','subagent',0), ('archived',NULL,'/Work/專案','user',1);
+            """)
+        func title() -> String? { try? CodexIndex.title(id,directory:directory) }
+        check(title() == "/Work/專案" && (try? CodexIndex.title(UUID(),directory:directory)) == nil,
+              "未命名的 Codex 對話按會話編號查詢，唯讀核對尚在 WAL 的路徑")
+        run("INSERT INTO threads VALUES ('other',NULL,'/Work/專案','user',0)")
+        check(title() == nil,"同一路徑的兩個未命名對話不可互相代答")
+        run("UPDATE threads SET name='Other' WHERE id='other'")
+        let collision = try! Wire.json(["id":UUID().uuidString,"thread_name":"/Work/專案"])
+        try! collision.write(to:index)
+        check(title() == nil,"缺少標題時仍拒絕與索引中其他對話撞名")
+        try! Data("invalid".utf8).write(to:index)
+        check(title() == nil,"損壞的索引不能改由資料庫繞過")
+        try! Wire.json(["id":thread,"thread_name":"New chat"]).write(to:index)
+        check(title() == nil,"索引有預設名稱時不能改用路徑")
+        try! Wire.json(["id":thread,"thread_name":"Renamed"]).write(to:index)
+        check(title() == "Renamed","重新核對時採用更新後的標題")
+
+        let chat = CodexForm.WindowState(subrole:"AXStandardWindow",modal:false,main:true)
+        let about = CodexForm.WindowState(subrole:"AXDialog",modal:false,main:false)
+        let modal = CodexForm.WindowState(subrole:"AXDialog",modal:true,main:false)
+        check(CodexForm.chatWindow([about,chat]) == 1 && CodexForm.chatWindow([chat,about]) == 0 &&
+              CodexForm.chatWindow([chat,chat]) == nil && CodexForm.chatWindow([chat,modal]) == nil &&
+              CodexForm.chatWindow([about]) == nil,"非模態輔助對話框不會被當成第二個主視窗，仍拒絕多主窗及模態框")
+        let recent = CodexForm.SidebarEntry(selected:false,listDepth:1)
+        let project = CodexForm.SidebarEntry(selected:false,listDepth:2)
+        let selected = CodexForm.SidebarEntry(selected:true,listDepth:2)
+        func row(_ rows:[CodexForm.SidebarEntry], matches:Bool, verified:Bool = false) -> Int? {
+            CodexForm.sidebarRow(rows,titleMatches:matches,verifyThread:{ verified })
+        }
+        check(row([recent,selected],matches:true) == 1 && row([recent,selected],matches:false) == nil &&
+              row([selected,selected],matches:true) == nil && row([recent,project],matches:true) == nil &&
+              row([],matches:true) == nil && row([project],matches:false) == 0,
+              "側欄重複顯示同一對話時僅接受唯一選中列，且須與視窗標題相符")
+        check(row([recent,project],matches:false,verified:true) == 1 && row([project,recent],matches:false,verified:true) == 0 &&
+              row([recent,project],matches:false) == nil && row([project,project],matches:false,verified:true) == nil,
+              "從其他對話切回時，須核對會話編號、專案列及最近列，不依出現順序猜測")
+    }
+
     static func historyChecks() {
         let fm = FileManager.default
         let root = URL(fileURLWithPath: "/tmp/aq-hist-" + Wire.id().prefix(10)).resolvingSymlinksInPath()
@@ -503,6 +555,7 @@ private final class Child {
         check(CodexIndex.title(id,in:row) == "B" && CodexIndex.title(id,in:row+duplicate) == nil &&
               CodexIndex.title(id,in:row+line(["id":newID,"thread_name":"New chat"])) == nil &&
               CodexIndex.title(id,in:row+Data("bad".utf8)) == nil,"拒絕同名、新聊天及不完整會話索引")
+        codexTargetChecks(root.appendingPathComponent(".codex").resolvingSymlinksInPath(),id)
         check(CodexAnswer.validPage("1 of 2",0,2) && CodexAnswer.validPage(nil,0,1) &&
               !CodexAnswer.validPage("2 of 2",0,2) && !CodexAnswer.validPage(nil,0,2) &&
               !CodexAnswer.validPage("1 of 3",0,2), "原生問卷題號和總題數須一致")

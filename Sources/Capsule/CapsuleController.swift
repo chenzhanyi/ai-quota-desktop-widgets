@@ -599,29 +599,30 @@ final class CapsuleController: NSObject {
     }
     private func openOriginal(_ card:TaskCard) {
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier:card.event.provider.bundleID)
-        guard apps.count == 1, let app = apps.first else { card.handoffFailed = true; return }
+        guard apps.count == 1, let app = apps.first else { card.handoffFailure = .app; return }
         if card.event.source == "原生視窗" {
-            guard nativeAttention.raise(card.event.id,app:app) else { card.handoffFailed = true; return }
+            guard nativeAttention.raise(card.event.id,app:app) else { card.handoffFailure = .app; return }
             dismiss()
             return
         }
         // Bringing an app to the front is not proof that the right session was opened.
-        guard app.activate() else { card.handoffFailed = true; return }
+        guard app.activate() else { card.handoffFailure = .app; return }
         dismiss()
     }
     private func runCodex(_ card:TaskCard, submit:Bool) {
         let event = card.event
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier:Service.codex.bundleID)
+        guard AXIsProcessTrusted() else { card.handoffFailure = .accessibility; return }
         guard desktopAccess, monitoring, online, event.provider == .codex,
-              let thread = event.codexThread, codexAction == nil, AXIsProcessTrusted(),
-              !event.expired, apps.count == 1, let app = apps.first else { card.handoffFailed = true; return }
+              let thread = event.codexThread, codexAction == nil,
+              !event.expired, apps.count == 1, let app = apps.first else { card.handoffFailure = .app; return }
         let answers: [CodexAnswer]
         let receipt: String?
         if submit {
             guard event.codexForm, !event.questions.isEmpty, card.drafts.count == event.questions.count,
                   inbox.cards.filter({ $0.event.codexThread == thread && $0.event.codexDesktopQuestion }).count == 1,
                   let choices = try? zip(event.questions,card.drafts).map(CodexAnswer.init),
-                  let proof = try? CodexAnswer.receipt(choices) else { card.handoffFailed = true; return }
+                  let proof = try? CodexAnswer.receipt(choices) else { card.handoffFailure = .codexQuestion; return }
             answers = choices
             receipt = proof
         } else {
@@ -631,7 +632,7 @@ final class CapsuleController: NSObject {
         let token = Progress(totalUnitCount:1)
         codexAction = (event.id,token,receipt)
         card.busy = true
-        card.handoffFailed = false
+        card.handoffFailure = nil
         deadline = nil
         let form = CodexForm(app:app,thread:thread,token:token)
         codexQueue.async { [weak self] in
@@ -653,10 +654,10 @@ final class CapsuleController: NSObject {
                     }
                 case .success: self.complete(event.id,"opened")
                 case .failure where form.changed: self.complete(event.id,"uncertain")
-                case .failure:
+                case .failure(let error):
                     self.codexAction = nil
                     card.busy = false
-                    card.handoffFailed = true
+                    card.handoffFailure = error as? HandoffFailure ?? .app
                     if event.kind == .done { self.deadline = Date(timeIntervalSinceNow:2.5) }
                     self.syncPending()
                 }
@@ -673,12 +674,12 @@ final class CapsuleController: NSObject {
               card.drafts.count == event.questions.count,
               inbox.cards.filter({ $0.event.provider == event.provider && $0.event.formKey == call }).count == 1,
               let answers = try? zip(event.questions,card.drafts).map(NativeAnswer.init) else {
-            card.handoffFailed = true; return
+            card.handoffFailure = .app; return
         }
         let token = Progress(totalUnitCount:1)
         codexAction = (event.id,token,nil)
         card.busy = true
-        card.handoffFailed = false
+        card.handoffFailure = nil
         deadline = nil
         let form = NativeForm(app:app,provider:event.provider,key:call,token:token)
         codexQueue.async { [weak self] in
@@ -707,7 +708,7 @@ final class CapsuleController: NSObject {
                 case .failure:
                     self.codexAction = nil
                     card.busy = false
-                    card.handoffFailed = true
+                    card.handoffFailure = .app
                     self.syncPending()
                 }
             }
@@ -737,7 +738,7 @@ final class CapsuleController: NSObject {
         let token = Progress(totalUnitCount:1)
         let form = GrokForm(route:route,pid:pid,salt:grok.salt,token:token,expires:event.expires)
         grokAction = token
-        card.handoffFailed = false
+        card.handoffFailure = nil
         card.busy = true
         grokQueue.async { [weak self] in
             let result = Result<GrokForm.Page?,Error> {
@@ -771,7 +772,7 @@ final class CapsuleController: NSObject {
                 case .success(nil): self.complete(event.id,open ? "opened" : "accepted")
                 case .failure:
                     if answering || event.kind == .done { self.complete(event.id,"uncertain") }
-                    else { card.busy = false; card.handoffFailed = true }
+                    else { card.busy = false; card.handoffFailure = .app }
                 }
             }
         }

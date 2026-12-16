@@ -4,17 +4,17 @@ Track AI quotas, token usage and remaining mobile data on your Mac. On Android, 
 
 [繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**　｜　[Changelog](CHANGELOG.md) · [All releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-## Downloads · Mac v1.8.2
+## Downloads · Mac v1.8.3
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| **Mac** | [v1.8.2 source ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/AIQuota-v1.8.2-macOS-source.zip) · [Build guide](docs/macos-signing.md#build-on-your-mac) | Apple Silicon, macOS 14 or later and Apple Command Line Tools. |
+| **Mac** | [v1.8.3 source ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/AIQuota-v1.8.3-macOS-source.zip) · [Build guide](docs/macos-signing.md#build-on-your-mac) | Apple Silicon, macOS 14 or later and Apple Command Line Tools. |
 | **Android v1.8.1** | [Release APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 or later, paired with a Mac. |
 | **Server v1.8.1** | [Relay and web client ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | Host your own HTTPS relay with Docker Compose or Ubuntu and systemd. |
 
-[Mac source SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.2/SHA256SUMS-v1.8.2.txt) · [Android and server SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
+[Mac source SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/SHA256SUMS-v1.8.3.txt) · [Android and server SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
 
-**Mac v1.8.2 is source-only.** Prebuilt DMG and app ZIP downloads are paused until we can sign with Developer ID and complete Apple notarization. Keep Gatekeeper enabled.
+**Mac v1.8.3 is source-only.** Prebuilt DMG and app ZIP downloads are paused until we can sign with Developer ID and complete Apple notarization. Keep Gatekeeper enabled.
 
 **Build on your Mac**　Unzip the archive and open its folder in Terminal. After reviewing the source, run `bash build.sh`. No paid developer account is needed. If you already have a code signing identity, you can run `bash build.sh --choose-signing` once to select it. Quit the previous app and drag `build/AI 額度.app` into Applications. When switching from a prebuilt version, macOS may ask you to confirm permissions again.
 

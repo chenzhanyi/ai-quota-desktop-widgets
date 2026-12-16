@@ -1,5 +1,19 @@
 # AI 額度更新日誌
 
+## v1.8.3（2026-12-17）
+
+**修正 Mac 任務膠囊提交 Codex 問卷時找不到原對話的問題。**
+
+[Mac 原始碼 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/AIQuota-v1.8.3-macOS-source.zip) · [SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/SHA256SUMS-v1.8.3.txt) · [安裝指南](docs/macos-signing.md)
+
+- 尚未收錄在標題索引的對話，可以透過本機會話編號核對唯一的名稱或專案路徑。同一對話同時出現在專案和最近清單時，也能辨識原對話。輔助對話框不再被計為第二個主視窗。
+- 選「其他」時會捲到輸入框。核對失敗時，按鈕上方會提示如何處理，已填入膠囊的答案會保留。
+- 若有多個主視窗、同名對話或原問卷已有作答內容，膠囊仍會停止填答。[Codex 問卷使用說明](Resources/Capsule/CapsuleGuide.md#codex-桌面問卷)
+
+Mac 延續原始碼發行方式。Android 和服務端維持 v1.8.1，無須重新配對。
+
+---
+
 ## v1.8.2（2026-12-16）
 
 **Mac 改為從原始碼安裝。** 這次只提供原始碼 ZIP，沒有預先編譯的 App 或 DMG。待 Developer ID 簽章、Apple 公證和票證驗證完成後，再恢復提供 Mac 安裝檔。請保留 Gatekeeper 的安全檢查。

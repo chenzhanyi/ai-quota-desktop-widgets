@@ -127,6 +127,26 @@ private func save(_ image:CGImage, _ file:URL) throws {
                 images.append(image)
             }
             check(images[2].height > 800 && images[0].height==100,"native offscreen panels rendered")
+            let question = Question(id:"q1",header:"",question:"這次更新要處理哪些問題？請選擇一項，或在下方輸入其他需求。",
+                                    mode:"single",options:["修正問卷提交失敗，並改善提示與輸入框的顯示",
+                                    "只修正問卷提交","只調整介面","先保留草稿"].map { Choice(label:$0) },allowOther:true)
+            let codex = TaskCard(IslandEvent(id:"test",provider:.codex,kind:.notice,source:"唯讀",session:"example",
+                                              questions:[question],codexThread:UUID(),codexDesktopQuestion:true)
+                                    .forDisplay(hasAccess:true))
+            codex.pick(0,0)
+            let before = render(codex,.expanded)
+            codex.handoffFailure = .codexRow
+            try save(render(codex,.expanded),root.appendingPathComponent("codex-selection.png"))
+            codex.pick(0,nil)
+            codex.drafts[0].text = "保留已輸入的回答"
+            codex.handoffFailure = .codexTitle
+            let warning = render(codex,.expanded)
+            try save(warning,root.appendingPathComponent("codex-other.png"))
+            check(warning.height == before.height && codex.answered == 1 && codex.drafts[0].custom &&
+                  codex.drafts[0].text == "保留已輸入的回答","Codex keeps the write-in draft and panel size after a failed handoff")
+            let small = Geometry.size(for:.expanded,card:codex,available:CGSize(width:340,height:400))
+            check(small.width <= 320 && small.height <= 374 && imageOfView(hosting(codex,.expanded,small) { _ in }) != nil,
+                  "Codex warning and scrollable form fit a small display")
             let grok = TaskCard(.sample(.ask,.grok))
             grok.pick(0,0); grok.pick(1,0); grok.pick(1,1)
             grok.drafts[2].text = "AQ"
