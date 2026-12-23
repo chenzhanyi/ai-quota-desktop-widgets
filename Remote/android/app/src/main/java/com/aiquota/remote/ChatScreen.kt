@@ -102,9 +102,10 @@ fun ChatScreen(session: RemoteSessionInfo, state: RemoteUiState, onBack: () -> U
     val scope = rememberCoroutineScope()
     var initialScrolled by rememberSaveable(key) { mutableStateOf(false) }
     val pendingText = chat.pendingText?.takeIf { chat.sendError == null }
-    val last = chat.items.size + (if (pendingText != null) 1 else 0) + (if (chat.running || pendingText != null) 1 else 0)
+    val showTyping = chat.running || (pendingText != null && !chat.queued)
+    val last = chat.items.size + (if (pendingText != null) 1 else 0) + (if (showTyping) 1 else 0)
     val showJump by remember { derivedStateOf { listState.canScrollForward } }
-    LaunchedEffect(chat.items.lastOrNull()?.i, chat.loaded, chat.running, pendingText) {
+    LaunchedEffect(chat.items.lastOrNull()?.i, chat.loaded, showTyping, pendingText) {
         if (chat.items.isEmpty() && pendingText == null) return@LaunchedEffect
         if (!initialScrolled) {
             listState.scrollToItem(last)
@@ -206,9 +207,15 @@ fun ChatScreen(session: RemoteSessionInfo, state: RemoteUiState, onBack: () -> U
                     }
                     items(chat.items, key = { it.i }) { item -> MessageRow(item, brand) }
                     if (pendingText != null) {
-                        item(key = "pending") { UserBubble(pendingText, faded = true) }
+                        item(key = "pending") {
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                                UserBubble(pendingText, faded = true)
+                                if (chat.queued) Text("已排入 Codex 佇列，等待原對話接收。", color = Ink.TextDim,
+                                    fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                            }
+                        }
                     }
-                    if (chat.running || pendingText != null) {
+                    if (showTyping) {
                         item(key = "typing") { TypingRow(brand) }
                     }
                 }

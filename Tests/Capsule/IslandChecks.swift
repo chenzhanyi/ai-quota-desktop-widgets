@@ -23,6 +23,19 @@ private func save(_ image:CGImage, _ file:URL) throws {
 @main struct IslandChecks {
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        let locked: [String:Any] = [kCGSessionOnConsoleKey as String:true, kCGSessionLoginDoneKey as String:true,
+                                   kCGSessionUserIDKey as String:getuid(), "CGSSessionScreenIsLocked":true]
+        check(NativeFormAccess.isLockedConsole(locked), "鎖屏作答只接受目前已登入的主控台使用者")
+        for key in locked.keys {
+            var missing = locked
+            missing.removeValue(forKey:key)
+            check(!NativeFormAccess.isLockedConsole(missing), "缺少主控台欄位時停止背景作答")
+        }
+        var other = locked
+        other[kCGSessionUserIDKey as String] = getuid() + 1
+        check(!NativeFormAccess.isLockedConsole(other) && !NativeFormAccess.isLockedConsole(nil) &&
+              !NativeFormAccess.isLockedConsole(locked.merging(["CGSSessionScreenIsLocked":false]) { _, v in v }),
+              "使用者切換、狀態不明及解鎖時中止鎖屏作答")
         let burst = Inbox()
         var snapshots = [Int]()
         burst.didChange = { [weak burst] in snapshots.append(burst?.cards.filter { $0.event.kind != .done }.count ?? -1) }

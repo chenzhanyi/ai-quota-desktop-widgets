@@ -93,12 +93,13 @@ struct CapsuleRemoteConfig: Codable, Equatable, Sendable {
     var phonePublicKey: String = ""
     var phoneName: String = ""
     var allowLockedReplies: Bool = false
+    var allowLockedNativeForms: Bool = false
     var allowRemoteCommands: Bool = false
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, relayURL, pairId, macPublicKey, phonePublicKey, phoneName, allowLockedReplies, allowRemoteCommands
+        case enabled, relayURL, pairId, macPublicKey, phonePublicKey, phoneName, allowLockedReplies, allowLockedNativeForms, allowRemoteCommands
     }
 
     /// Tolerant: configs saved by older builds (missing keys) still load.
@@ -111,6 +112,7 @@ struct CapsuleRemoteConfig: Codable, Equatable, Sendable {
         phonePublicKey = (try? c.decode(String.self, forKey: .phonePublicKey)) ?? ""
         phoneName = (try? c.decode(String.self, forKey: .phoneName)) ?? ""
         allowLockedReplies = (try? c.decode(Bool.self, forKey: .allowLockedReplies)) ?? false
+        allowLockedNativeForms = (try? c.decode(Bool.self, forKey: .allowLockedNativeForms)) ?? false
         allowRemoteCommands = (try? c.decode(Bool.self, forKey: .allowRemoteCommands)) ?? false
     }
 
@@ -309,6 +311,13 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         if let locked = lastMacLocked { pushLockState(locked: locked) }
     }
 
+    func setAllowLockedNativeForms(_ allow: Bool) {
+        config.allowLockedNativeForms = allow && config.isPaired
+        saveConfig()
+        notifyState()
+        if let locked = lastMacLocked { pushLockState(locked: locked) }
+    }
+
     func setAllowRemoteCommands(_ allow: Bool) {
         config.allowRemoteCommands = allow
         saveConfig()
@@ -412,6 +421,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
                 self.config.enabled = true
                 self.config.relayURL = cleanURL
                 self.config.pairId = pairId
+                self.config.allowLockedNativeForms = false
                 self.config.macPublicKey = kp.publicKeyBase64URL
                 self.config.phonePublicKey = ""
                 self.config.phoneName = ""
@@ -472,6 +482,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
             macName: Host.current().localizedName ?? "Mac",
             macLocked: macLocked,
             allowLockedReplies: config.allowLockedReplies,
+            allowLockedNativeForms: config.allowLockedNativeForms,
             pending: dtos
         )
         sendEncrypted(msg, expires: nil)
@@ -506,8 +517,14 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
 
     func pushLockState(locked: Bool) {
         lastMacLocked = locked
-        let msg = RemoteOutboundMessage(kind: "lockState", macLocked: locked, allowLockedReplies: config.allowLockedReplies)
+        let msg = RemoteOutboundMessage(kind: "lockState", macLocked: locked, allowLockedReplies: config.allowLockedReplies,
+                                        allowLockedNativeForms: config.allowLockedNativeForms)
         sendEncrypted(msg, expires: nil)
+    }
+
+    func pushSubmitError(taskId: String, error: String) {
+        sendEncrypted(RemoteOutboundMessage(kind: "submitError", taskId: taskId, error: error),
+                      expires: Int(Date().timeIntervalSince1970) + 30)
     }
 
     private func sendEncrypted(_ msg: RemoteOutboundMessage, expires: Int?) {
@@ -820,6 +837,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
     private func loadMacToken() -> String? { loadCredentials()?.token }
 
     private func clearSecrets() {
+        config.allowLockedNativeForms = false
         sequences?.clear()
         sequences = nil
         ephemeralCredentials = nil

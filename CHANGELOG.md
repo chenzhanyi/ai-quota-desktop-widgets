@@ -1,5 +1,18 @@
 # AI 額度更新日誌
 
+## v1.8.4（2026-12-23）
+
+**手機可在 Mac 鎖屏時提交原生問卷，Codex 對話被占用時可將訊息排入原對話。**
+
+[Mac 原始碼 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-macOS-source.zip) · [Android APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-android.apk) · [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-server.zip) · [SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/SHA256SUMS-v1.8.4.txt)
+
+- 在「偏好設定 → 任務膠囊 → 手機遠端膠囊」開啟「Mac 鎖屏時允許提交原生問卷」。預設關閉，只適用於目前配對。請保持 Mac 喚醒並授予輔助使用權限。MCP 和 Hook 回覆另有開關。
+- Mac 會在背景核對原生問卷。無法核對時會停止，手機保留尚未送出的答案。若未能確認結果，請先查看原問卷，避免重送。沒有待答問題時，提醒頁不再顯示問卷警告。
+- 只有 Codex 明確拒絕接續同一段對話、且尚未開始回合時，才會在支援排隊的 CLI 上嘗試排入一次。Android 會區分排隊與執行狀態。逾時或其他錯誤不會自動重送。
+- 請更新 Mac 並在 Android 覆蓋安裝，無須重新配對。Android 可沿用原中繼。瀏覽器用戶請一併更新網頁。[安裝指南](docs/macos-signing.md) · [手機端說明](Remote/README.md)
+
+---
+
 ## v1.8.3（2026-12-17）
 
 **修正 Mac 任務膠囊提交 Codex 問卷時找不到原對話的問題。**

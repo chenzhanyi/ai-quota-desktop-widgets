@@ -60,13 +60,43 @@ class TaskDraftTest {
         assertEquals(full, draft.answers()[2].other)
     }
 
-    @Test fun lockRequiresBothMacAndTaskConsentAndRejectsNativeForms() {
+    @Test fun lockRequiresBothMacAndTaskConsentWithIndependentNativeOptIn() {
         val locked = RemoteUiState(macLocked = true, allowLockedReplies = true)
         val compatible = task.copy(canReplyWhileLocked = true)
         assertFalse(compatible.blockedByLock(locked))
         assertTrue(task.blockedByLock(locked))
         assertTrue(compatible.blockedByLock(locked.copy(allowLockedReplies = false)))
         assertTrue(compatible.copy(isNativeForm = true).blockedByLock(locked))
+        val native = compatible.copy(isNativeForm = true)
+        val nativeOnly = locked.withLockState(MacInboundPayload("hello", macLocked = true, allowLockedNativeForms = true))
+        assertFalse(native.blockedByLock(nativeOnly))
+        assertTrue(compatible.blockedByLock(nativeOnly))
+        assertTrue(native.copy(kind = "approval").blockedByLock(nativeOnly))
+        assertTrue(native.copy(canReplyWhileLocked = false).blockedByLock(nativeOnly))
+        val legacy = nativeOnly.withLockState(MacInboundPayload("lockState", macLocked = true, allowLockedReplies = true))
+        assertTrue(native.blockedByLock(legacy))
+        assertFalse(compatible.blockedByLock(legacy))
         assertFalse(task.blockedByLock(RemoteUiState()))
+    }
+
+    @Test fun nativeRejectionReleasesOnlyMatchingSubmissionAndPreservesAnswers() {
+        val draft = TaskDrafts.forTask(task.copy(isNativeForm = true))
+        draft.pick(0, 1)
+        draft.submittedAt = 100L
+        TaskDrafts.rejected("other", "無法核對")
+        assertEquals(100L, draft.submittedAt)
+        TaskDrafts.rejected(task.id, "無法核對")
+        assertEquals(0L, draft.submittedAt)
+        assertEquals("無法核對", draft.warning)
+        assertEquals(listOf(1), draft.answers().first().selected)
+        TaskDrafts.rejected(task.id, "過期")
+        assertEquals("無法核對", draft.warning)
+    }
+
+    @Test fun anUnconfirmedSubmissionCanBeReportedOnlyOnceOnClose() {
+        val draft = TaskDrafts.forTask(task.copy(isNativeForm = true))
+        draft.submittedAt = 123L
+        assertEquals(123L, TaskDrafts.remove(task.id)?.submittedAt)
+        assertEquals(null, TaskDrafts.remove(task.id))
     }
 }

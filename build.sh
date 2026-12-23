@@ -5,8 +5,8 @@ ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_NAME="AI 額度"
 EXEC_NAME="AIQuota"
 BUNDLE_ID="com.local.aiquota"
-APP_VERSION="1.8.3"
-BUILD_NUMBER=29
+APP_VERSION="1.8.4"
+BUILD_NUMBER=30
 # AIQUOTA_VARIANT=dev 產生可與正式版並存的開發驗收版：獨立 Bundle ID、設定資料夾與任務膠囊通道，
 # 不執行線上更新，也不支援 --install（避免替換 /Applications 內使用中的正式版）。
 VARIANT="${AIQUOTA_VARIANT:-}"

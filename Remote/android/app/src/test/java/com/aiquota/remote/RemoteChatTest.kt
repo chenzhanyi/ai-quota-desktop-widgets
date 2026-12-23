@@ -296,6 +296,53 @@ class RemoteChatTest {
     }
 
     @Test
+    fun queuedReceiptIsNotATurnOrAnInvitationToRetry() {
+        val pending = ChatState(loaded = true, running = true, sending = true, sendReqId = "x",
+            pendingText = "推送", total = 2, pendingBaseTotal = 2)
+        val result = Json.decodeFromString<MacInboundPayload>(
+            """{"kind":"sendResult","provider":"codex","state":"done","reqId":"x","queued":true}"""
+        )
+        val queued = RemoteChat.reduceSendResult(pending, result)
+        assertFalse(queued.running || queued.sending)
+        assertTrue(queued.queued)
+        assertNull(queued.sendError)
+        assertNull(queued.sendReqId)
+        assertEquals("推送", queued.pendingText)
+        val page = MacInboundPayload("messages", reqId = "p", items = listOf(ChatItem(1, "user", "推送")))
+        val waiting = RemoteChat.reduceMessages(queued.copy(pageReqId = "p"), page)
+        assertTrue(waiting.queued)
+        val landed = RemoteChat.reduceMessages(waiting.copy(pageReqId = "p"),
+            page.copy(total = 3, items = listOf(ChatItem(2, "user", "推送"))))
+        assertFalse(landed.queued)
+        assertNull(landed.pendingText)
+        assertFalse(RemoteChat.reduceSendResult(pending.copy(pendingText = null), result).queued)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun legacyCodexResumeErrorsAreShortAndPreserveTheUnsentDraft() {
+        val old = ChatState(sending = true, sendReqId = "s", pendingText = "推送")
+        val result = MacInboundPayload("sendResult", provider = "codex", reqId = "s", state = "failed",
+            error = "Error: thread/resume: thread/resume failed: thread PRIVATE already has an active writer (code -32600)")
+        val failed = RemoteChat.reduceSendResult(old, result)
+        assertEquals("推送", failed.pendingText)
+        assertTrue(failed.sendError!!.contains("Codex"))
+        assertFalse(failed.sendError.contains("PRIVATE"))
+        assertFalse(failed.running || failed.sending || failed.queued)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun refreshingTasksRequestsASnapshotOnlyWhileOnline() {
+        RemoteStateBus.syncTasks()
+        connect()
+        RemoteStateBus.syncTasks()
+        RemoteStateBus.update { it.copy(macOnline = false) }
+        RemoteStateBus.syncTasks()
+        assertEquals(listOf("sync"), sent.map { it.kind })
+    }
+
+    @Test
     fun legacyCodexIconWarningsDoNotFillTheComposerOrDiscardTheDraft() {
         val old = ChatState(sending = true, sendReqId = "send", pendingText = "測試")
         val result = MacInboundPayload("sendResult", reqId = "send", provider = "codex", state = "failed",

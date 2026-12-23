@@ -1,21 +1,21 @@
 # 在自己的 Mac 建置 AI 額度
 
-**v1.8.3 只提供 Mac 原始碼。** 壓縮檔裡沒有可直接執行的 App 或 DMG。你可以使用 Mac 上的編譯工具建置，不需要付費的 Apple 開發者帳號。若希望直接下載經 Apple 公證的 App，請等後續發行版。遇到安全警告時請停止，不要停用 Gatekeeper 或移除隔離標記。
+**v1.8.4 只提供 Mac 原始碼。** 壓縮檔裡沒有可直接執行的 App 或 DMG。你可以使用 Mac 上的編譯工具建置，不需要付費的 Apple 開發者帳號。若希望直接下載經 Apple 公證的 App，請等後續發行版。遇到安全警告時請停止，不要停用 Gatekeeper 或移除隔離標記。
 
 ## 第一次安裝
 
 1. 使用 Apple Silicon Mac，macOS 14 以上。若尚未安裝 Apple Command Line Tools，在「終端機」執行 `xcode-select --install`，完成後再繼續。
-2. 在 [v1.8.3 發行頁](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/tag/v1.8.3) 下載 `AIQuota-v1.8.3-macOS-source.zip` 和 `SHA256SUMS-v1.8.3.txt`。如果兩個檔案都在「下載項目」，可用以下指令核對，結果應顯示 `OK`。校驗碼只能檢查檔案是否一致，請先確認下載來源可信。
+2. 在 [v1.8.4 發行頁](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/tag/v1.8.4) 下載 `AIQuota-v1.8.4-macOS-source.zip` 和 `SHA256SUMS-v1.8.4.txt`。如果兩個檔案都在「下載項目」，可用以下指令核對，結果應顯示 `OK`。校驗碼只能檢查檔案是否一致，請先確認下載來源可信。
 
    ```bash
    cd ~/Downloads
-   shasum -a 256 -c SHA256SUMS-v1.8.3.txt
+   grep -F '  AIQuota-v1.8.4-macOS-source.zip' SHA256SUMS-v1.8.4.txt | shasum -a 256 -c -
    ```
 
 3. 在 Finder 解壓縮。進入原始碼資料夾，確認信任其中的程式和建置腳本後再執行。
 
    ```bash
-   cd ~/Downloads/AIQuota-v1.8.3-macOS-source
+   cd ~/Downloads/AIQuota-v1.8.4-macOS-source
    bash build.sh
    ```
 
@@ -39,7 +39,7 @@ bash build.sh --choose-signing
 
 ## Build on your Mac
 
-The v1.8.3 Mac download contains source code only. On an Apple Silicon Mac running macOS 14 or later, install Apple Command Line Tools with `xcode-select --install` if needed. Download the Mac source ZIP and checksum file from the [release page](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/tag/v1.8.3). In Downloads, run `shasum -a 256 -c SHA256SUMS-v1.8.3.txt` and check for `OK`.
+The v1.8.4 Mac download contains source code only. On an Apple Silicon Mac running macOS 14 or later, install Apple Command Line Tools with `xcode-select --install` if needed. Download the Mac source ZIP and checksum file from the [release page](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/tag/v1.8.4). In Downloads, run `grep -F '  AIQuota-v1.8.4-macOS-source.zip' SHA256SUMS-v1.8.4.txt | shasum -a 256 -c -` and check for `OK`.
 
 Unzip the archive, review the source and run `bash build.sh` in its folder. No paid developer account is needed. If you already have a code signing identity in Keychain, you can instead run `bash build.sh --choose-signing` once. The script saves only the public fingerprint for later builds. Your private key stays in Keychain.
 

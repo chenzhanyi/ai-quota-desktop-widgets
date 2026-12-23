@@ -1,13 +1,15 @@
-# 手機遠端膠囊 · v1.8.1
+# 手機遠端膠囊
 
 在 Mac 執行「AI 額度」，透過自架中繼把任務傳到手機。Android App 可以在背景顯示膠囊、回答問卷及接續對話。只需處理提醒和問卷時，也可以使用中繼內附的網頁。
 
-| 下載 | 使用條件 |
+鎖屏提交原生問卷和 Codex 排隊提示需要 v1.8.4 的 Mac 與 Android App。請直接覆蓋安裝 APK，沿用既有中繼和配對。瀏覽器作答需一併[更新中繼與網頁](#升級既有中繼)。
+
+| 已發行版本 | 使用條件 |
 | --- | --- |
-| [Mac v1.8.3 原始碼 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/AIQuota-v1.8.3-macOS-source.zip) · [安裝指南](../docs/macos-signing.md) | Apple Silicon、macOS 14 以上。安裝 Apple Command Line Tools 後，在解壓縮資料夾執行 `bash build.sh`。 |
-| [Android APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 以上。安裝後開啟「AI 額度膠囊」。 |
-| [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | 準備可連上網際網路的主機、自己的網域與 HTTPS。已有中繼可直接進行 Mac 設定。 |
-| [Mac 原始碼 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/SHA256SUMS-v1.8.3.txt) · [Android 和服務端 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) | 可用 `shasum -a 256 檔名` 核對下載內容。 |
+| [Mac v1.8.4 原始碼 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-macOS-source.zip) · [安裝指南](../docs/macos-signing.md) | Apple Silicon、macOS 14 以上。安裝 Apple Command Line Tools 後，在解壓縮資料夾執行 `bash build.sh`。 |
+| [Android APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-android.apk) | Android 10 以上。安裝後開啟「AI 額度膠囊」。 |
+| [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-server.zip) | 準備可連上網際網路的主機、自己的網域與 HTTPS。已有中繼可直接進行 Mac 設定。 |
+| [各平台 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/SHA256SUMS-v1.8.4.txt) | 可用 `shasum -a 256 檔名` 核對下載內容。 |
 
 ## Android 適配機型
 
@@ -23,8 +25,6 @@
 **一台 Mac 同時配對一個用戶端。** 請先選用 Android App 或瀏覽器。Mac 成功產生新碼就會取代舊配對，即使新裝置尚未確認。只想改網頁密碼時，直接儲存新密碼即可。
 
 ## 手機額度與桌面掛件
-
-Mac v1.8.3 修正 Codex 問卷提交與顯示。Android 和服務端維持 v1.8.1，無須重新配對。使用 Android 可沿用 v1.7.0 或 v1.8.0 中繼及現有配對。若使用瀏覽器，請一併[更新中繼與網頁](#升級既有中繼)，讓作答按鈕跟隨 Mac 的鎖定狀態。
 
 1. 在 Mac 小工具完成資料來源授權，確認卡片已有讀數。配對手機後開啟「額度」，即可查看 Codex、Claude、Antigravity、DeepSeek、eSIM、Grok Bot 和 Token 總覽。手機不需要開發工具的帳密或 API 金鑰。
 2. 在 Android 主畫面長按空白處，在小工具清單找到「AI 額度膠囊」。可選「AI 額度」總覽或任一張獨立卡片。點一下卡片可開啟完整額度頁。桌面會直接顯示用量，請留意旁人可見的內容。
@@ -50,7 +50,7 @@ Mac v1.8.3 修正 Codex 問卷提交與顯示。Android 和服務端維持 v1.8.
 
 ## 1. 部署自己的中繼
 
-下列兩種方式擇一。解壓服務端 ZIP 後進入 `AIQuota-v1.8.1-server/server/`。若使用原始碼，對應目錄是 `Remote/server/`。把以下範例的 `relay.example.com` 換成自己的網域。
+下列兩種方式擇一。解壓服務端 ZIP 後進入 `AIQuota-v1.8.4-server/server/`。若使用原始碼，對應目錄是 `Remote/server/`。把以下範例的 `relay.example.com` 換成自己的網域。
 
 ### Docker Compose 與 Caddy
 
@@ -77,7 +77,7 @@ curl -fsS https://relay.example.com/healthz
 
 - **Docker Compose** 在原有部署目錄更新程式、Dockerfile、Compose 設定及 `web/`，保留 `data/`、`.env` 和自己的 `Caddyfile`。若舊版未設密鑰，先在環境檔補上長隨機值，再執行 `docker compose up -d --build`。直接換目錄會改變掛載的資料路徑。
 - **systemd** 若原本使用內附安裝程式，保留 `/etc/aiquota-relay.env` 和 `/opt/aiquota-relay/data/`，從新解壓的目錄重新執行安裝程式。它會重寫服務單元，若有自訂連接埠或啟動參數，請先核對。
-- 確認 `/healthz` 回傳的 `version` 是 `1.8.1`，更新 Mac 和手機端，再重新載入網頁。新版已移除在網址傳遞裝置權杖的連線方式。服務重啟會短暫斷線，瀏覽器需重新登入。原配對仍有效時無須產生新碼。
+- 確認 `/healthz` 回傳的 `version` 是 `1.8.4`，更新 Mac 和手機端，再重新載入網頁。新版已移除在網址傳遞裝置權杖的連線方式。服務重啟會短暫斷線，瀏覽器需重新登入。原配對仍有效時無須產生新碼。
 
 ## 2. 在 Mac 開啟遠端同步
 
@@ -127,8 +127,11 @@ curl -fsS https://relay.example.com/healthz
 
 - **對話** 可搜尋已載入的標題、專案或平台，使用空格組合關鍵字。開啟後自動同步，可往上載入更早訊息，右上角能手動重新整理。
 - **提醒** 可處理問卷，權限請求只能拒絕本次操作。如要允許，請回 Mac 原程式。Grok Bot 支援任務提醒和可辨識的問卷，原生問卷需先在 Mac 開啟，後續換頁會同步到手機。私人聊天及 Bot 對話未匯入清單。
-- **鎖屏收取問卷** 在 Mac 開啟「監聽所有對話」及「啟用遠端同步」並完成配對後，鎖屏期間仍會推送會話紀錄中可讀的問卷。手機可先選答案，解鎖 Mac 後按「送出回答」。只有視窗內可見的問卷仍需解鎖才能讀取。Mac 睡眠或離線期間無法即時推送。
-- **鎖屏回覆** 預設關閉。開啟「Mac 鎖屏時允許回覆 MCP / Hook 任務」後，可在手機直接回覆支援的 MCP / Hook 問卷或拒絕操作。原生視窗問卷需解鎖後提交。這個開關不限制對話讀取或 CLI 指令。
+- **鎖屏收取問卷** 在 Mac 開啟「監聽所有對話」及「啟用遠端同步」並完成配對後，鎖屏期間仍會推送會話紀錄中可讀的問卷。Mac 睡眠或離線期間無法即時推送。
+- **鎖屏提交原生問卷** 在 Mac「偏好設定 → 任務膠囊 → 手機遠端膠囊」開啟「Mac 鎖屏時允許提交原生問卷」。預設關閉，僅對目前配對生效。請保持 Mac 喚醒並授予「AI 額度」輔助使用權限。手機按「送出回答」後，Mac 會立即在背景核對並操作原問卷。未開啟時可先選答案，解鎖後再送出。
+  - Codex Desktop 請保留單一未最小化的主視窗，讓對話出現在側欄。DeepSeek Harness、Antigravity 需能辨識唯一的原問卷。Grok Bot 需先在解鎖時將原問卷載入膠囊。
+  - 若 Mac 或原程式無法提供背景控制項、已有草稿或題目不符，操作會停止。若已開始填寫但無法確認結果，請先在原程式核對，避免重複提交。
+- **MCP 與 Hook** 另有「Mac 鎖屏時允許回覆 MCP / Hook 任務」開關，預設關閉。開啟後可直接回覆相容的問卷或拒絕本次操作。兩個鎖屏開關均不授予批准權限，也不限制對話讀取或 CLI 指令。
 - **文字指令** 預設關閉。只在信任手機時開啟 Mac 的「允許手機傳送文字指令」。接續現有對話可能修改 Mac 上的檔案。Codex、Claude Code 和 Antigravity 使用對應的 CLI。新版 agy 與桌面版分開存放對話時，桌面版獨有的對話只能查看。
 - **DeepSeek Harness** 使用 Mac 上已登入的桌面程式，無須另填 API 金鑰。傳送時請允許「AI 額度」使用輔助使用功能，解鎖 Mac，把同一條 Harness 對話留在前景並保持輸入框空白。選錯對話、已有草稿或無法辨識介面時會停止傳送。變更權限後，可讓手機重新連線更新狀態。
 
@@ -143,6 +146,7 @@ curl -fsS https://relay.example.com/healthz
 | 等待 Mac 上線 | 喚醒 Mac，確認「AI 額度」正在執行且兩個開關都已開啟。離線時只能查看已載入的內容。 |
 | 沒收到提醒 | 在「設定」檢查系統通知、背景執行和「查看通知診斷」，再用 Mac 的「單題」示範測試同步。vivo X300 Pro 可核對[兩處電池設定](#android-app)，回到桌面等兩分鐘後再測一次。若在系統強制停止 App，需重新開啟才會恢復收訊。 |
 | 送出後未收到確認 | 先在 Mac 核對任務或重新整理對話。手機不會自動重送文字指令，逾時後原指令仍可能執行。 |
+| 已排入 Codex 佇列 | 原對話已由另一個 Codex 程序開啟。等候它接收訊息即可，無需再送一次。若一直未接收，請在 Mac 查看原對話的佇列。 |
 | 配對過期、驗證失敗或換手機 | 核對網址。若舊配對仍在，連線時由手機「設定」或 Mac「手機遠端膠囊」按「解除配對」，再產生新碼。手機解除後會清除本機配對及對話快取。關閉遠端同步只會暫停連線。 |
 
 ## 從原始碼測試

@@ -125,6 +125,7 @@ final class CodexForm {
     private let root: Element
     private let thread: UUID
     private let token: Progress
+    private let access: NativeFormAccess
     private var title = ""
     private var window: Element?
     private var row: Element?
@@ -133,8 +134,9 @@ final class CodexForm {
     private(set) var changed = false
     private let bad = HandoffFailure.codexQuestion
 
-    init(app:NSRunningApplication, thread:UUID, token:Progress) {
+    init(app:NSRunningApplication, thread:UUID, token:Progress, access:NativeFormAccess = .desktop) {
         self.app = app
+        self.access = access
         self.thread = thread
         self.token = token
         self.root = AXUIElementCreateApplication(app.processIdentifier)
@@ -144,7 +146,7 @@ final class CodexForm {
         guard AXIsProcessTrusted() else { throw HandoffFailure.accessibility }
         guard !token.isCancelled, DispatchTime.now() < limit, !app.isTerminated,
               app.bundleIdentifier == Service.codex.bundleID,
-              consoleUnlocked() else { throw Wire.Failure.unavailable }
+              access.available else { throw Wire.Failure.unavailable }
     }
     private func attr<T>(_ target:Element,_ key:String) -> T? {
         if token.isCancelled { return nil }
@@ -292,7 +294,10 @@ final class CodexForm {
             // Sidebar rows can be recreated as the selected chat moves to the top.
             if name(w) == title, let refreshed = try? locate(w,form:false) { row = refreshed }
         }
-        guard app.activate(), AXUIElementPerformAction(w,kAXRaiseAction as CFString) == .success else { throw HandoffFailure.codexWindow }
+        try check()
+        if access == .desktop {
+            guard app.activate(), AXUIElementPerformAction(w,kAXRaiseAction as CFString) == .success else { throw HandoffFailure.codexWindow }
+        }
         try current()
     }
 

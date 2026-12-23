@@ -155,7 +155,7 @@
     </form>
     <div id="tasksHeader" hidden>
       <div class="bar"><h1>提醒</h1><button id="unpairBtn" class="ghost">解除配對</button></div>
-      <p id="lockBanner" class="lock-banner" style="display:none">Mac 已鎖定。原生問卷可先選答案，解鎖後再送出。</p>
+      <p id="formNotice" class="error" role="alert"></p>
     </div>
     <div id="tasksBox"></div>
   </main>
@@ -168,7 +168,7 @@ const b64uDec = (s) => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/'
 
 const STORE_KEY = 'aiquota_remote_pair_v1';
 const sentKey = (pairId) => STORE_KEY + ':sent:' + pairId;
-let state = { pair: null, aesKey: null, ws: null, macOnline: false, macLocked: false, allowLockedReplies: false, tasks: [], drafts: Object.create(null) };
+let state = { pair: null, aesKey: null, ws: null, macOnline: false, macLocked: false, allowLockedReplies: false, allowLockedNativeForms: false, tasks: [], drafts: Object.create(null) };
 let pendingSend = Promise.resolve();
 
 function nextSequence(pairId) {
@@ -225,7 +225,7 @@ function updatePill() {
   if (!state.pair) { dot.className = 'dot'; sub.textContent = '尚未配對 Mac'; return; }
   dot.className = state.macOnline ? 'dot on' : 'dot warn';
   sub.textContent = state.macOnline ? `已加密連線 · ${state.pair.macName}` : `等待 ${state.pair.macName} 上線…`;
-  document.getElementById('lockBanner').style.display = state.macLocked ? 'block' : 'none';
+  if (state.macOnline && state.macLocked) sub.textContent += ' · 已鎖定';
 }
 
 function providerMark(provider) {
@@ -264,13 +264,15 @@ function renderTasks() {
     const el = document.createElement('article');
     el.className = 'card';
     const questions = t.questions || [];
-    const blocked = state.macLocked && (t.isNativeForm || !t.canReplyWhileLocked || !state.allowLockedReplies);
+    const allowed = t.isNativeForm ? t.kind === 'ask' && state.allowLockedNativeForms : state.allowLockedReplies;
+    const blocked = state.macLocked && (!t.canReplyWhileLocked || !allowed);
     // A revised form can reuse its task ID. Never apply an earlier choice to a new option.
     const schema = JSON.stringify(questions);
     if (state.drafts[t.id]?.schema !== schema) {
       state.drafts[t.id] = { schema, answers: questions.map(() => ({ selected: [], other: '' })) };
     }
-    const d = state.drafts[t.id].answers;
+    const draft = state.drafts[t.id];
+    const d = draft.answers;
     const label = t.kind === 'done' ? '已完成' : t.kind === 'ask' ? '等待回覆' : t.kind === 'approval' ? '權限請求' : '待確認';
     const close = `<button class="ghost close" aria-label="移除提醒" data-act="dismiss">
       <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>`;
@@ -291,18 +293,20 @@ function renderTasks() {
         qsHtml += `<div class="q-title">${questions.length > 1 ? `<span>${qi+1} / ${questions.length}　</span>` : ''}${esc(q.question)}</div>`;
         (q.options || []).forEach((o, oi) => {
           const sel = cur.selected.includes(oi);
-          qsHtml += `<button class="opt ${sel?'sel':''}" data-qi="${qi}" data-oi="${oi}" aria-pressed="${sel}">
+          qsHtml += `<button class="opt ${sel?'sel':''}" data-qi="${qi}" data-oi="${oi}" aria-pressed="${sel}" ${draft.sending ? 'disabled' : ''}>
             <span class="choice ${q.mode==='multiple'?'multi':''}"></span>
             <span>${esc(o.label)} ${o.recommended?'<span class="chip">推薦</span>':''}${o.description?`<span class="opt-desc">${esc(o.description)}</span>`:''}</span>
           </button>`;
         });
         if (q.allowOther || q.mode === 'text') {
-          qsHtml += `<textarea rows="2" placeholder="${prompt}" aria-label="${prompt}" data-text-qi="${qi}">${esc(cur.other)}</textarea>`;
+          qsHtml += `<textarea rows="2" placeholder="${prompt}" aria-label="${prompt}" data-text-qi="${qi}" ${draft.sending ? 'disabled' : ''}>${esc(cur.other)}</textarea>`;
         }
       });
       const ready = questions.length && questions.every((q, i) => d[i].selected.length || d[i].other.trim());
-      qsHtml += `<div class="row-btns"><button class="ghost" data-act="dismiss">移除提醒</button>
-        <button data-act="submit" ${(!ready || blocked) ? 'disabled' : ''}>${blocked ? 'Mac 已鎖定' : '送出回答'}</button></div>`;
+      if (draft.error) qsHtml += `<p class="lock-banner">${esc(draft.error)}</p>`;
+      else if (blocked) qsHtml += '<p class="lock-banner">可先選答案，解鎖 Mac 後再送出。</p>';
+      qsHtml += `<div class="row-btns"><button class="ghost" data-act="dismiss" ${draft.sending ? 'disabled' : ''}>移除提醒</button>
+        <button data-act="submit" ${(!ready || blocked || draft.sending) ? 'disabled' : ''}>${draft.sending ? '等待 Mac 確認' : blocked ? 'Mac 已鎖定' : '送出回答'}</button></div>`;
       el.innerHTML = head + qsHtml;
     } else {
       const preview = questions.map(q => `<div class="q-title">${esc(q.question)}</div>` +
@@ -310,6 +314,7 @@ function renderTasks() {
       el.innerHTML = head + (preview || '<div class="q-title">請在原程式確認</div>') + `<div class="detail">${esc(t.detail || '')}</div><div class="row-btns"><button class="ghost" data-act="dismiss">移除提醒</button></div>`;
     }
     el.addEventListener('click', async (ev) => {
+      if (draft.sending || draft !== state.drafts[t.id]) return;
       const opt = ev.target.closest('[data-qi]');
       if (opt) {
         const qi = Number(opt.dataset.qi), oi = Number(opt.dataset.oi);
@@ -323,8 +328,21 @@ function renderTasks() {
       if (!btn) return;
       const act = btn.dataset.act;
       if (act === 'submit') {
+        if (blocked) return;
+        delete draft.error;
+        document.getElementById('formNotice').textContent = '';
         const answers = t.questions.map((q, qi) => ({ id: q.id, selected: d[qi].selected, other: d[qi].other.trim() }));
-        await sendRemote({ kind: 'submit', taskId: t.id, answers });
+        const attempt = draft.sending = Symbol();
+        renderTasks();
+        const fail = message => {
+          if (state.drafts[t.id] !== draft || draft.sending !== attempt) return;
+          delete draft.sending;
+          draft.error = message;
+          renderTasks();
+        };
+        if (await sendRemote({ kind: 'submit', taskId: t.id, answers })) {
+          setTimeout(() => fail('未收到確認，請先在 Mac 核對結果。'), t.isNativeForm ? 55000 : 20000);
+        } else fail('未送出，請確認 Mac 的連線。');
       } else if (act === 'decline') {
         await sendRemote({ kind: 'decline', taskId: t.id });
       } else if (act === 'dismiss') {
@@ -341,7 +359,7 @@ function renderTasks() {
         if (submitBtn) {
           let ok = 0;
           t.questions.forEach((_, idx) => { if (d[idx].selected.length > 0 || d[idx].other.trim()) ok++; });
-          submitBtn.disabled = ok < t.questions.length || blocked;
+          submitBtn.disabled = ok < t.questions.length || blocked || !!draft.sending;
         }
       });
     });
@@ -390,12 +408,19 @@ function connectWS() {
         if (inner.kind === 'hello' || inner.kind === 'lockState') {
           state.macLocked = !!inner.macLocked;
           state.allowLockedReplies = !!inner.allowLockedReplies;
+          state.allowLockedNativeForms = inner.allowLockedNativeForms === true;
         }
         if (inner.kind === 'hello') {
           state.tasks = inner.pending || [];
         } else if (inner.kind === 'show' && inner.task) {
           state.tasks = [inner.task, ...state.tasks.filter(x => x.id !== inner.task.id)];
+        } else if (inner.kind === 'submitError' && state.drafts[inner.taskId]?.sending) {
+          delete state.drafts[inner.taskId].sending;
+          state.drafts[inner.taskId].error = inner.error || '未送出，請核對 Mac 上的問卷。';
         } else if (inner.kind === 'close') {
+          if (inner.state === 'uncertain' && state.drafts[inner.taskId]?.sending) {
+            document.getElementById('formNotice').textContent = '未確認問卷是否收到答案，請先在 Mac 核對，避免重送。';
+          }
           state.tasks = state.tasks.filter(x => x.id !== inner.taskId);
           delete state.drafts[inner.taskId];
         }

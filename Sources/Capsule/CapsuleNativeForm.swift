@@ -17,12 +17,14 @@ final class NativeForm {
     private let root: Element
     private let key: String
     private let token: Progress
+    private let access: NativeFormAccess
     private let limit = DispatchTime.now() + .seconds(40)
     private(set) var changed = false
     private let bad = Wire.Failure.invalid
 
-    init(app:NSRunningApplication, provider:Service, key:String, token:Progress) {
+    init(app:NSRunningApplication, provider:Service, key:String, token:Progress, access:NativeFormAccess = .desktop) {
         self.app = app
+        self.access = access
         self.provider = provider
         self.key = key
         self.token = token
@@ -43,7 +45,7 @@ final class NativeForm {
     private func check() throws {
         guard !token.isCancelled, DispatchTime.now() < limit, !app.isTerminated,
               [.deepseek,.antigravity].contains(provider), app.bundleIdentifier == provider.bundleID,
-              AXIsProcessTrusted(), consoleUnlocked(), NativeAnswer.validCall(key) else { throw Wire.Failure.unavailable }
+              AXIsProcessTrusted(), access.available, NativeAnswer.validCall(key) else { throw Wire.Failure.unavailable }
     }
     private func attr<T>(_ target:Element,_ name:String) -> T? {
         if token.isCancelled { return nil }
@@ -276,7 +278,16 @@ final class NativeForm {
     /// Bring the window holding the card forward. Fails while the card is not shown.
     func focus() throws {
         let (_,window) = try card()
+        guard access == .desktop else { return }
+        try check()
         guard app.activate(), AXUIElementPerformAction(window,kAXRaiseAction as CFString) == .success else { throw bad }
+    }
+
+    private func requireEmptyDraft(_ page:Page) throws {
+        guard access == .locked else { return }
+        guard page.field.map({ attr($0,kAXValueAttribute) as String? == "" }) ?? true,
+              !page.options.contains(where: { $0.checked }),
+              page.writeIn.map({ attr($0,kAXValueAttribute) as Int? == 0 }) ?? true else { throw bad }
     }
 
     /// Read every page through the card's arrows and require an exact match, then return to the first.
@@ -292,6 +303,7 @@ final class NativeForm {
         }
         for i in 0..<total {
             p = try wait { self.matches($0,questions[i],i,total) }
+            try requireEmptyDraft(p)
             if i < total-1 {
                 guard let forward = p.next else { throw bad }
                 try press(forward,write:false)
@@ -311,6 +323,7 @@ final class NativeForm {
             let q = answer.question
             let last = i == total-1
             let start = try wait { self.matches($0,q,i,total) }
+            try requireEmptyDraft(start)
             if q.mode == "multiple" {
                 for j in Set(start.options.indices.filter { start.options[$0].checked }).symmetricDifference(answer.options).sorted() {
                     try press(start.options[j].element)

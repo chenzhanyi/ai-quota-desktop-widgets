@@ -83,6 +83,7 @@ data class MacInboundPayload(
     val macName: String? = null,
     val macLocked: Boolean? = null,
     val allowLockedReplies: Boolean? = null,
+    val allowLockedNativeForms: Boolean? = null,
     val pending: List<RemoteTask>? = null,
     val task: RemoteTask? = null,
     val taskId: String? = null,
@@ -99,6 +100,7 @@ data class MacInboundPayload(
     val hasMore: Boolean? = null,
     val unchanged: Boolean? = null,
     val running: Boolean? = null,
+    val queued: Boolean? = null,
     val error: String? = null,
     val commandsEnabled: Boolean? = null,
     val providers: List<ChatProviderCap>? = null,
@@ -130,6 +132,7 @@ data class ChatState(
     val loadingOlder: Boolean = false,
     val running: Boolean = false,
     val sending: Boolean = false,
+    val queued: Boolean = false,
     val sendError: String? = null,
     val error: String? = null,
     val requestedAtMs: Long = 0L,
@@ -163,6 +166,7 @@ data class RemoteUiState(
     val macOnline: Boolean = false,
     val macLocked: Boolean = false,
     val allowLockedReplies: Boolean = false,
+    val allowLockedNativeForms: Boolean = false,
     val tasks: List<RemoteTask> = emptyList(),
     val statusNote: String = "",
     val authError: String? = null,
@@ -176,7 +180,13 @@ data class RemoteUiState(
     val sessionsRequestedAtMs: Long = 0L,
     val sessionsReqId: String? = null,
     val chats: Map<String, ChatState> = emptyMap(),
-)
+) {
+    fun withLockState(payload: MacInboundPayload) = copy(
+        macLocked = payload.macLocked ?: macLocked,
+        allowLockedReplies = payload.allowLockedReplies == true,
+        allowLockedNativeForms = payload.allowLockedNativeForms == true,
+    )
+}
 
 object RemoteStateBus {
     private val _state = MutableStateFlow(RemoteUiState())
@@ -186,6 +196,11 @@ object RemoteStateBus {
     var testCapsule: (() -> Unit)? = null
     var onReconnect: (() -> Unit)? = null
     var onDisconnectAndUnpair: (() -> Unit)? = null
+
+    fun syncTasks() {
+        val current = state.value
+        if (current.socketConnected && current.macOnline) onSendAction?.invoke(PhoneOutboundPayload(kind = "sync"))
+    }
 
     fun update(transform: (RemoteUiState) -> RemoteUiState) {
         _state.update(transform)

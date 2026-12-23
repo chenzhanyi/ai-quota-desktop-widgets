@@ -51,11 +51,19 @@ internal object TaskDrafts {
         drafts[task.id]?.takeIf { it.questions == task.questions }
             ?: TaskDraft(task.questions, exclusiveOther = task.provider == "grok" && task.isNativeForm).also { drafts[task.id] = it }
     fun retain(ids: Set<String>) { drafts.keys.retainAll(ids) }
-    fun remove(id: String) { drafts.remove(id) }
+    fun remove(id: String): TaskDraft? = drafts.remove(id)
+    fun rejected(id: String, message: String) {
+        val draft = drafts[id]?.takeIf { it.submittedAt != 0L } ?: return
+        draft.submittedAt = 0L
+        draft.warning = message
+    }
 }
 
-internal fun RemoteTask.blockedByLock(state: RemoteUiState) =
-    state.macLocked && (isNativeForm || !canReplyWhileLocked || !state.allowLockedReplies)
+internal fun RemoteTask.blockedByLock(state: RemoteUiState): Boolean {
+    if (!state.macLocked) return false
+    if (!canReplyWhileLocked) return true
+    return if (isNativeForm) kind != "ask" || !state.allowLockedNativeForms else !state.allowLockedReplies
+}
 
 @Composable
 fun TaskCard(task: RemoteTask, state: RemoteUiState, modifier: Modifier = Modifier) {
@@ -80,7 +88,7 @@ fun TaskCard(task: RemoteTask, state: RemoteUiState, modifier: Modifier = Modifi
     val online = state.socketConnected && state.macOnline
     val locked = task.blockedByLock(state)
     fun act(kind: String) {
-        if (draft.submittedAt != 0L) return
+        if (draft.submittedAt != 0L || (kind != "dismiss" && locked)) return
         val message = PhoneOutboundPayload(kind, task.id, if (kind == "submit") draft.answers() else null)
         if (RemoteStateBus.onSendAction?.invoke(message) == true) {
             draft.submittedAt = System.currentTimeMillis()
@@ -177,8 +185,10 @@ fun TaskCard(task: RemoteTask, state: RemoteUiState, modifier: Modifier = Modifi
             submitting -> "正在等待 Mac 確認…"
             expired && !done -> "此請求已逾時。"
             !online -> "Mac 離線，暫時無法送出。"
+            locked && ask && task.isNativeForm -> "可先選答案。請在 Mac 開啟「鎖屏時允許提交原生問卷」，或解鎖後送出。"
             locked && ask -> "可先選答案，解鎖 Mac 後再按「送出回答」。"
             locked && approval -> "請解鎖 Mac 再送出。"
+            task.isNativeForm && ask && state.macLocked && draft.warning == null -> "送出後，Mac 會在背景核對原問卷。"
             else -> draft.warning
         }
         if (note != null) Text(note, color = if (submitting) Ink.TextDim else Ink.Amber, fontSize = 14.sp,

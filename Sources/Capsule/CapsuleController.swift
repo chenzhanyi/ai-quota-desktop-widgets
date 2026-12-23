@@ -11,6 +11,7 @@ final class CapsuleController: NSObject {
     private let signals = HistorySignals()
     private let grok = GrokMonitor()
     private var codexAction: (id:String,token:Progress,receipt:String?)?
+    private var remoteForm: (pairID:String, token:Progress, access:NativeFormAccess)?
     private let codexQueue = DispatchQueue(label:"local.aiquota.codex.form",qos:.userInitiated)
     private let nativeAttention = NativeAttentionMonitor()
     private var grokPages = [String:GrokForm.Page]()
@@ -140,6 +141,7 @@ final class CapsuleController: NSObject {
         cancelGrokAction()
         codexAction?.token.cancel()
         codexAction = nil
+        remoteForm = nil
         grok.stop()
         nativeAttention.stop()
         grokEnabled = false; grok.native = false
@@ -239,6 +241,7 @@ final class CapsuleController: NSObject {
         m.openGuide = { [weak self] in self?.help() }
         m.setRemoteEnabled = { [weak self] on in self?.remoteBridge.setEnabled(on) }
         m.setRemoteAllowLockedReplies = { [weak self] on in self?.remoteBridge.setAllowLockedReplies(on) }
+        m.setRemoteAllowLockedNativeForms = { [weak self] on in self?.remoteBridge.setAllowLockedNativeForms(on) }
         m.setRemoteAllowCommands = { [weak self] on in self?.remoteBridge.setAllowRemoteCommands(on) }
         m.saveRemoteWebPassword = { [weak self] url, secret, password, confirmation, completion in
             self?.remoteBridge.updateWebPassword(relayURL: url, relaySecret: secret, password: password,
@@ -435,12 +438,33 @@ final class CapsuleController: NSObject {
     private var lockedRepliesEnabled: Bool {
         hasPairedRemote && remoteBridge.currentConfig.allowLockedReplies
     }
+    private var lockedNativeFormsEnabled: Bool {
+        desktopAccess && hasPairedRemote && remoteBridge.currentConfig.allowLockedNativeForms
+    }
+    private func formToken(remoteAccess: NativeFormAccess?) -> Progress {
+        let token = Progress(totalUnitCount: 1)
+        if let remoteAccess { remoteForm = (remoteBridge.currentConfig.pairId, token, remoteAccess) }
+        return token
+    }
+    private func releaseForm(_ token: Progress) {
+        if remoteForm?.token === token { remoteForm = nil }
+    }
+    private func formAvailable(_ access: NativeFormAccess, token: Progress) -> Bool {
+        guard active, !token.isCancelled, access.available else { return false }
+        if access == .desktop { return awake }
+        return lockedNativeFormsEnabled && remoteForm?.token === token &&
+            remoteForm?.pairID == remoteBridge.currentConfig.pairId
+    }
     private func syncMonitoring() {
         guard active else { return }
-        if desktopAccess && grokEnabled && awake { grok.poll() } else { grok.stop() }
-        // File notifications can reach a paired phone while all desktop interaction is suspended.
+        if desktopAccess && grokEnabled && awake { grok.poll() }
+        else if grokEnabled && grok.native && lockedNativeFormsEnabled { grok.pause() }
+        else { grok.stop() }
+        // Keep file monitoring independent from interactive desktop access.
         let enabled = monitoring && online && (awake || hasPairedRemote)
-        if !enabled || !awake { codexAction?.token.cancel(); nativeAttention.stop() }
+        if !enabled || !awake { nativeAttention.stop() }
+        let lockedSubmission = remoteForm?.access == .locked && codexAction?.token === remoteForm?.token
+        if !enabled || (!awake && !lockedSubmission) { codexAction?.token.cancel() }
         if !enabled { signals.stop() }
         service.configure(enabled:enabled,unlocked:awake,signals:enabled && signals.start(),allowLockedReplies:lockedRepliesEnabled)
         updateTimer()
@@ -466,7 +490,7 @@ final class CapsuleController: NSObject {
     private func sleepNow() {
         guard awake else { return }
         awake=false
-        cancelGrokAction()
+        cancelGrokAction(keepPages: lockedNativeFormsEnabled)
         sounds.silence()
         if !withdrawing, let card = inbox.first, mode.isResult || card.event.kind == .done {
             if !mode.isResult { remoteBridge.pushClose(taskId: card.event.id, state: "dismissed") }
@@ -609,7 +633,7 @@ final class CapsuleController: NSObject {
         guard app.activate() else { card.handoffFailure = .app; return }
         dismiss()
     }
-    private func runCodex(_ card:TaskCard, submit:Bool) {
+    private func runCodex(_ card:TaskCard, submit:Bool, remoteAccess:NativeFormAccess? = nil) {
         let event = card.event
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier:Service.codex.bundleID)
         guard AXIsProcessTrusted() else { card.handoffFailure = .accessibility; return }
@@ -629,12 +653,13 @@ final class CapsuleController: NSObject {
             answers = []
             receipt = nil
         }
-        let token = Progress(totalUnitCount:1)
+        let access = remoteAccess ?? .desktop
+        let token = formToken(remoteAccess: remoteAccess)
         codexAction = (event.id,token,receipt)
         card.busy = true
         card.handoffFailure = nil
         deadline = nil
-        let form = CodexForm(app:app,thread:thread,token:token)
+        let form = CodexForm(app:app,thread:thread,token:token,access:access)
         codexQueue.async { [weak self] in
             let result = Result<Void,Error> {
                 try form.focus()
@@ -642,7 +667,7 @@ final class CapsuleController: NSObject {
             }
             DispatchQueue.main.async { [weak self,weak card] in
                 guard let self, let card, self.codexAction?.token === token else { return }
-                guard self.inbox.first === card, self.active, self.awake, consoleUnlocked() else {
+                guard self.inbox.first === card, self.formAvailable(access, token: token) else {
                     self.complete(event.id,"uncertain")
                     return
                 }
@@ -656,8 +681,10 @@ final class CapsuleController: NSObject {
                 case .failure where form.changed: self.complete(event.id,"uncertain")
                 case .failure(let error):
                     self.codexAction = nil
+                    self.releaseForm(token)
                     card.busy = false
                     card.handoffFailure = error as? HandoffFailure ?? .app
+                    if remoteAccess != nil { self.reportFormFailure(card) }
                     if event.kind == .done { self.deadline = Date(timeIntervalSinceNow:2.5) }
                     self.syncPending()
                 }
@@ -666,7 +693,7 @@ final class CapsuleController: NSObject {
     }
 
     /// Same single native-form slot as Codex: one write flow at a time, never retried.
-    private func runClientForm(_ card:TaskCard) {
+    private func runClientForm(_ card:TaskCard, remoteAccess:NativeFormAccess? = nil) {
         let event = card.event
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier:event.provider.bundleID)
         guard desktopAccess, monitoring, online, event.clientForm, let call = event.formKey,
@@ -676,23 +703,26 @@ final class CapsuleController: NSObject {
               let answers = try? zip(event.questions,card.drafts).map(NativeAnswer.init) else {
             card.handoffFailure = .app; return
         }
-        let token = Progress(totalUnitCount:1)
+        let access = remoteAccess ?? .desktop
+        let token = formToken(remoteAccess: remoteAccess)
         codexAction = (event.id,token,nil)
         card.busy = true
         card.handoffFailure = nil
         deadline = nil
-        let form = NativeForm(app:app,provider:event.provider,key:call,token:token)
+        let form = NativeForm(app:app,provider:event.provider,key:call,token:token,access:access)
         codexQueue.async { [weak self] in
             var confirmed = false
             let result = Result<Void,Error> {
                 try form.focus()
                 try form.verify(answers.map(\.question))
                 try form.apply(answers)
-                confirmed = form.closed()
+                // While locked, an inaccessible or hidden window is not proof
+                // of submission. Wait for the session's actual tool result.
+                confirmed = access == .desktop && form.closed()
             }
             DispatchQueue.main.async { [weak self,weak card] in
                 guard let self, let card, self.codexAction?.token === token else { return }
-                guard self.inbox.first === card, self.active, self.awake, consoleUnlocked() else {
+                guard self.inbox.first === card, self.formAvailable(access, token: token) else {
                     self.complete(event.id,"uncertain"); return
                 }
                 switch result {
@@ -707,23 +737,25 @@ final class CapsuleController: NSObject {
                 case .failure where form.changed: self.complete(event.id,"uncertain")
                 case .failure:
                     self.codexAction = nil
+                    self.releaseForm(token)
                     card.busy = false
                     card.handoffFailure = .app
+                    if remoteAccess != nil { self.reportFormFailure(card) }
                     self.syncPending()
                 }
             }
         }
     }
 
-    private func cancelGrokAction() {
-        grokAction?.cancel()
+    private func cancelGrokAction(keepPages: Bool = false) {
+        if let token = grokAction { token.cancel(); releaseForm(token) }
         grokAction = nil
-        grokPages.removeAll()
+        if !keepPages { grokPages.removeAll() }
         if let card = inbox.first, card.busy, card.event.grokRoute != nil {
             complete(card.event.id,"uncertain")
         }
     }
-    private func runGrok(_ card:TaskCard,open:Bool) {
+    private func runGrok(_ card:TaskCard,open:Bool,remoteAccess:NativeFormAccess? = nil) {
         let event = card.event
         guard grok.native, grokAction == nil, let pid = grok.pid, let route = event.grokRoute,
               event.provider == .grok, !event.expired else { return }
@@ -735,8 +767,9 @@ final class CapsuleController: NSObject {
         if answering {
             guard let page, let draft, page.step.accepts(draft) else { return }
         }
-        let token = Progress(totalUnitCount:1)
-        let form = GrokForm(route:route,pid:pid,salt:grok.salt,token:token,expires:event.expires)
+        let access = remoteAccess ?? .desktop
+        let token = formToken(remoteAccess: remoteAccess)
+        let form = GrokForm(route:route,pid:pid,salt:grok.salt,token:token,expires:event.expires,access:access)
         grokAction = token
         card.handoffFailure = nil
         card.busy = true
@@ -751,8 +784,8 @@ final class CapsuleController: NSObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.grokAction === token else { return }
                 self.grokAction = nil
-                defer { self.syncPending() }
-                guard self.active, self.awake, consoleUnlocked(), self.inbox.first === card, self.grok.pid == pid else {
+                defer { self.releaseForm(token); self.syncPending() }
+                guard self.formAvailable(access, token: token), self.inbox.first === card, self.grok.pid == pid else {
                     self.complete(event.id,"uncertain"); return
                 }
                 switch result {
@@ -767,8 +800,10 @@ final class CapsuleController: NSObject {
                     }
                     self.grokPages[event.id] = next
                     self.remoteBridge.pushEvent(updated)
-                    self.mode = .expanded
-                    self.presenter.present(first,.expanded)
+                    if access == .desktop {
+                        self.mode = .expanded
+                        self.presenter.present(first,.expanded)
+                    }
                 case .success(nil): self.complete(event.id,open ? "opened" : "accepted")
                 case .failure:
                     if answering || event.kind == .done { self.complete(event.id,"uncertain") }
@@ -787,6 +822,7 @@ final class CapsuleController: NSObject {
         let state: String
         if let active = codexAction, active.id == id {
             active.token.cancel()
+            releaseForm(active.token)
             codexAction = nil
             if let receipt = active.receipt {
                 state = outcome == receipt ? "accepted" : "uncertain"
@@ -858,6 +894,11 @@ final class CapsuleController: NSObject {
             error: remoteBridge.errorMessage
         )
         remoteBridge.onStateChanged = { [weak self] st, cfg, pairCode, err in
+            if let action = self?.remoteForm, !cfg.enabled || action.pairID != cfg.pairId ||
+                (action.access == .locked && !cfg.allowLockedNativeForms) {
+                action.token.cancel()
+                self?.remoteForm = nil
+            }
             self?.syncRemoteModel(state: st, cfg: cfg, pairCode: pairCode, error: err)
             if self?.awake == false { self?.syncMonitoring() }
         }
@@ -894,6 +935,7 @@ final class CapsuleController: NSObject {
         m.remotePairExpiresAt = pairCode?.expiresAt
         m.remoteError = error
         m.remoteAllowLockedReplies = cfg.allowLockedReplies
+        m.remoteAllowLockedNativeForms = cfg.allowLockedNativeForms
         m.remoteAllowCommands = cfg.allowRemoteCommands
         switch state {
         case .disabled: m.remoteStatus = .disabled
@@ -906,7 +948,8 @@ final class CapsuleController: NSObject {
     }
 
     private func handleRemoteAction(_ action: RemoteIncomingAction) {
-        guard active else { return }
+        guard active, hasPairedRemote else { return }
+        if awake && !consoleUnlocked() { sleepNow() }
         let unlocked = awake && consoleUnlocked()
         switch action {
         case .chat(let request):
@@ -926,6 +969,7 @@ final class CapsuleController: NSObject {
             remoteBridge.pushSnapshot(cards: pending, macLocked: !unlocked)
             Task { @MainActor [weak self] in self?.publishPhoneQuota(sync: true) }
         case .dismiss(let taskId):
+            guard !inbox.cards.contains(where: { $0.event.id == taskId && $0.busy }) else { return }
             if unlocked, inbox.first?.event.id == taskId {
                 dismiss(.normal)
             } else if let card = inbox.cards.first(where: { $0.event.id == taskId }),
@@ -947,29 +991,54 @@ final class CapsuleController: NSObject {
             send("decline", card)
         case .submit(let taskId, let answers):
             guard let card = inbox.cards.first(where: { $0.event.id == taskId }),
-                  !card.busy, card.event.kind == .ask, !card.event.expired else {
+                  card.event.kind == .ask, !card.event.expired else {
                 remoteBridge.pushClose(taskId: taskId, state: "cancelled")
                 return
             }
+            guard !card.busy else { return }
             let native = card.event.nativeForm || card.event.grokRoute != nil
-            guard unlocked || (lockedRepliesEnabled && card.event.supportsLockedReply) else {
+            guard unlocked || card.event.permitsLockedSubmission(replies: lockedRepliesEnabled, nativeForms: lockedNativeFormsEnabled) else {
                 remoteBridge.pushLockState(locked: true)
+                remoteBridge.pushSubmitError(taskId: taskId, error: "Mac 未允許鎖屏提交這份問卷。")
                 return
             }
-            guard let drafts = remoteDrafts(answers, for: card) else { return }
+            guard let drafts = remoteDrafts(answers, for: card) else {
+                remoteBridge.pushSubmitError(taskId: taskId, error: "答案與目前的問卷不符，請重新核對。")
+                return
+            }
+            let access: NativeFormAccess = unlocked ? .desktop : .locked
             if native {
-                guard !withdrawing, inbox.first?.busy != true, !mode.isResult else { return }
+                guard access.available, AXIsProcessTrusted() else {
+                    remoteBridge.pushSubmitError(taskId: taskId, error: "無法存取原問卷，請確認 Mac 的輔助使用權限及登入狀態。")
+                    return
+                }
+                guard !withdrawing, inbox.first?.busy != true, !mode.isResult else {
+                    remoteBridge.pushSubmitError(taskId: taskId, error: "Mac 正在處理另一項提醒，請稍後再試。")
+                    return
+                }
                 if inbox.first !== card {
                     guard inbox.bringToFront(taskId) else { return }
                     showNext()
                 }
             }
             card.drafts = drafts
-            if card.event.codexForm { runCodex(card, submit: true) }
-            else if card.event.clientForm { runClientForm(card) }
-            else if card.event.grokRoute != nil { runGrok(card, open: false) }
+            if card.event.codexForm { runCodex(card, submit: true, remoteAccess: access) }
+            else if card.event.clientForm { runClientForm(card, remoteAccess: access) }
+            else if card.event.grokRoute != nil { runGrok(card, open: false, remoteAccess: access) }
             else { send("answers", card) }
+            if native && !card.busy { reportFormFailure(card) }
         }
+    }
+
+    private func reportFormFailure(_ card: TaskCard) {
+        let reason: String
+        switch card.handoffFailure {
+        case .accessibility: reason = "請在 Mac 授予 AI 額度輔助使用權限。"
+        case .codexDraft: reason = "原問卷已有草稿，請在 Mac 核對。"
+        case .codexTitle, .codexWindow, .codexRow: reason = "無法定位唯一的 Codex 對話，請在 Mac 開啟原問卷。"
+        default: reason = "無法核對原問卷，請在 Mac 確認問卷仍開啟。"
+        }
+        remoteBridge.pushSubmitError(taskId: card.event.id, error: reason)
     }
 
     private func remoteDrafts(_ answers: [RemoteAnswerDTO], for card: TaskCard) -> [Draft]? {

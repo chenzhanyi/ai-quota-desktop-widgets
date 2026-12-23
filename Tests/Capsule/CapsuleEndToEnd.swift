@@ -543,6 +543,17 @@ private final class Child {
         let unbound = try! JSONDecoder().decode(IslandEvent.self,from:JSONEncoder().encode(card.event))
         check(!unbound.codexForm && unbound.codexThread == nil && !unbound.codexDesktopQuestion,
               "不能從外部資料建立原生操作路徑")
+        check(card.event.permitsLockedSubmission(replies:false,nativeForms:true) &&
+              !card.event.permitsLockedSubmission(replies:true,nativeForms:false) &&
+              !unbound.permitsLockedSubmission(replies:true,nativeForms:true) &&
+              !interactive[0].permitsLockedSubmission(replies:true,nativeForms:true),
+              "鎖屏原生問卷需獨立授權及本機對話路徑，唯讀通知與外部資料無效")
+        let hook = IslandEvent(id:"hook",provider:.claude,kind:.ask,source:"Hook",session:"s",questions:card.event.questions)
+        let approvalCard = IslandEvent(id:"approval",provider:.codex,kind:.approval,source:"Hook",session:"s")
+        check(!hook.permitsLockedSubmission(replies:false,nativeForms:true) &&
+              hook.permitsLockedSubmission(replies:true,nativeForms:false) &&
+              !approvalCard.permitsLockedSubmission(replies:true,nativeForms:true),
+              "鎖屏原生問卷開關不授予 Hook 回覆或權限審批")
         append(newSession,nativeAnswer("async"))
         append(codex,nativeAnswer("other"))
         check(reader.poll().isEmpty,"另一會話或不同請求的回執不會關閉待答問卷")
@@ -591,6 +602,11 @@ private final class Child {
               !(try! JSONDecoder().decode(IslandEvent.self,from:JSONEncoder().encode(dsCard))).clientForm,
               "DeepSeek 原生問卷需輔助使用，且不能從外部資料建立")
         check(TaskCard(dsCard).submission("answers") == nil,"原生問卷不走 MCP 回覆通道")
+        var expiredDS = dsCard
+        expiredDS.expires = Wire.now - 1
+        check(dsCard.permitsLockedSubmission(replies:false,nativeForms:true) &&
+              !expiredDS.permitsLockedSubmission(replies:true,nativeForms:true),
+              "鎖屏回覆支援已核對的用戶端問卷，過期即停止")
         append(codex,line(["type":"event_msg","payload":["type":"turn_aborted"]]))
         _ = reader.poll()
         let approval = line(["type":"approval/asked","data":["id":"id1","toolName":"local","reason":"test-secret"]])

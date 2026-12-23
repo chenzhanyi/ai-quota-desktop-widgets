@@ -269,9 +269,17 @@ struct CapsuleSettingsTab: View {
                 Divider().background(HUDTheme.subtleDivider)
                 row(
                     L("Mac 鎖屏時允許回覆 MCP / Hook 任務", "Mac 锁屏时允许回复 MCP / Hook 任务", "Allow MCP / Hook replies while Mac is locked"),
-                    L("預設關閉。Mac 鎖屏且未睡眠時，已配對手機仍可收到會話紀錄中的問卷。原生問卷可先選答案，解鎖後再送出。", "默认关闭。Mac 锁屏且未睡眠时，已配对手机仍可收到会话记录中的问卷。原生问卷可先选答案，解锁后再发送。", "Off by default. While the Mac is locked but awake, a paired phone can still receive questions from session logs. Choose answers to native forms now and submit after unlocking."),
+                    L("已配對手機可在鎖屏時回覆 MCP 和 Hook 問卷，或拒絕本次操作。", "已配对手机可在锁屏时回复 MCP 和 Hook 问卷，或拒绝本次操作。", "A paired phone can answer MCP and Hook questions or deny a request while the Mac is locked."),
                     isOn: Binding(get: { model.remoteAllowLockedReplies }, set: { model.setRemoteAllowLockedReplies($0) })
                 )
+
+                Divider().background(HUDTheme.subtleDivider)
+                row(
+                    L("Mac 鎖屏時允許提交原生問卷", "Mac 锁屏时允许提交原生问卷", "Allow native forms while Mac is locked"),
+                    L("只授權目前配對的手機，重新配對後須再開啟。Mac 須保持喚醒並授予輔助使用權限。無法在背景核對原問卷時會停止。", "只授权当前配对的手机，重新配对后须再次开启。Mac 须保持唤醒并授予辅助功能权限。无法在后台核对原问卷时会停止。", "Applies to the current pairing only. Keep the Mac awake and grant Accessibility access. Submission stops if the original form cannot be verified in the background."),
+                    isOn: Binding(get: { model.remoteAllowLockedNativeForms }, set: { model.setRemoteAllowLockedNativeForms($0) })
+                )
+                .disabled(!model.remoteAllowLockedNativeForms && model.remoteStatus != .connected && model.remoteStatus != .pairedOffline)
 
                 Divider().background(HUDTheme.subtleDivider)
                 row(

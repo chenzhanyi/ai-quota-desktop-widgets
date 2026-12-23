@@ -92,6 +92,16 @@ struct IslandEvent: Codable {
     var clientForm: Bool { [.deepseek,.antigravity].contains(provider) && formKey != nil && kind == .ask && source == "原生問卷" }
     /// A native client form answered through Accessibility rather than a reply channel.
     var nativeForm: Bool { codexForm || clientForm }
+    // Only locally resolved routes can be used for a background form submission.
+    // Neither the remote message nor a socket client supplies these fields.
+    var supportsLockedNativeReply: Bool {
+        guard kind == .ask, source == "原生問卷", !questions.isEmpty else { return false }
+        return nativeForm || (provider == .grok && grokRoute?.isForm == true && (grokRoute?.step ?? 0) > 0)
+    }
+    func permitsLockedSubmission(replies: Bool, nativeForms: Bool) -> Bool {
+        guard acceptable, kind == .ask else { return false }
+        return (replies && supportsLockedReply) || (nativeForms && supportsLockedNativeReply)
+    }
     var supportsLockedReply: Bool { (source == "MCP" || source == "Hook") && !nativeForm && grokRoute == nil }
     // Only a local Codex Desktop callback can be promoted. Synchronous CLI requests
     // and every socket-delivered question retain their original reply channel.

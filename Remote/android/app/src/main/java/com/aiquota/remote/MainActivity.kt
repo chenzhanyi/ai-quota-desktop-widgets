@@ -238,7 +238,11 @@ private fun HomeTabs(
             Row(Modifier.widthIn(max = 176.dp).heightIn(min = 48.dp).clip(CircleShape)
                 .clickable { onTab(Tab.Settings) }.padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(if (state.macOnline) Ink.Green else Ink.Amber, CircleShape))
+                if (state.macOnline && state.macLocked) {
+                    Icon(Icons.Outlined.Lock, null, tint = Ink.TextDim, modifier = Modifier.size(16.dp))
+                } else {
+                    Box(Modifier.size(8.dp).background(if (state.macOnline) Ink.Green else Ink.Amber, CircleShape))
+                }
                 Spacer(Modifier.width(7.dp))
                 Text(status, color = Ink.TextDim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))

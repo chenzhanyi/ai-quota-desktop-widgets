@@ -178,7 +178,7 @@ struct RemoteTaskDTO: Codable, Equatable, Sendable {
         }
         self.expires = event.expires
         self.isNativeForm = event.nativeForm || event.grokRoute != nil
-        self.canReplyWhileLocked = event.supportsLockedReply
+        self.canReplyWhileLocked = event.supportsLockedReply || event.supportsLockedNativeReply
     }
     #endif
 }
@@ -255,6 +255,7 @@ struct RemoteOutboundMessage: Codable, Sendable {
     var macName: String? = nil
     var macLocked: Bool? = nil
     var allowLockedReplies: Bool? = nil
+    var allowLockedNativeForms: Bool? = nil
     var pending: [RemoteTaskDTO]? = nil
     var task: RemoteTaskDTO? = nil
     var taskId: String? = nil
@@ -275,6 +276,7 @@ struct RemoteOutboundMessage: Codable, Sendable {
     var hasMore: Bool? = nil
     var unchanged: Bool? = nil
     var running: Bool? = nil
+    var queued: Bool? = nil
     var error: String? = nil
 }
 

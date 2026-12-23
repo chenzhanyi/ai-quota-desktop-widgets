@@ -72,12 +72,14 @@ final class GrokForm {
     private let pid:pid_t
     private let salt:String
     private let token:Progress
+    private let access:NativeFormAccess
     private let app:Element
     private let deadline:DispatchTime
     private let expires:Double?
     private let failure = Wire.Failure.unavailable
-    init(route:GrokRoute, pid:pid_t, salt:String, token:Progress, expires:Double? = nil) {
+    init(route:GrokRoute, pid:pid_t, salt:String, token:Progress, expires:Double? = nil, access:NativeFormAccess = .desktop) {
         self.expires = expires
+        self.access = access
         self.route = route
         self.pid = pid
         self.salt = salt
@@ -88,7 +90,7 @@ final class GrokForm {
 
     private var cancelled:Bool { token.isCancelled || DispatchTime.now() >= deadline || (expires.map { Wire.now >= $0 } ?? false) }
     private func check() throws {
-        guard !cancelled, AXIsProcessTrusted(), consoleUnlocked(),
+        guard !cancelled, AXIsProcessTrusted(), access.available,
               NSRunningApplication.runningApplications(withBundleIdentifier:Service.grok.bundleID)
                 .map(\.processIdentifier) == [pid] else { throw failure }
     }
@@ -291,6 +293,7 @@ final class GrokForm {
     // Invoke the app's own View > Pop Out Chat for the already selected Bot.
     // Never navigate the sidebar, click a chat button or copy a message.
     func openNative() throws {
+        guard access == .desktop else { throw failure }
         let (window,card) = try route.isForm ? locate() : message()
         // Grok creates a new editor when popping out a conversation. Do not
         // put an unfinished answer in a second, blank copy of that editor.

@@ -4,21 +4,21 @@ Track AI quotas, token usage and remaining mobile data on your Mac. On Android, 
 
 [繁體中文](README.md) · [简体中文](README.zh-CN.md) · **English**　｜　[Changelog](CHANGELOG.md) · [All releases](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-## Downloads · Mac v1.8.3
+## Downloads · Mac v1.8.4
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| **Mac** | [v1.8.3 source ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/AIQuota-v1.8.3-macOS-source.zip) · [Build guide](docs/macos-signing.md#build-on-your-mac) | Apple Silicon, macOS 14 or later and Apple Command Line Tools. |
-| **Android v1.8.1** | [Release APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 or later, paired with a Mac. |
-| **Server v1.8.1** | [Relay and web client ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | Host your own HTTPS relay with Docker Compose or Ubuntu and systemd. |
+| **Mac** | [v1.8.4 source ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-macOS-source.zip) · [Build guide](docs/macos-signing.md#build-on-your-mac) | Apple Silicon, macOS 14 or later and Apple Command Line Tools. |
+| **Android v1.8.4** | [Release APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-android.apk) | Android 10 or later, paired with a Mac. |
+| **Server v1.8.4** | [Relay and web client ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-server.zip) | Host your own HTTPS relay with Docker Compose or Ubuntu and systemd. |
 
-[Mac source SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/SHA256SUMS-v1.8.3.txt) · [Android and server SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
+[SHA-256 checksums](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/SHA256SUMS-v1.8.4.txt) · [Deployment, pairing and troubleshooting](Remote/README.md) · [Mac Task Capsule guide](Resources/Capsule/CapsuleGuide.md)
 
-**Mac v1.8.3 is source-only.** Prebuilt DMG and app ZIP downloads are paused until we can sign with Developer ID and complete Apple notarization. Keep Gatekeeper enabled.
+**Mac v1.8.4 is source-only.** Prebuilt DMG and app ZIP downloads are paused until we can sign with Developer ID and complete Apple notarization. Keep Gatekeeper enabled.
 
 **Build on your Mac**　Unzip the archive and open its folder in Terminal. After reviewing the source, run `bash build.sh`. No paid developer account is needed. If you already have a code signing identity, you can run `bash build.sh --choose-signing` once to select it. Quit the previous app and drag `build/AI 額度.app` into Applications. When switching from a prebuilt version, macOS may ask you to confirm permissions again.
 
-**Android and relay**　Both stay at v1.8.1. If you already use those versions, keep your installation and pairing.
+**Android and relay**　Update both Mac and Android to v1.8.4. Install the APK over your existing app to keep the pairing. Android works with your current relay. For browser replies, update the web client on the relay as well.
 
 ![AIQuota widgets on the Mac desktop](docs/images/en/overview-desktop.png)
 
@@ -85,7 +85,7 @@ A Mac pairs with one client at a time. **Generating a new code replaces the exis
 | DeepSeek Harness | Read local history. To send a message, unlock the Mac, grant Accessibility permission and bring the signed-in Harness window to the foreground with the same chat open and the input empty. No extra API key is required. |
 | Grok Bot | Receive alerts and answer supported forms. Private chats and bot conversations stay off the remote conversation list. |
 
-**Allow phone to send text commands** is off by default. Enabling it may allow commands to change files on your Mac. The lock-screen reply setting only controls eligible MCP and hook tasks. It doesn't restrict conversation access or CLI commands. Pair only trusted devices. See the [protocol and command requirements](Remote/PROTOCOL-chat.md).
+**Allow phone to send text commands** is off by default. Enabling it may allow commands to change files on your Mac. Starting in v1.8.4, separate lock-screen settings control MCP and hook replies and native form submissions. Native forms require Accessibility access and an awake Mac. Enable them again after pairing a new device. Neither setting restricts conversation access or CLI commands. Pair only trusted devices. See the [protocol and command requirements](Remote/PROTOCOL-chat.md).
 
 ## Task Capsule on Mac
 

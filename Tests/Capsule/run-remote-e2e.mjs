@@ -90,7 +90,7 @@ try {
       if (msg.type === 'envelope') {
         const inner = decryptEnvelope(phoneKey, claimed.pair_id, msg);
         received.push(inner);
-        if (received.length === 2) {
+        if (received.length === 3) {
           clearTimeout(timer);
           resolve();
         }
@@ -104,6 +104,16 @@ try {
   assert.equal(askMsg.task.questions[0].question, 'Which phone?');
   assert.equal(askMsg.task.questions[0].options[1].recommended, true);
   assert.equal(denyMsg.task.detail, 'Bash · test123456');
+  const hello = received.find(m => m.kind === 'hello');
+  assert.equal(hello.macLocked, true);
+  assert.equal(hello.allowLockedNativeForms, true);
+  assert.equal(hello.allowLockedReplies, false);
+  assert.equal(hello.pending[0].isNativeForm, true);
+  assert.equal(hello.pending[0].canReplyWhileLocked, true);
+  assert.equal(hello.pending[0].codexThread, undefined);
+  phoneWS.send(JSON.stringify(encryptEnvelope(phoneKey, claimed.pair_id, 'phone', seq++, {
+    kind: 'submit', taskId: 'native-1', answers: [{ id: 'q1', selected: [1] }],
+  })));
 
   // 4. Phone sends disallowed "allow" (must be ignored), then valid "submit" and "decline"
   phoneWS.send(JSON.stringify(encryptEnvelope(phoneKey, claimed.pair_id, 'phone', seq++, { kind: 'allow', taskId: 'task-deny-1' })));
@@ -139,6 +149,7 @@ try {
 
   const exitCode = await new Promise((resolve) => macProc.on('close', resolve));
   assert.equal(exitCode, 0, 'Swift Mac Bridge exited cleanly after revoke');
+  assert.ok(received.some(m => m.kind === 'submitError' && m.taskId === 'native-1' && m.error === 'fixture mismatch'));
   console.log('Cross-Language Swift(CryptoKit) <-> Node(Relay) <-> Phone E2EE PASSED');
 } finally {
   phoneWS?.close();

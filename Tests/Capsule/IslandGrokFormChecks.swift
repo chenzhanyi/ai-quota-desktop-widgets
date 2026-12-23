@@ -86,6 +86,11 @@ import Foundation
         let old = inbox.first!
         let ask = IslandEvent(id:e.id,provider:.grok,kind:.ask,source:"原生問卷",session:e.session,
                               questions:[multi.question],grokRoute:e.grokRoute)
+        var loaded = ask
+        loaded.grokRoute?.step = multi.number
+        loaded.grokRoute?.total = multi.total
+        check(!ask.supportsLockedNativeReply && loaded.permitsLockedSubmission(replies:false,nativeForms:true),
+              "only a previously read Grok form is eligible while locked")
         check(inbox.replaceFirst(old,with:ask) && !inbox.replaceFirst(old,with:ask) && inbox.cards.count == 1,
               "stale panel cannot advance the same step twice")
         let card = inbox.first!

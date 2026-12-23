@@ -97,7 +97,7 @@ object RemoteChat {
         val req = newReq()
         val now = System.currentTimeMillis()
         updateChat(k) {
-            it.copy(sending = true, sendError = null, pendingText = clean, pendingBaseTotal = it.total,
+            it.copy(sending = true, queued = false, sendError = null, pendingText = clean, pendingBaseTotal = it.total,
                 sendReqId = req, sendRequestedAtMs = now)
         }
         if (send(PhoneOutboundPayload(kind = "session.send", reqId = req, provider = provider, sessionId = id, text = clean))) {
@@ -170,6 +170,7 @@ object RemoteChat {
         return (if (replace) base.finishRead(true) else base).copy(
             title = title, items = merged, from = merged.firstOrNull()?.i ?: 0, total = total,
             loaded = true, running = running, error = null, pendingText = pending,
+            queued = old.queued && !landed,
             sending = old.sending && !settled,
             sendError = if (landed) null else old.sendError,
         )
@@ -183,9 +184,19 @@ object RemoteChat {
         }
         val finished = old.copy(sending = false, running = false, sendReqId = null, sendRequestedAtMs = 0L)
         return when (p.state) {
-            "done" -> finished.copy(pendingText = null, sendError = null)
+            "done" -> {
+                // A queue receipt confirms acceptance only. Keep the bubble until
+                // the original thread shows the user message, without a typing indicator.
+                val queued = p.queued == true && old.pendingText != null
+                finished.copy(queued = queued, pendingText = old.pendingText.takeIf { queued }, sendError = null)
+            }
             "failed" -> finished.copy(sendError = when {
                 p.error.isNullOrBlank() -> "指令執行失敗"
+                p.provider == "codex" && "thread/resume" in p.error -> when {
+                    "active writer" in p.error -> "Codex 正在使用這段對話。請在 Mac 查看原對話，或更新 AI 額度後再試。"
+                    "not found" in p.error || "no rollout" in p.error -> "找不到這段 Codex 對話，請重新整理對話清單。"
+                    else -> "無法接續 Codex 對話，請在 Mac 開啟原對話查看。"
+                }
                 p.provider == "codex" && "WARN" in p.error && "interface.icon_" in p.error ->
                     "Codex 執行失敗。請先在 Mac 檢查對話，避免重複傳送。"
                 else -> p.error

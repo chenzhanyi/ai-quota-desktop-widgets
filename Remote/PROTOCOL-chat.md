@@ -1,6 +1,6 @@
 # 遠端對話協議 · Android 與 Mac
 
-適用於 AI 額度 v1.8.1。下載、部署、升級及配對見[使用說明](README.md)。網頁版可接收提醒、回答問卷和拒絕單次操作，對話清單及文字指令由原生 App 提供。
+適用於 AI 額度 v1.8.4。下載、部署、升級及配對見[使用說明](README.md)。網頁版可接收提醒、回答問卷和拒絕單次操作，對話清單及文字指令由原生 App 提供。
 
 ## 連線與封包
 
@@ -24,7 +24,12 @@ Mac 以 `X-Relay-Secret` 授權 `POST /v1/pair/create` 及 `POST /v1/web/passwor
 | `quota` | `quota: {updatedAt, cards}` |
 | `sessions` | `reqId`, `sessions: [{provider, id, title, workspace, updatedAt, running, readOnly?}]` |
 | `messages` | `reqId`, `provider`, `sessionId`, `title`, `items: [{i, role, text, ts?}]`, `from`, `total`, `hasMore`, `unchanged?`, `running`, `error?` |
-| `sendResult` | `reqId`, `provider`, `sessionId`, `state`, `error?` |
+| `sendResult` | `reqId`, `provider`, `sessionId`, `state`, `queued?`, `error?` |
+| `submitError` | `taskId`, `error`，核對失敗時保留問卷與草稿 |
+
+## 鎖屏作答
+
+`hello` 和 `lockState` 分別以 `allowLockedNativeForms` 與 `allowLockedReplies` 傳送原生問卷及 MCP／Hook 的授權。缺少任一欄位時，對應能力預設關閉。鎖屏時還需要任務的 `canReplyWhileLocked` 為真。原生操作只接受 `kind=ask`、`isNativeForm=true` 的題目，Mac 重新檢查本機路徑、主控台、輔助使用權限及答案。原生問卷不走文字指令。未確認提交結果時回傳 `close` 和 `state=uncertain`。
 
 ## 工具圖示和額度
 
@@ -52,7 +57,7 @@ Mac 的文字指令開關預設關閉，獨立於鎖屏回覆設定。Android �
 
 | 平台 | Mac 執行方式 |
 | --- | --- |
-| Codex | `codex exec resume --json`，沿用 CLI 的權限設定。失敗時優先讀取 `turn.failed` 或 `error` 事件，略過圖示路徑警告。也會尋找 ChatGPT.app 或 Codex.app 內附的 CLI。 |
+| Codex | `codex exec resume --json`，沿用 CLI 的權限設定。僅在接續前被相同 UUID 的既有寫入程序拒絕且未收到任何事件時，使用同一個 CLI 的 `codex queue --thread` 排入原對話一次。逾時或其他失敗不重送。 |
 | Claude Code | `claude` 搭配 `--resume` 和 `--permission-mode acceptEdits`。 |
 | Antigravity | `agy` 搭配 `--conversation` 和 `--mode accept-edits`。新版 CLI 的獨立紀錄存於 `~/.gemini/antigravity-cli`。 |
 | DeepSeek Harness | 使用輔助使用功能定位已登入的前景視窗，核對唯一的對話 ID、輸入框、空白草稿和送出按鈕。只向該程式送入文字，再次核對全文和對話後點送出，不使用剪貼簿。鎖屏時停用。 |
@@ -60,7 +65,7 @@ Mac 的文字指令開關預設關閉，獨立於鎖屏回覆設定。Android �
 指令可能修改本機檔案。每個平台與對話組合一次只執行一個遠端指令，CLI 逾 10 分鐘後要求終止。Harness 最多等候 10 分鐘，逾時會停止追蹤，程式中的工作仍可能繼續。標準輸出不直接傳送，手機重新讀取對話紀錄。
 
 - `started` 表示 Mac 已接受啟動要求。CLI 正常結束，或 Harness 紀錄出現相符問題和已完成的回答時，回傳 `done`。啟動或執行失敗回傳 `failed`，可能附有錯誤摘要。`disabled` 表示 Mac 未開啟指令，`busy` 表示同一對話已有指令在執行。
-- WebSocket 接受排入佇列後，Android 暫時顯示待確認文字。看到送出後新增的同內容使用者訊息，或收到相符的 `done`，即清除暫存文字。`sendResult` 回報指令狀態，與任務完成提醒分開。
+- WebSocket 接受排入佇列後，Android 暫時顯示待確認文字。看到送出後新增的同內容使用者訊息，或收到相符的 `done`，即清除暫存文字。若 `done` 附有 `queued: true`，表示 Codex CLI 已將訊息排入佇列，原對話可能尚未接收。手機顯示排隊提示，直到讀到新增的使用者訊息或送出下一則。`sendResult` 與任務完成提醒分開。
 - 列表、讀頁和未確認的傳送約 14 秒逾時。執行中的傳送等候上限約 630 秒。失敗或逾時時，尚未確認的文字可回填空白草稿。Android 不自動重送。**逾時不會取消 Mac 上的指令**，請先核對對話。新請求取代舊請求後，舊回執不再影響新請求。
 
 ## 傳輸限制

@@ -36,6 +36,51 @@ enum RemoteChatChecks {
         return box.v
     }
 
+    static func checkCodexQueue(home: String, id: String, binary: String, service: RemoteChatService) {
+        let conflict = "Error: thread/resume: thread/resume failed: thread \(id) already has an active writer (code -32600)"
+        let output = "\(home)/queue-arguments"
+        let text = "--resume\n推送 '原文' $(echo unchanged)"
+        let send = RemoteChatRequest.sessionSend(reqId: "queue", provider: "codex", sessionId: id, text: text)
+        func stub(_ resume: [String], _ queue: [String] = ["exit 0"]) {
+            write(binary, ["#!/bin/sh", "if [ \"$1\" = exec ]; then"] + resume + [
+                "exit 1", "fi", "printf '%s\\n' \"$@\" >> '\(output)'"
+            ] + queue)
+            chmod(binary, 0o755)
+        }
+        let reject = "echo '\(conflict)' >&2"
+        stub([reject])
+        let accepted = collect(service, send, enabled: true, expect: 2)
+        check(accepted.compactMap(\.state) == ["started", "done"] &&
+              accepted.last?.queued == true && accepted.last?.error == nil &&
+              accepted.allSatisfy { $0.sessionId == id && $0.reqId == "queue" },
+              "busy Codex Desktop writer accepts one queued send on the same request")
+        let args = "queue\n--thread\n\(id)\n--message=\(text)\n"
+        func recorded() -> String? { try? String(contentsOfFile: output, encoding: .utf8) }
+        check(recorded() == args, "queue preserves literal text and the exact UUID without resuming again")
+
+        stub([reject], ["echo 'Error: private queue output' >&2", "exit 1"])
+        let failed = collect(service, send, enabled: true, expect: 2)
+        check(failed.last?.state == "failed" && failed.last?.queued == nil &&
+              failed.last?.error?.contains("排隊") == true && failed.last?.error?.contains("private") == false &&
+              recorded() == args + args, "failed queue is never repeated or reported as completion")
+        for lines in [
+            ["echo '{\"type\":\"turn.started\"}'", reject],
+            [reject.replacingOccurrences(of: id, with: UUID().uuidString)],
+            ["echo 'Error: thread/resume: thread/resume failed: thread \(id) not found' >&2"],
+            [reject, "echo 'Error: connection lost' >&2"]
+        ] {
+            stub(lines)
+            let result = collect(service, send, enabled: true, expect: 2)
+            check(result.last?.state == "failed" && result.last?.error?.contains("thread/resume") == false &&
+                  recorded() == args + args, "no queue for an ambiguous or unrelated failure")
+        }
+        stub([reject, "exec sleep 2"])
+        let short = RemoteChatService(home: home, runner: RemoteSessionRunner(home: home, binaryOverrides: ["codex": binary], timeout: 0.15))
+        let timedOut = collect(short, send, enabled: true, expect: 2)
+        check(timedOut.last?.error?.contains("逾時") == true && recorded() == args + args,
+              "a timed out resume never triggers queueing")
+    }
+
     static func checkRelayAdmin(home: String) {
         typealias Admin = CapsuleRelayAdmin
         let base = "https://relay.example.invalid"
@@ -426,6 +471,7 @@ enum RemoteChatChecks {
         chmod(badBin, 0o755)
         let warned = collect(svc2, .sessionSend(reqId:"s7",provider:"codex",sessionId:xid,text:"x"), enabled:true,expect:2)
         check(warned.last?.state == "done" && warned.last?.error == nil, "a successful command can emit warnings")
+        checkCodexQueue(home: home, id: xid, binary: badBin, service: svc2)
         check(RemoteSessionRunner.arguments(provider: "antigravity", id: "i", text: "t") == ["--conversation", "i", "--mode", "accept-edits", "-p", "t"], "agy argv")
         check(!RemoteChatProvider.isValidSessionId("../x") && !RemoteChatProvider.isValidSessionId("-flag") &&
               RemoteChatProvider.isValidSessionId(cid), "session id validation")
@@ -435,6 +481,9 @@ enum RemoteChatChecks {
         check(inbound?.kind == "session.open" && inbound?.before == nil && inbound?.limit == 5, "inbound decoding tolerant")
         let oldCfg = try? JSONDecoder().decode(CapsuleRemoteConfig.self, from: Data("{\"enabled\":true,\"relayURL\":\"https://r.example\",\"pairId\":\"p\"}".utf8))
         check(oldCfg?.enabled == true && oldCfg?.allowRemoteCommands == false, "old saved config still loads, allowRemoteCommands=false")
+        let oldLock = try? JSONDecoder().decode(CapsuleRemoteConfig.self, from: Data(#"{"allowLockedReplies":true}"#.utf8))
+        check(oldLock?.allowLockedReplies == true && oldLock?.allowLockedNativeForms == false,
+              "existing Hook permission never enables native locked submissions")
         let encoded = (try? JSONEncoder().encode(RemoteOutboundMessage(kind: "caps", commandsEnabled: true, providers: []))).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         check(!encoded.contains("null") && encoded.contains("commandsEnabled"), "outbound omits nil fields")
 

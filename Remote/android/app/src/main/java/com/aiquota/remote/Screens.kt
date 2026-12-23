@@ -36,13 +36,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 @Composable
 fun TasksScreen(state: RemoteUiState, modifier: Modifier = Modifier, onChats: () -> Unit = {}) {
     val (done, pending) = state.tasks.partition { it.kind == "done" }
+    // The socket can stay alive while Android suspends the activity. Reconcile
+    // pending tasks and lock state when the inbox returns to the foreground.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { RemoteStateBus.syncTasks() }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!state.macOnline) item {
             StatusNote("Mac 離線，連線恢復後才能送出回覆。", icon = Icons.Outlined.CloudOff)
-        } else if (state.macLocked) item {
-            StatusNote(if (state.allowLockedReplies) "Mac 已鎖定。MCP 和 Hook 可直接回覆，原生問卷可先選答案。"
-                else "Mac 已鎖定。可先選答案，解鎖後再送出。", icon = Icons.Outlined.Lock)
         }
         if (state.tasks.isEmpty()) item {
             EmptyNote(Icons.Outlined.NotificationsNone, "沒有待處理的提醒",
@@ -94,7 +94,13 @@ fun SettingsScreen(state: RemoteUiState, onReconnect: () -> Unit) {
                 }
                 HorizontalDivider(color = Ink.Stroke)
                 Setting(Icons.Outlined.Dns, "中繼伺服器", profile.relayUrl.substringAfter("://"))
-                Setting(Icons.Outlined.Lock, "鎖定時回覆", if (state.allowLockedReplies) "僅 MCP / Hook" else "不允許")
+                Setting(Icons.Outlined.Lock, "鎖定時回覆", when {
+                    !state.macOnline -> "等待 Mac 上線"
+                    state.allowLockedNativeForms && state.allowLockedReplies -> "原生問卷、MCP、Hook"
+                    state.allowLockedNativeForms -> "僅原生問卷"
+                    state.allowLockedReplies -> "僅 MCP / Hook"
+                    else -> "不允許"
+                })
                 Setting(Icons.Outlined.Terminal, "傳送指令", when {
                     !state.commandsEnabled -> "僅供閱讀"
                     state.sendableProviders.isEmpty() -> "未偵測到工具"

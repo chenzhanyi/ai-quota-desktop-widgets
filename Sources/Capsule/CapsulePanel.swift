@@ -9,6 +9,27 @@ func consoleUnlocked() -> Bool {
     return state["CGSSessionScreenIsLocked"].map { ($0 as? Bool) == false } ?? true
 }
 
+// A locked submission is scoped to the signed-in user's existing app. Missing
+// console state, switching users and a change of lock state all stop the worker.
+enum NativeFormAccess {
+    case desktop, locked
+
+    static func isLockedConsole(_ state: [String: Any]?) -> Bool {
+        guard let state else { return false }
+        return state[kCGSessionOnConsoleKey as String] as? Bool == true
+            && state[kCGSessionLoginDoneKey as String] as? Bool == true
+            && (state[kCGSessionUserIDKey as String] as? NSNumber)?.uint32Value == getuid()
+            && state["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
+    var available: Bool {
+        switch self {
+        case .desktop: return consoleUnlocked()
+        case .locked: return Self.isLockedConsole(CGSessionCopyCurrentDictionary() as? [String: Any])
+        }
+    }
+}
+
 private final class TopPanel: NSPanel {
     var fold: (() -> Void)?
     // On entry and exit the transparent strip reaches the physical display edge.

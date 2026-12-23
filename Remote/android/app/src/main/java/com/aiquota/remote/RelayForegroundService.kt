@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.widget.Toast
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -161,6 +162,8 @@ class RelayForegroundService : Service() {
             it.copy(
                 socketConnected = relayConnected,
                 macOnline = false,
+                allowLockedReplies = false,
+                allowLockedNativeForms = false,
                 commandsEnabled = false,
                 sendableProviders = emptySet(),
                 statusNote = note,
@@ -316,13 +319,7 @@ class RelayForegroundService : Service() {
                 val activeIds = list.map { it.id }.toSet()
                 alertedTaskIds.retainAll(activeIds)
                 TaskDrafts.retain(activeIds)
-                RemoteStateBus.update {
-                    it.copy(
-                        macLocked = payload.macLocked ?: it.macLocked,
-                        allowLockedReplies = payload.allowLockedReplies ?: it.allowLockedReplies,
-                        tasks = list,
-                    )
-                }
+                RemoteStateBus.update { it.withLockState(payload).copy(tasks = list) }
                 if (list.none { it.kind == "done" }) notifier.clearCompletion()
                 val front = list.firstOrNull { it.kind != "done" }
                 if (front != null) {
@@ -352,7 +349,10 @@ class RelayForegroundService : Service() {
                 val id = payload.taskId ?: return
                 val closed = RemoteStateBus.state.value.tasks.firstOrNull { it.id == id }
                 alertedTaskIds.remove(id)
-                TaskDrafts.remove(id)
+                val draft = TaskDrafts.remove(id)
+                if (closed?.isNativeForm == true && payload.state == "uncertain" && (draft?.submittedAt ?: 0L) > 0L) {
+                    Toast.makeText(this, "未確認原問卷是否收到答案，請先在 Mac 核對，避免重送。", Toast.LENGTH_LONG).show()
+                }
                 RemoteStateBus.update { st ->
                     st.copy(tasks = st.tasks.filterNot { it.id == id })
                 }
@@ -367,13 +367,10 @@ class RelayForegroundService : Service() {
                     notifier.clearLiveTask()
                 }
             }
-            "lockState" -> {
-                RemoteStateBus.update {
-                    it.copy(
-                        macLocked = payload.macLocked ?: it.macLocked,
-                        allowLockedReplies = payload.allowLockedReplies ?: it.allowLockedReplies,
-                    )
-                }
+            "lockState" -> RemoteStateBus.update { it.withLockState(payload) }
+            "submitError" -> {
+                val id = payload.taskId ?: return
+                TaskDrafts.rejected(id, payload.error ?: "未送出，請核對 Mac 上的問卷。")
             }
             "caps" -> {
                 val id = profile?.pairId ?: return

@@ -4,21 +4,21 @@
 
 **繁體中文** · [简体中文](README.zh-CN.md) · [English](README.en.md)　｜　[更新日誌](CHANGELOG.md) · [歷史版本](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases)
 
-## 下載 · Mac v1.8.3
+## 下載 · Mac v1.8.4
 
 | 平台 | 下載 | 使用條件 |
 | --- | --- | --- |
-| **Mac** | [v1.8.3 原始碼 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/AIQuota-v1.8.3-macOS-source.zip) · [安裝指南](docs/macos-signing.md) | Apple Silicon、macOS 14 以上，需 Apple Command Line Tools。 |
-| **Android v1.8.1** | [正式版 APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-android.apk) | Android 10 以上，需配對 Mac。 |
-| **服務端 v1.8.1** | [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/AIQuota-v1.8.1-server.zip) | 自架 HTTPS 中繼。支援 Docker Compose 或 Ubuntu 搭配 systemd。 |
+| **Mac** | [v1.8.4 原始碼 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-macOS-source.zip) · [安裝指南](docs/macos-signing.md) | Apple Silicon、macOS 14 以上，需 Apple Command Line Tools。 |
+| **Android v1.8.4** | [正式版 APK](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-android.apk) | Android 10 以上，需配對 Mac。 |
+| **服務端 v1.8.4** | [中繼服務與網頁 ZIP](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/AIQuota-v1.8.4-server.zip) | 自架 HTTPS 中繼。支援 Docker Compose 或 Ubuntu 搭配 systemd。 |
 
-[Mac 原始碼 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.3/SHA256SUMS-v1.8.3.txt) · [Android 與服務端 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.1/SHA256SUMS-v1.8.1.txt) · [部署、配對與疑難排解](Remote/README.md) · [Mac 任務膠囊指南](Resources/Capsule/CapsuleGuide.md)
+[各平台 SHA-256](https://github.com/chenzhanyi/ai-quota-desktop-widgets/releases/download/v1.8.4/SHA256SUMS-v1.8.4.txt) · [部署、配對與疑難排解](Remote/README.md) · [Mac 任務膠囊指南](Resources/Capsule/CapsuleGuide.md)
 
-**Mac v1.8.3 只提供原始碼。** 暫停提供預先編譯的 DMG 和 App ZIP，等 Developer ID 簽章和 Apple 公證完成後再恢復。請保留 Gatekeeper 的安全檢查。
+**Mac v1.8.4 只提供原始碼。** 暫停提供預先編譯的 DMG 和 App ZIP，等 Developer ID 簽章和 Apple 公證完成後再恢復。請保留 Gatekeeper 的安全檢查。
 
 **在自己的 Mac 安裝**　解壓縮後，在「終端機」進入原始碼資料夾，確認來源可信後執行 `bash build.sh`。無須付費開發者帳號。若已有自己的程式碼簽章憑證，第一次可改用 `bash build.sh --choose-signing`。結束舊版後，把 `build/AI 額度.app` 拖到「應用程式」。從舊安裝檔換版時，macOS 可能要求重新確認權限。
 
-**手機與中繼**　Android 和服務端維持 v1.8.1。已使用這兩個版本的使用者無須重裝或重新配對。
+**手機與中繼**　請將 Mac 和 Android 都更新至 v1.8.4，在 Android 直接覆蓋安裝，保留原配對。使用 Android 可沿用既有中繼。使用瀏覽器作答時，請同步更新中繼的網頁。
 
 ![Mac 桌面上的 AI 額度小工具](docs/images/overview-desktop.png)
 
@@ -85,7 +85,7 @@ Mac 保持開機並執行「AI 額度」。手機可以在其他 App 上方顯�
 | DeepSeek Harness | 讀取本機會話。傳送時需要已登入的 Harness 位於前景、同一對話、空白輸入框、Mac 解鎖與輔助使用權限。接續對話無需額外的 API 金鑰。 |
 | Grok Bot | 接收任務提醒，處理可辨識問卷。私人聊天與 Bot 對話不列入遠端對話清單。 |
 
-「允許手機傳送文字指令」預設關閉。啟用後，指令可能修改 Mac 上的檔案。鎖屏回覆開關僅控制符合條件的 MCP 與 Hook 任務，無法限制對話讀取或 CLI 指令。請只配對信任的裝置。詳見[指令條件與通訊協議](Remote/PROTOCOL-chat.md)。
+「允許手機傳送文字指令」預設關閉。啟用後，指令可能修改 Mac 上的檔案。自 v1.8.4 起，MCP／Hook 回覆和原生問卷提交各有獨立的鎖屏開關。原生問卷需授予輔助使用權限並保持 Mac 喚醒，重新配對後須再次開啟。這些開關均不限制對話讀取或 CLI 指令。請只配對信任的裝置。詳見[指令條件與通訊協議](Remote/PROTOCOL-chat.md)。
 
 ## Mac 任務膠囊
 

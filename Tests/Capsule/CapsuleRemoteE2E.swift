@@ -36,6 +36,8 @@ enum CapsuleRemoteE2E {
         checkRestart()
         let relayURL = CommandLine.arguments[1]
         let bridge = CapsuleRemoteBridge(ephemeral: true)
+        bridge.setAllowLockedNativeForms(true)
+        precondition(!bridge.currentConfig.allowLockedNativeForms)
         var sentAsk = false
         var gotSubmit = false
         var gotDecline = false
@@ -93,6 +95,12 @@ enum CapsuleRemoteE2E {
         bridge.onStateChanged = { st, cfg, _, _ in
             if st == .connected && !sentAsk {
                 sentAsk = true
+                var native = IslandEvent(id: "native-1", provider: .codex, kind: .notice, source: "唯讀",
+                                         session: "sample", questions: [askEvent.questions[0]])
+                native.codexThread = UUID()
+                native.codexDesktopQuestion = true
+                bridge.setAllowLockedNativeForms(true)
+                bridge.pushSnapshot(cards: [TaskCard(native.forDisplay(hasAccess: true))], macLocked: true)
                 bridge.pushEvent(askEvent)
                 bridge.pushEvent(approvalEvent)
                 let msg = "{\"event\":\"pushed\",\"phoneName\":\"\(cfg.phoneName)\"}\n"
@@ -106,6 +114,11 @@ enum CapsuleRemoteE2E {
             case .sync:
                 break
             case .submit(let taskId, let answers):
+                if taskId == "native-1" {
+                    precondition(answers.first?.id == "q1" && answers.first?.selected == [1])
+                    bridge.pushSubmitError(taskId: taskId, error: "fixture mismatch")
+                    return
+                }
                 guard taskId == "task-ask-1",
                       answers.count == 3,
                       answers[0].id == "q1", answers[0].selected == [1], answers[0].other.isEmpty,
@@ -129,6 +142,7 @@ enum CapsuleRemoteE2E {
                     fflush(stdout)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                         bridge.revokePairing {
+                            precondition(!bridge.currentConfig.allowLockedNativeForms)
                             exit(0)
                         }
                     }

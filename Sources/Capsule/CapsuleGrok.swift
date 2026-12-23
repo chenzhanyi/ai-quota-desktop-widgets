@@ -191,15 +191,20 @@ final class GrokMonitor {
     private static func apps() -> [NSRunningApplication] {
         NSRunningApplication.runningApplications(withBundleIdentifier:Service.grok.bundleID)
     }
-    func stop() {
+    // A paired, authorized phone can finish a previously read form. Keep the
+    // route and page identity, but do not scan windows while the screen is locked.
+    func pause() {
         job?.cancel()
         job = nil
+        next = .now()
+    }
+    func stop() {
+        pause()
         if pid != nil {
             pid = nil
             salt = Wire.id()
             tasks.update([]).forEach(message)
         }
-        next = .now()
     }
     func revisit() {
         guard native else { return }
@@ -225,7 +230,7 @@ final class GrokMonitor {
         worker.async { [weak self] in
             let sample = GrokTree.read(pid:current,salt:token) { work.isCancelled }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.salt == token else { return }
+                guard let self, self.salt == token, self.job === work, !work.isCancelled else { return }
                 self.job = nil
                 guard consoleUnlocked(), AXIsProcessTrusted(), !app.isTerminated,
                       Self.apps().map(\.processIdentifier) == [current] else { self.stop(); return }

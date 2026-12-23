@@ -802,6 +802,7 @@ final class RemoteSessionCatalog: @unchecked Sendable {
 
 final class RemoteSessionRunner: @unchecked Sendable {
     enum StartResult: Equatable, Sendable { case started, busy, unavailable }
+    enum Outcome: Sendable { case done, queued, failed(String) }
 
     private final class Job: @unchecked Sendable {
         let process = Process()
@@ -848,12 +849,24 @@ final class RemoteSessionRunner: @unchecked Sendable {
 
         func markTimeout() { lock.withLock { timedOut = true } }
 
-        func finishReading() -> (timedOut: Bool, stderr: String, json: String) {
+        func finishReading() -> (timedOut: Bool, drained: Bool, stderr: String, json: String) {
             // A descendant can keep a pipe open after the CLI exits.
-            _ = drained.wait(timeout: .now() + 0.25)
+            let complete = drained.wait(timeout: .now() + 0.25) == .success
             errPipe.fileHandleForReading.readabilityHandler = nil
             eventPipe?.fileHandleForReading.readabilityHandler = nil
-            return lock.withLock { (timedOut, String(decoding: tail, as: UTF8.self), String(decoding: events, as: UTF8.self)) }
+            return lock.withLock { (timedOut, complete, String(decoding: tail, as: UTF8.self), String(decoding: events, as: UTF8.self)) }
+        }
+    }
+
+    // Only this rejection happens before a turn starts. Never re-submit after
+    // a JSON event, a timeout, a different thread's error or a generic failure.
+    static func rejectedByCodexWriter(id: String, stderr: String, json: String) -> Bool {
+        guard json.isEmpty, let thread = UUID(uuidString: id),
+              let last = stderr.split(whereSeparator: \.isNewline).last else { return false }
+        let reason = "thread/resume failed: thread \(thread.uuidString.lowercased()) already has an active writer"
+        let line = last.trimmingCharacters(in: .whitespaces).lowercased()
+        return ["error: thread/resume: ", "error: "].contains { prefix in
+            line == prefix + reason || line == prefix + reason + " (code -32600)"
         }
     }
 
@@ -884,6 +897,11 @@ final class RemoteSessionRunner: @unchecked Sendable {
         if msg.contains("usage limit") || msg.contains("quota exceeded") { return "額度已用完，請在 Mac 確認重設時間。" }
         if msg.contains("unauthorized") || msg.contains("not logged in") || msg.contains("401 ") { return "請在 Mac 重新登入 \(RemoteChatProvider.title(provider))。" }
         if msg.contains("context window") || msg.contains("context length") { return "對話超過模型的長度限制，請在 Mac 壓縮對話或開啟新對話。" }
+        if provider == "codex" && msg.contains("thread/resume") {
+            if msg.contains("already has an active writer") { return "Codex 正在使用這段對話，請先在 Mac 確認訊息是否送達。" }
+            if msg.contains("not found") || msg.contains("no rollout") { return "找不到這段 Codex 對話，請重新整理對話清單。" }
+            return "無法接續 Codex 對話，請在 Mac 開啟原對話查看。"
+        }
         guard msg.range(of: #"bearer |sk-|api[_ -]?key|token[=:]|password|authorization:"#, options: .regularExpression) == nil else { return fallback }
         return RemoteChatText.oneLine(reason.replacingOccurrences(of: NSHomeDirectory(), with: "~"), max: 180)
     }
@@ -1013,16 +1031,24 @@ final class RemoteSessionRunner: @unchecked Sendable {
 
     func start(provider: String, id: String, cwd: String, text: String,
                onLaunch: @escaping @Sendable () -> Void = {},
-               onFinish: @escaping @Sendable (_ ok: Bool, _ error: String?) -> Void) -> StartResult {
+               onFinish: @escaping @Sendable (Outcome) -> Void) -> StartResult {
         guard let bin = binaryPath(for: provider), let args = Self.arguments(provider: provider, id: id, text: text) else {
             return .unavailable
         }
         let k = key(provider, id)
-        lock.lock()
-        if running.contains(k) { lock.unlock(); return .busy }
-        running.insert(k)
-        lock.unlock()
+        guard lock.withLock({ running.insert(k).inserted }) else { return .busy }
+        onLaunch()
+        run(bin: bin, args: args, provider: provider, cwd: cwd, deadline: .now() + timeout,
+            queueTarget: provider == "codex" ? (id, text) : nil) { [self] result in
+            _ = lock.withLock { running.remove(k) }
+            onFinish(result)
+        }
+        return .started
+    }
 
+    private func run(bin: String, args: [String], provider: String, cwd: String, deadline: DispatchTime,
+                     queueTarget: (id: String, text: String)?, onFinish: @escaping @Sendable (Outcome) -> Void) {
+        let queueing = provider == "codex" && queueTarget == nil
         let job = Job(codex: provider == "codex")
         let p = job.process
         p.executableURL = URL(fileURLWithPath: bin)
@@ -1043,20 +1069,27 @@ final class RemoteSessionRunner: @unchecked Sendable {
             }
         }
         job.setTimeout(timeoutItem)
-        let finishLock = self.lock
-        p.terminationHandler = { [weak self] proc in
+        p.terminationHandler = { [self] proc in
             job.cancelTimeout()
             let output = job.finishReading()
-            finishLock.lock(); self?.running.remove(k); finishLock.unlock()
-            let ok = !output.timedOut && proc.terminationReason == .exit && proc.terminationStatus == 0
-            if ok {
-                onFinish(true, nil)
+            if output.timedOut {
+                onFinish(.failed("執行逾時，請先在 Mac 核對對話。"))
+            } else if proc.terminationReason == .exit && proc.terminationStatus == 0 {
+                onFinish(queueing ? .queued : .done)
+            } else if let target = queueTarget, proc.terminationReason == .exit, output.drained,
+                      DispatchTime.now() < deadline,
+                      Self.rejectedByCodexWriter(id: target.id, stderr: output.stderr, json: output.json) {
+                // Keep the same busy slot and deadline. The existing writer owns
+                // execution. "queue" only accepts text, and never starts a second resume.
+                run(bin: bin, args: ["queue", "--thread", target.id, "--message=" + target.text],
+                    provider: provider, cwd: cwd, deadline: deadline, queueTarget: nil, onFinish: onFinish)
+            } else if queueing {
+                onFinish(.failed("Codex 正在使用這段對話，未確認排隊結果。請先在 Mac 查看原對話。"))
             } else {
-                onFinish(false, output.timedOut ? "執行逾時，請先在 Mac 核對對話。" :
-                    Self.failure(provider: provider, status: proc.terminationStatus, stderr: output.stderr, json: output.json))
+                onFinish(.failed(Self.failure(provider: provider, status: proc.terminationStatus,
+                                              stderr: output.stderr, json: output.json)))
             }
         }
-        onLaunch()
         do {
             try p.run()
         } catch {
@@ -1064,12 +1097,10 @@ final class RemoteSessionRunner: @unchecked Sendable {
             p.terminationHandler = nil
             job.errPipe.fileHandleForReading.readabilityHandler = nil
             job.eventPipe?.fileHandleForReading.readabilityHandler = nil
-            lock.lock(); running.remove(k); lock.unlock()
-            onFinish(false, RemoteChatText.oneLine(error.localizedDescription, max: 300))
-            return .started
+            onFinish(.failed(RemoteChatText.oneLine(error.localizedDescription, max: 300)))
+            return
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
-        return .started
+        DispatchQueue.global().asyncAfter(deadline: deadline, execute: timeoutItem)
     }
 }
 
@@ -1190,8 +1221,16 @@ final class RemoteChatService: @unchecked Sendable {
         }
         let result = runner.start(provider: provider, id: sessionId, cwd: info.cwd, text: text, onLaunch: { [self] in
             reply(sendResult(reqId, provider, sessionId, "started"))
-        }, onFinish: { [self] ok, err in
-            reply(sendResult(reqId, provider, sessionId, ok ? "done" : "failed", error: err))
+        }, onFinish: { [self] outcome in
+            switch outcome {
+            case .done: reply(sendResult(reqId, provider, sessionId, "done"))
+            case .queued:
+                // Older phones understand "done" as a successful CLI exit.
+                var receipt = sendResult(reqId, provider, sessionId, "done")
+                receipt.queued = true
+                reply(receipt)
+            case .failed(let error): reply(sendResult(reqId, provider, sessionId, "failed", error: error))
+            }
         })
         switch result {
         case .started:
