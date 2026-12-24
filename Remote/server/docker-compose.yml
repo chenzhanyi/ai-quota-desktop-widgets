@@ -6,11 +6,15 @@ services:
     environment:
       HOST: "0.0.0.0"
       PORT: "8787"
+      AIQUOTA_TRUSTED_PROXIES: "172.29.224.2"
       DATA_FILE: "/data/relay-state.json"
       # Shared with trusted Macs only. The browser password is managed from the Mac.
       AIQUOTA_RELAY_SECRET: "${AIQUOTA_RELAY_SECRET:?Set AIQUOTA_RELAY_SECRET before starting the relay}"
     volumes:
       - ./data:/data
+    networks:
+      default:
+        ipv4_address: 172.29.224.3
     expose:
       - "8787"
 
@@ -25,8 +29,17 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks:
+      default:
+        ipv4_address: 172.29.224.2
     depends_on:
       - relay
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.224.0/28
 
 volumes:
   caddy_data:

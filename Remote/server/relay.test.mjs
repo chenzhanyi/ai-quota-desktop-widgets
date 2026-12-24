@@ -37,7 +37,7 @@ function nextWSJSON(ws, predicate = () => true, timeoutMs = 4000) {
 async function run() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiquota-relay-test-'));
   const dataFile = path.join(tmpDir, 'state.json');
-  const server = createRelayServer({ dataFile });
+  const server = createRelayServer({ dataFile, adminKey: 'test-secret' });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
@@ -54,7 +54,7 @@ async function run() {
 
     const createRes = await fetch(`${base}/v1/pair/create`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-relay-secret': 'test-secret' },
       body: JSON.stringify({ mac_pub: b64uEncode(macKP.publicKeyRaw), mac_name: 'Studio Mac' }),
     });
     assert.equal(createRes.status, 200);

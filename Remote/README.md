@@ -52,7 +52,11 @@
 
 下列兩種方式擇一。解壓服務端 ZIP 後進入 `AIQuota-v1.8.4-server/server/`。若使用原始碼，對應目錄是 `Remote/server/`。把以下範例的 `relay.example.com` 換成自己的網域。
 
+服務啟動時必須設定非空的 `AIQUOTA_RELAY_SECRET`。登入與認領配對碼分開計算，每個來源 IP 每分鐘各限 10 次。預設以直接連線的 IP 計算。反向代理須覆寫 `X-Real-IP`，並將代理的實際 IP 或 CIDR 填入服務環境變數 `AIQUOTA_TRUSTED_PROXIES`（多筆用逗號分隔）。只填受控代理，請勿信任所有來源。
+
 ### Docker Compose 與 Caddy
+
+範例已固定 Caddy 位址。舊部署請把 `header_up X-Real-IP {remote_host}` 加進 `reverse_proxy` 區塊，並套用新的 Compose 網路設定。若網段衝突，同步調整 subnet、Caddy 位址及受信任代理。裸機代理若連到 127.0.0.1，請先設定覆寫標頭，再在環境檔加入 `AIQUOTA_TRUSTED_PROXIES=127.0.0.1`。
 
 1. 將網域解析到主機，開放 TCP 80、443，確認兩個連接埠可供 Caddy 使用。主機需有 Docker Compose、OpenSSL 和 curl。
 2. 修改 `Caddyfile` 裡的網域。首次部署時在上述目錄執行下列指令，產生管理密鑰並啟動服務。

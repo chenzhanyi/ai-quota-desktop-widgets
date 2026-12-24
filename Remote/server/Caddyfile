@@ -2,5 +2,7 @@
 # Use HTTPS for the Mac, Android and browser clients.
 relay.example.com {
     encode gzip
-    reverse_proxy relay:8787
+    reverse_proxy relay:8787 {
+        header_up X-Real-IP {remote_host}
+    }
 }

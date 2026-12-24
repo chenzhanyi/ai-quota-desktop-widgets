@@ -10,7 +10,7 @@
  */
 
 import crypto from 'node:crypto';
-import { webAuth } from './web-auth.mjs';
+import { webAuth, clientAddress, rateLimit, validAdmin } from './web-auth.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -225,8 +225,11 @@ class MinimalWebSocket {
 
 export function createRelayServer(options = {}) {
   const dataFile = options.dataFile || null;
-  const adminKey = options.adminKey || process.env.AIQUOTA_RELAY_SECRET || '';
-  const web = webAuth({ dataFile, adminKey, sendJSON, readBody });
+  const adminKey = options.adminKey ?? process.env.AIQUOTA_RELAY_SECRET ?? '';
+  if (!adminKey.trim()) throw new Error('Set AIQUOTA_RELAY_SECRET before starting the relay');
+  const address = clientAddress(options.trustedProxies ?? process.env.AIQUOTA_TRUSTED_PROXIES ?? '');
+  const claimLimited = rateLimit(address);
+  const web = webAuth({ dataFile, adminKey, sendJSON, readBody, address });
 
   /** @type {Map<string, {pairId:string, macPub:string, macName:string, macTokenHash:string, phonePub:string|null, phoneName:string|null, phoneTokenHash:string|null, createdAt:number}>} */
   const pairs = new Map();
@@ -276,7 +279,24 @@ export function createRelayServer(options = {}) {
     }
   }
 
+  function prunePending(now) {
+    for (const [code, info] of pendingCodes) {
+      if (info.expiresAt <= now) pendingCodes.delete(code);
+    }
+    // Also sweep unclaimed records restored from disk or disconnected after expiry.
+    let changed = false;
+    for (const [id, pair] of pairs) {
+      if (pair.phonePub || pair.createdAt + PAIR_CODE_TTL_MS > now || sessions.get(id)?.mac) continue;
+      tokenIndex.delete(pair.macTokenHash);
+      pairs.delete(id);
+      sessions.delete(id);
+      changed = true;
+    }
+    if (changed) persistState();
+  }
+
   loadState();
+  prunePending(Date.now());
 
   function sendJSON(res, status, body) {
     const data = Buffer.from(JSON.stringify(body), 'utf8');
@@ -305,7 +325,9 @@ export function createRelayServer(options = {}) {
       req.on('end', () => {
         try {
           const text = Buffer.concat(chunks).toString('utf8');
-          resolve(text ? JSON.parse(text) : {});
+          const body = text ? JSON.parse(text) : {};
+          if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();
+          resolve(body);
         } catch {
           reject(new Error('Invalid JSON'));
         }
@@ -353,9 +375,15 @@ export function createRelayServer(options = {}) {
     }
   }
 
+  function requestPath(req) {
+    if (!req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) return null;
+    try { return new URL(req.url, 'http://localhost').pathname; }
+    catch { return null; }
+  }
+
   const server = http.createServer(async (req, res) => {
-    const urlObj = new URL(req.url || '/', 'http://localhost');
-    const pathname = urlObj.pathname;
+    const pathname = requestPath(req);
+    if (!pathname) return sendJSON(res, 400, { error: 'invalid_url' });
 
     // Health check
     if (req.method === 'GET' && pathname === '/healthz') {
@@ -392,7 +420,7 @@ export function createRelayServer(options = {}) {
 
     // 1. Mac creates a single-use pairing code
     if (req.method === 'POST' && pathname === '/v1/pair/create') {
-      if (adminKey && req.headers['x-relay-secret'] !== adminKey) {
+      if (!validAdmin(req, adminKey)) {
         return sendJSON(res, 403, { error: 'invalid_relay_secret' });
       }
       let body;
@@ -437,13 +465,14 @@ export function createRelayServer(options = {}) {
 
     // 2. Phone claims pairing code with its X25519 public key
     if (req.method === 'POST' && pathname === '/v1/pair/claim') {
+      if (claimLimited(req)) return sendJSON(res, 429, { error: 'try_later' });
       let body;
       try {
         body = await readBody(req);
       } catch (e) {
         return sendJSON(res, 400, { error: e.message });
       }
-      const rawCode = String(body.pair_code || '').trim().toUpperCase();
+      const rawCode = (typeof body.pair_code === 'string' ? body.pair_code : '').trim().toUpperCase();
       const phonePub = body.phone_pub;
       const phoneName = sanitizeLabel(body.phone_name || 'Android', 64) || 'Android';
 
@@ -451,7 +480,7 @@ export function createRelayServer(options = {}) {
         return sendJSON(res, 400, { error: 'invalid_phone_pub' });
       }
       const pending = pendingCodes.get(rawCode);
-      if (!pending || pending.expiresAt < Date.now()) {
+      if (!pending || pending.expiresAt <= Date.now()) {
         pendingCodes.delete(rawCode);
         return sendJSON(res, 404, { error: 'pair_code_expired_or_invalid' });
       }
@@ -532,8 +561,9 @@ export function createRelayServer(options = {}) {
 
   // WebSocket Upgrade for /v1/ws
   server.on('upgrade', (req, socket) => {
-    const urlObj = new URL(req.url || '/', 'http://localhost');
-    if (urlObj.pathname !== '/v1/ws') {
+    const pathname = requestPath(req);
+    if (!pathname) return socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    if (pathname !== '/v1/ws') {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
       return;
@@ -584,6 +614,7 @@ export function createRelayServer(options = {}) {
       } catch {
         return;
       }
+      if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'ping') {
         ws.sendJSON({ type: 'pong', ts: Date.now() });
         return;
@@ -645,9 +676,7 @@ export function createRelayServer(options = {}) {
   // Periodic heartbeat & expired pairing code cleanup
   const heartbeatTimer = setInterval(() => {
     const now = Date.now();
-    for (const [code, info] of pendingCodes.entries()) {
-      if (info.expiresAt < now) pendingCodes.delete(code);
-    }
+    prunePending(now);
     for (const s of sessions.values()) {
       for (const role of ['mac', 'phone']) {
         const ws = s[role];

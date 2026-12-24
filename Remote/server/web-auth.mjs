@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { BlockList, isIP } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -9,12 +10,57 @@ const lifetime = 12 * 60 * 60;
 const derive = (password, salt) => scrypt(password, salt, 32, { N: 32768, r: 8, p: 3, maxmem: 64 << 20 });
 const token = () => crypto.randomBytes(32).toString('base64url');
 
+export function validAdmin(req, key) {
+  const digest = value => crypto.createHash('sha256').update(value).digest();
+  return Boolean(key) && crypto.timingSafeEqual(digest(req.headers['x-relay-secret'] || ''), digest(key));
+}
+
+// Trust exactly the configured reverse proxies, which must overwrite X-Real-IP.
+export function clientAddress(trusted) {
+  const proxies = new BlockList();
+  const family = ip => isIP(ip) === 6 ? 'ipv6' : 'ipv4';
+  for (const entry of trusted.split(',').map(s => s.trim()).filter(Boolean)) {
+    const [ip, prefix, ...extra] = entry.split('/');
+    if (!isIP(ip) || extra.length || (prefix !== undefined && !/^\d+$/.test(prefix))) {
+      throw new Error('Invalid AIQUOTA_TRUSTED_PROXIES');
+    }
+    if (prefix === undefined) proxies.addAddress(ip, family(ip));
+    else proxies.addSubnet(ip, Number(prefix), family(ip));
+  }
+  return req => {
+    const peer = req.socket.remoteAddress;
+    const forwarded = req.headers['x-real-ip'];
+    if (isIP(peer) && isIP(forwarded) && proxies.check(peer, family(peer))) return forwarded;
+    return peer;
+  };
+}
+
+export function rateLimit(address) {
+  const attempts = new Map();
+  function limited(req) {
+    const key = address(req);
+    const now = Date.now();
+    // Entries are ordered by creation with a fixed window. Evict oldest first.
+    for (const [k, v] of attempts) {
+      if (v.until > now) break;
+      attempts.delete(k);
+    }
+    if (!attempts.has(key)) {
+      if (attempts.size >= 2048) attempts.delete(attempts.keys().next().value);
+      attempts.set(key, { n: 0, until: now + 60000 });
+    }
+    return ++attempts.get(key).n > 10;
+  }
+  limited.reset = () => attempts.clear();
+  return limited;
+}
+
 // Pair credentials belong to a device. This additional, short-lived login belongs to a browser.
-export function webAuth({ dataFile, adminKey, readBody, sendJSON }) {
+export function webAuth({ dataFile, adminKey, readBody, sendJSON, address }) {
   const file = dataFile && path.join(path.dirname(dataFile), 'web-auth.json');
   let record = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
   const logins = new Map();
-  const attempts = new Map();
+  const limited = rateLimit(address);
   let busy = 0;
 
   function clear(id) {
@@ -47,19 +93,7 @@ export function webAuth({ dataFile, adminKey, readBody, sendJSON }) {
     }
     record = next;
     for (const id of logins.keys()) clear(id);
-    attempts.clear();
-  }
-
-  function limited(req) {
-    const ip = req.socket.remoteAddress;
-    const key = (ip === '127.0.0.1' || ip === '::1') && req.headers['x-real-ip'] || ip;
-    const now = Date.now();
-    for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
-    if (!attempts.has(key)) {
-      if (attempts.size >= 2048) return true;
-      attempts.set(key, { n: 0, until: now + 60000 });
-    }
-    return ++attempts.get(key).n > 10;
+    limited.reset();
   }
 
   async function handle(req, res, route) {
@@ -80,7 +114,7 @@ export function webAuth({ dataFile, adminKey, readBody, sendJSON }) {
     const setting = route === '/v1/web/password';
     if (!setting && route !== '/v1/web/login') return fail(404, 'not_found');
     if (!adminKey || (!setting && !record)) return fail(503, 'setup_required');
-    if (setting && req.headers['x-relay-secret'] !== adminKey) return fail(403, 'invalid_relay_secret');
+    if (setting && !validAdmin(req, adminKey)) return fail(403, 'invalid_relay_secret');
     if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') return fail(400, 'json_required');
     if (!setting && limited(req)) return fail(429, 'try_later');
     let password;

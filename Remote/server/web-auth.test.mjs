@@ -53,8 +53,7 @@ test('web login, logout, password rotation and restart', async (t) => {
     request('/v1/web/password', status, { password, admin });
   const login = (password, status) => request('/v1/web/login', status, { password });
 
-  await start('');
-  await setPassword(password, 503);
+  assert.throws(() => createRelayServer({ adminKey: '' }), /AIQUOTA_RELAY_SECRET/);
   await start(secret);
   for (const path of ['/', '/app']) {
     const { text } = await request(path, 200);
