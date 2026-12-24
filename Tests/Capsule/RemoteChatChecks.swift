@@ -430,6 +430,17 @@ enum RemoteChatChecks {
         chmod(standaloneCLI, 0o755)
         check(RemoteSessionRunner.bundledCodex(in: [apps]) == standaloneCLI, "standalone Codex remains supported")
         let bins = missingBins.merging(["claude": okBin, "codex": badBin]) { _, new in new }
+        let message = String(repeating: "a", count: 19) + "🚀" + String(repeating: "中😀", count: 300)
+        let chunks = HarnessChat.unicodeChunks(message)
+        check(chunks.allSatisfy { $0.count <= 20 } && chunks.map { String(decoding: $0, as: UTF16.self) }.joined() == message,
+              "Harness chunks preserve surrogate pairs")
+        let isolated = RemoteSessionRunner(home: home, binaryOverrides: ["claude": okBin, "codex": home])
+        check(isolated.binaryPath(for: "codex") == nil, "CLI cannot be a directory")
+        for cwd in ["", ".", home + "/deleted"] {
+            let result = isolated.start(provider: "claude", id: cid, cwd: cwd, text: "test") { _ in }
+            if case .missingWorkspace = result { check(true, "missing workspace refused") }
+            else { check(false, "unavailable workspace must not fall back to home") }
+        }
         let svc2 = RemoteChatService(home: home, runner: RemoteSessionRunner(home: home, binaryOverrides: bins))
         check(svc2.caps(commandsEnabled: true).providers?.first(where: { $0.id == "claude" })?.canSend == true, "caps canSend true when CLI exists")
         check(svc2.caps(commandsEnabled: true).providers?.first(where: { $0.id == "antigravity" })?.canSend == false, "caps canSend per provider")

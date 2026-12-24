@@ -802,62 +802,8 @@ final class RemoteSessionCatalog: @unchecked Sendable {
 // MARK: - Runner
 
 final class RemoteSessionRunner: @unchecked Sendable {
-    enum StartResult: Equatable, Sendable { case started, busy, unavailable }
+    enum StartResult: Equatable, Sendable { case started, busy, unavailable, missingWorkspace }
     enum Outcome: Sendable { case done, queued, failed(String) }
-
-    private final class Job: @unchecked Sendable {
-        let process = Process()
-        let errPipe = Pipe()
-        let eventPipe: Pipe?
-        private let drained = DispatchGroup()
-        private let lock = NSLock()
-        private var tail = Data()
-        private var events = Data()
-        private var timeoutItem: DispatchWorkItem?
-        private var timedOut = false
-
-        init(codex: Bool) {
-            eventPipe = codex ? Pipe() : nil
-            if let eventPipe { process.standardOutput = eventPipe }
-            else { process.standardOutput = FileHandle.nullDevice }
-            process.standardError = errPipe
-            for pipe in [errPipe, eventPipe].compactMap({ $0 }) {
-                let isEvent = pipe === eventPipe
-                drained.enter()
-                pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                    guard let self else { return }
-                    let bytes = handle.availableData
-                    if bytes.isEmpty {
-                        handle.readabilityHandler = nil
-                        drained.leave()
-                        return
-                    }
-                    lock.withLock {
-                        if isEvent { self.events.append(bytes); self.events = self.events.suffix(16384) }
-                        else { self.tail.append(bytes); self.tail = self.tail.suffix(8192) }
-                    }
-                }
-            }
-        }
-
-        func setTimeout(_ item: DispatchWorkItem) {
-            lock.lock(); timeoutItem = item; lock.unlock()
-        }
-        func cancelTimeout() {
-            lock.lock(); let item = timeoutItem; timeoutItem = nil; lock.unlock()
-            item?.cancel()
-        }
-
-        func markTimeout() { lock.withLock { timedOut = true } }
-
-        func finishReading() -> (timedOut: Bool, drained: Bool, stderr: String, json: String) {
-            // A descendant can keep a pipe open after the CLI exits.
-            let complete = drained.wait(timeout: .now() + 0.25) == .success
-            errPipe.fileHandleForReading.readabilityHandler = nil
-            eventPipe?.fileHandleForReading.readabilityHandler = nil
-            return lock.withLock { (timedOut, complete, String(decoding: tail, as: UTF8.self), String(decoding: events, as: UTF8.self)) }
-        }
-    }
 
     // Only this rejection happens before a turn starts. Never re-submit after
     // a JSON event, a timeout, a different thread's error or a generic failure.
@@ -921,22 +867,28 @@ final class RemoteSessionRunner: @unchecked Sendable {
     }
 
     private var searchDirs: [String] {
-        var dirs = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        var dirs = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
         let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        for d in envPath.split(separator: ":").map(String.init) where !d.isEmpty && !dirs.contains(d) { dirs.append(d) }
-        return dirs
+        for d in envPath.split(separator: ":").map(String.init) where d.hasPrefix("/") && !dirs.contains(d) { dirs.append(d) }
+        return dirs.filter { $0.hasPrefix("/") }
+    }
+
+    private func isExecutable(_ path: String) -> Bool {
+        var info = stat()
+        return path.hasPrefix("/") && stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG &&
+            FileManager.default.isExecutableFile(atPath: path)
     }
 
     private func firstExecutable(named name: String) -> String? {
         for d in searchDirs {
             let p = "\(d)/\(name)"
-            if FileManager.default.isExecutableFile(atPath: p) { return p }
+            if isExecutable(p) { return p }
         }
         return nil
     }
 
     func binaryPath(for provider: String) -> String? {
-        if let o = overrides[provider] { return FileManager.default.isExecutableFile(atPath: o) ? o : nil }
+        if let o = overrides[provider] { return isExecutable(o) ? o : nil }
         switch provider {
         case "claude": return firstExecutable(named: "claude")
         case "antigravity": return firstExecutable(named: "agy")
@@ -982,7 +934,7 @@ final class RemoteSessionRunner: @unchecked Sendable {
     }
 
     func canSend(provider: String) -> Bool {
-        if provider == "deepseek" { return overrides[provider] == nil && HarnessChat.app != nil }
+        if provider == "deepseek" { return overrides[provider] == nil && HarnessChat.processID() != nil }
         return binaryPath(for: provider) != nil
     }
 
@@ -1036,6 +988,11 @@ final class RemoteSessionRunner: @unchecked Sendable {
         guard let bin = binaryPath(for: provider), let args = Self.arguments(provider: provider, id: id, text: text) else {
             return .unavailable
         }
+        var directory: ObjCBool = false
+        guard cwd.hasPrefix("/"), !cwd.utf8.contains(0),
+              FileManager.default.fileExists(atPath: cwd, isDirectory: &directory), directory.boolValue else {
+            return .missingWorkspace
+        }
         let k = key(provider, id)
         guard lock.withLock({ running.insert(k).inserted }) else { return .busy }
         onLaunch()
@@ -1050,36 +1007,22 @@ final class RemoteSessionRunner: @unchecked Sendable {
     private func run(bin: String, args: [String], provider: String, cwd: String, deadline: DispatchTime,
                      queueTarget: (id: String, text: String)?, onFinish: @escaping @Sendable (Outcome) -> Void) {
         let queueing = provider == "codex" && queueTarget == nil
-        let job = Job(codex: provider == "codex")
-        let p = job.process
-        p.executableURL = URL(fileURLWithPath: bin)
-        p.arguments = args
-        var isDir: ObjCBool = false
-        let hasWorkspace = !cwd.isEmpty && FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir) && isDir.boolValue
-        p.currentDirectoryURL = URL(fileURLWithPath: hasWorkspace ? cwd : home)
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = (searchDirs + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]).joined(separator: ":")
-        p.environment = env
-        p.standardInput = FileHandle.nullDevice
-        let timeoutItem = DispatchWorkItem {
-            guard job.process.isRunning else { return }
-            job.markTimeout()
-            job.process.terminate()
-            DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
-                if job.process.isRunning { kill(job.process.processIdentifier, SIGKILL) }
-            }
-        }
-        job.setTimeout(timeoutItem)
-        p.terminationHandler = { [self] proc in
-            job.cancelTimeout()
-            let output = job.finishReading()
+        env["PATH"] = searchDirs.joined(separator: ":")
+        let environment = env
+        DispatchQueue.global(qos: .utility).async { [self] in
+            let now = DispatchTime.now()
+            guard now < deadline else { onFinish(.failed("執行逾時。")); return }
+            let remaining = Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1e9
+            let output = SubprocessRunner.run(executable: bin, args: args, cwd: cwd, environment: environment,
+                                              timeout: remaining, maxBytes: 16384, captureTail: true)
             if output.timedOut {
                 onFinish(.failed("執行逾時，請先在 Mac 核對對話。"))
-            } else if proc.terminationReason == .exit && proc.terminationStatus == 0 {
+            } else if output.status == 0 {
                 onFinish(queueing ? .queued : .done)
-            } else if let target = queueTarget, proc.terminationReason == .exit, output.drained,
+            } else if let target = queueTarget, output.status > 0, output.drained,
                       DispatchTime.now() < deadline,
-                      Self.rejectedByCodexWriter(id: target.id, stderr: output.stderr, json: output.json) {
+                      Self.rejectedByCodexWriter(id: target.id, stderr: output.stderr, json: output.stdout) {
                 // Keep the same busy slot and deadline. The existing writer owns
                 // execution. "queue" only accepts text, and never starts a second resume.
                 run(bin: bin, args: ["queue", "--thread", target.id, "--message=" + target.text],
@@ -1087,21 +1030,10 @@ final class RemoteSessionRunner: @unchecked Sendable {
             } else if queueing {
                 onFinish(.failed("Codex 正在使用這段對話，未確認排隊結果。請先在 Mac 查看原對話。"))
             } else {
-                onFinish(.failed(Self.failure(provider: provider, status: proc.terminationStatus,
-                                              stderr: output.stderr, json: output.json)))
+                onFinish(.failed(Self.failure(provider: provider, status: output.status,
+                                              stderr: output.stderr, json: output.stdout)))
             }
         }
-        do {
-            try p.run()
-        } catch {
-            job.cancelTimeout()
-            p.terminationHandler = nil
-            job.errPipe.fileHandleForReading.readabilityHandler = nil
-            job.eventPipe?.fileHandleForReading.readabilityHandler = nil
-            onFinish(.failed(RemoteChatText.oneLine(error.localizedDescription, max: 300)))
-            return
-        }
-        DispatchQueue.global().asyncAfter(deadline: deadline, execute: timeoutItem)
     }
 }
 
@@ -1238,6 +1170,8 @@ final class RemoteChatService: @unchecked Sendable {
             break
         case .busy:
             reply(sendResult(reqId, provider, sessionId, "busy"))
+        case .missingWorkspace:
+            reply(sendResult(reqId, provider, sessionId, "failed", error: "找不到原專案目錄，請先在 Mac 確認工作目錄。"))
         case .unavailable:
             reply(sendResult(reqId, provider, sessionId, "failed", error: "cli not found"))
         }
