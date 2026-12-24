@@ -1,6 +1,42 @@
 import Darwin
 import Foundation
 
+/// A partial final row stays uncommitted. Oversize rows are skipped through their newline.
+struct BoundedJSONLines {
+    private var partial = Data()
+    private var skipping = false
+    private(set) var consumed: Int64 = 0
+    private(set) var committed: Int64 = 0
+    private let limit: Int
+
+    init(limit: Int = 16 << 20) { self.limit = limit }
+
+    mutating func append(_ chunk: Data, consume: (Data) -> Void) {
+        var start = chunk.startIndex
+        while start < chunk.endIndex {
+            let end = chunk[start...].firstIndex(of: 10) ?? chunk.endIndex
+            if !skipping {
+                if end - start <= limit - partial.count {
+                    partial.append(chunk[start..<end])
+                } else {
+                    partial.removeAll(keepingCapacity: false)
+                    skipping = true
+                }
+            }
+            consumed += Int64(end - start)
+            if end == chunk.endIndex { break }
+            if !skipping && !partial.isEmpty { consume(partial) }
+            partial.removeAll(keepingCapacity: true)
+            skipping = false
+            consumed += 1
+            committed = consumed
+            start = end + 1
+        }
+    }
+
+    var finalLine: Data? { skipping || partial.isEmpty ? nil : partial }
+}
+
 /// All access is serialized by LocalLogScanner. A non-terminated last line is visible if valid,
 /// but its effects are only checkpointed once the writer appends a newline.
 struct IncrementalJSONLog<State> {
@@ -77,32 +113,25 @@ struct IncrementalJSONLog<State> {
         }
         guard fseeko(stream, offset, SEEK_SET) == 0 else { return old?.visible }
         var preview: State?
-        var buffer: UnsafeMutablePointer<CChar>?
-        var capacity = 0
-        var lastCheck = offset
-        defer { free(buffer) }
-        while offset < stamp.size {
-            if offset - lastCheck >= 256 * 1024 {
-                guard shouldContinue() else { return nil }
-                lastCheck = offset
-            }
-            let count = getline(&buffer, &capacity, stream)
-            guard count > 0, let buffer else { return old?.visible }
-            let length = min(count, Int(stamp.size - offset))
-            let terminated = buffer[length - 1] == 10
-            autoreleasepool {
-                let data = Data(bytes: buffer, count: length)
-                guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-                if terminated {
+        var lines = BoundedJSONLines()
+        let remaining = stamp.size - offset
+        var buffer = [UInt8](repeating: 0, count: 128 << 10)
+        while lines.consumed < remaining {
+            guard shouldContinue() else { return nil }
+            let count = fread(&buffer, 1, min(buffer.count, Int(remaining - lines.consumed)), stream)
+            guard count > 0 else { return old?.visible }
+            lines.append(Data(buffer.prefix(count))) { line in
+                autoreleasepool {
+                    guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
                     consume(&state, object, stamp.modified)
-                } else {
-                    var last = state
-                    consume(&last, object, stamp.modified)
-                    preview = last
                 }
             }
-            if !terminated { break }
-            offset += Int64(length)
+        }
+        offset += lines.committed
+        if let line = lines.finalLine, let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
+            var last = state
+            consume(&last, object, stamp.modified)
+            preview = last
         }
         guard shouldContinue(), fstat(fd, &info) == 0, info.st_size >= stamp.size,
               (info.st_size > stamp.size || Stamp(info) == stamp),

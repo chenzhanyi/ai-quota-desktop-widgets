@@ -4,8 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"
 
-MOD_CACHE="/tmp/aiquota-swift-module-cache"
 OUT_DIR="$(mktemp -d "/tmp/aiquota-tests.XXXXXX")"
+MOD_CACHE="$OUT_DIR/module-cache"
+export AIQUOTA_TEST_MODULE_CACHE="$MOD_CACHE"
 mkdir -p "$MOD_CACHE" "$OUT_DIR"
 trap 'rm -rf "$OUT_DIR"' EXIT
 mkdir -p "$OUT_DIR/home"
@@ -47,11 +48,13 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
 "$OUT_DIR/check-grokbot"
 
 echo "==> [4/6] DeepSeekHarnessScannerTests..."
+bash "$ROOT_DIR/scripts/build-zstd.sh" "$OUT_DIR/capsule/zstd"
+ZSTD_FLAGS=(-I "$ROOT_DIR/Sources/Support/CZstd" -Xcc -I"$ROOT_DIR/ThirdParty/zstd/lib" "$OUT_DIR/capsule/zstd/libzstd.a")
 CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -parse-as-library \
   -module-cache-path "$MOD_CACHE" \
   -target arm64-apple-macosx14.0 \
-  -lsqlite3 \
+  -lsqlite3 "${ZSTD_FLAGS[@]}" \
   Sources/Models/*.swift \
   Sources/Services/DeepSeekHarnessScanner.swift \
   Sources/Services/GrokBotScanner.swift \
@@ -77,7 +80,7 @@ CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \
   -framework CoreImage \
   -framework Network \
   -framework Security \
-  -lsqlite3 \
+  -lsqlite3 "${ZSTD_FLAGS[@]}" \
   Sources/Models/*.swift \
   Sources/Services/*.swift \
   Sources/Views/*.swift \

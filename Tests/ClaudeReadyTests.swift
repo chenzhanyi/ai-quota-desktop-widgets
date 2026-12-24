@@ -1,7 +1,7 @@
 import Foundation
 
 // From the repository root:
-// CLANG_MODULE_CACHE_PATH=/tmp/aiquota-swift-module-cache swiftc -parse-as-library -module-cache-path /tmp/aiquota-swift-module-cache -framework Network Sources/Models/*.swift Sources/Services/{ClaudeReadyService,SubprocessRunner,Formatters,Localization}.swift Tests/ClaudeReadyTests.swift -o /tmp/check-claudeready && /tmp/check-claudeready
+// Run via ./test.sh.
 @main
 enum ClaudeReadyTests {
     static func main() throws {

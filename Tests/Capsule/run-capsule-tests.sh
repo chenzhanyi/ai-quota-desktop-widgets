@@ -7,7 +7,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT_DIR"
 OUT_DIR="${1:?需要暫存資料夾}"
 APP_PATH="${2:-}"
-MOD_CACHE="/tmp/aiquota-swift-module-cache"
+MOD_CACHE="${AIQUOTA_TEST_MODULE_CACHE:-$OUT_DIR/module-cache}"
 mkdir -p "$OUT_DIR" "$MOD_CACHE"
 C="Sources/Capsule"
 SHARED=(Sources/Models/*.swift Sources/Services/Localization.swift Sources/Services/Formatters.swift Sources/Services/AppIconLoader.swift)
@@ -15,15 +15,7 @@ SHARED=(Sources/Models/*.swift Sources/Services/Localization.swift Sources/Servi
 ZSTD_SRC="$ROOT_DIR/ThirdParty/zstd/lib"
 ZSTD_LIB="$OUT_DIR/zstd/libzstd.a"
 if [[ ! -f "$ZSTD_LIB" ]]; then
-  mkdir -p "$OUT_DIR/zstd"
-  for unit in common/debug common/entropy_common common/error_private common/fse_decompress common/pool \
-              common/threading common/xxhash common/zstd_common decompress/huf_decompress decompress/zstd_ddict \
-              decompress/zstd_decompress decompress/zstd_decompress_block; do
-    clang -c -O2 -arch arm64 -mmacosx-version-min=14.0 -fvisibility=hidden \
-      -DZSTD_DISABLE_ASM=1 -DZSTD_LEGACY_SUPPORT=0 -DXXH_NAMESPACE=ZSTD_ \
-      -I"$ZSTD_SRC" -I"$ZSTD_SRC/common" "$ZSTD_SRC/$unit.c" -o "$OUT_DIR/zstd/${unit//\//_}.o"
-  done
-  libtool -static -o "$ZSTD_LIB" "$OUT_DIR"/zstd/*.o 2>/dev/null
+  bash "$ROOT_DIR/scripts/build-zstd.sh" "$OUT_DIR/zstd"
 fi
 
 compile() {
@@ -64,7 +56,7 @@ echo "  -> 遠程對話目錄、分頁讀取與安全指令檢查"
 compile capsule-remote-chat Sources/Services/SubprocessRunner.swift -framework CryptoKit -framework Security $C/Capsule{Model,RemoteCrypto,RemoteBridge,RemoteSessions,HarnessChat}.swift Tests/Capsule/RemoteChatChecks.swift "$ZSTD_LIB"
 "$OUT_DIR/capsule-remote-chat"
 
-if command -v node >/dev/null && node -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)'; then
+if [[ -f Tests/Capsule/run-remote-e2e.mjs && -f Remote/server/relay.mjs ]] && command -v node >/dev/null && node -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)'; then
   echo "  -> 跨端配對指紋、訊息加密與撤銷"
   compile capsule-remote-e2e -framework CryptoKit -framework Security $C/Capsule{Model,RemoteCrypto,RemoteBridge}.swift Tests/Capsule/CapsuleRemoteE2E.swift
   node Tests/Capsule/run-remote-e2e.mjs "$OUT_DIR/capsule-remote-e2e"

@@ -135,21 +135,13 @@ while IFS= read -r file; do
   SWIFT_FILES+=("$file")
 done < <(find "$ROOT_DIR/Sources" -name '*.swift' | sort)
 
-MOD_CACHE="/tmp/aiquota-swift-module-cache"
-if [[ -n "$RELEASE_WORK" ]]; then MOD_CACHE="$RELEASE_WORK/module-cache"; fi
+ZSTD_OBJ="$(mktemp -d "${TMPDIR:-/tmp}/aiquota-zstd.XXXXXX")"
+MOD_CACHE="$ZSTD_OBJ/module-cache"
 mkdir -p "$MOD_CACHE"
 
 echo "==> 編譯內附 Zstandard 1.5.7 解碼器（僅解壓功能，BSD 授權）..."
 ZSTD_SRC="$ROOT_DIR/ThirdParty/zstd/lib"
-ZSTD_OBJ="$(mktemp -d "${TMPDIR:-/tmp}/aiquota-zstd.XXXXXX")"
-for unit in common/debug common/entropy_common common/error_private common/fse_decompress common/pool \
-            common/threading common/xxhash common/zstd_common decompress/huf_decompress decompress/zstd_ddict \
-            decompress/zstd_decompress decompress/zstd_decompress_block; do
-  clang -c -O2 -arch arm64 -mmacosx-version-min=14.0 -fvisibility=hidden \
-    -DZSTD_DISABLE_ASM=1 -DZSTD_LEGACY_SUPPORT=0 -DXXH_NAMESPACE=ZSTD_ \
-    -I"$ZSTD_SRC" -I"$ZSTD_SRC/common" "$ZSTD_SRC/$unit.c" -o "$ZSTD_OBJ/${unit//\//_}.o"
-done
-libtool -static -o "$ZSTD_OBJ/libzstd.a" "$ZSTD_OBJ"/*.o 2>/dev/null
+bash "$ROOT_DIR/scripts/build-zstd.sh" "$ZSTD_OBJ"
 
 echo "==> 使用系統 Swift 編譯 (${#SWIFT_FILES[@]} 個檔案)..."
 CLANG_MODULE_CACHE_PATH="$MOD_CACHE" swiftc \

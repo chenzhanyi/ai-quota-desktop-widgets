@@ -50,6 +50,11 @@ struct ClaudeQuotaBackoff: Codable, Equatable, Sendable {
 }
 
 final class QuotaFetcher: Sendable {
+    private static func number(_ value: Any?) -> NSNumber? {
+        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
+        return n
+    }
+
     private let session: URLSession
     private let claudeKeychainData: @Sendable (Bool) throws -> Data
 
@@ -242,13 +247,13 @@ final class QuotaFetcher: Sendable {
             if let rl = obj["rate_limit"] as? [String: Any] {
                 func parseWin(_ key: String, fallback: String) {
                     guard let w = rl[key] as? [String: Any],
-                          let pct = (w["used_percent"] as? NSNumber)?.doubleValue else { return }
-                    let secs = (w["limit_window_seconds"] as? NSNumber)?.intValue ?? 18000
+                          let pct = Self.number(w["used_percent"])?.doubleValue else { return }
+                    let secs = Self.number(w["limit_window_seconds"])?.intValue ?? 18000
                     let mins = max(1, secs / 60)
                     var resetDate: Date?
-                    if let ts = (w["reset_at"] as? NSNumber)?.doubleValue {
+                    if let ts = Self.number(w["reset_at"])?.doubleValue {
                         resetDate = Date(timeIntervalSince1970: ts)
-                    } else if let after = (w["reset_after_seconds"] as? NSNumber)?.doubleValue {
+                    } else if let after = Self.number(w["reset_after_seconds"])?.doubleValue {
                         resetDate = Date().addingTimeInterval(after)
                     }
                     let label: String
@@ -419,7 +424,7 @@ final class QuotaFetcher: Sendable {
 
         func parseFractionOrPercent(_ dict: [String: Any]) -> Double? {
             for k in ["remaining_fraction", "remainingFraction"] {
-                if let n = dict[k] as? NSNumber {
+                if let n = Self.number(dict[k]) {
                     return n.doubleValue * 100.0
                 }
                 if let s = dict[k] as? String, let d = Double(s.trimmingCharacters(in: .whitespaces)) {
@@ -427,7 +432,7 @@ final class QuotaFetcher: Sendable {
                 }
             }
             for k in ["remaining_percent", "remainingPercent", "remaining_percentage", "remaining", "left_percent", "percent_remaining"] {
-                if let n = dict[k] as? NSNumber {
+                if let n = Self.number(dict[k]) {
                     return n.doubleValue
                 }
                 if let s = dict[k] as? String {
@@ -436,12 +441,12 @@ final class QuotaFetcher: Sendable {
                 }
             }
             for k in ["used_fraction", "usedFraction"] {
-                if let n = dict[k] as? NSNumber {
+                if let n = Self.number(dict[k]) {
                     return max(0, (1.0 - n.doubleValue) * 100.0)
                 }
             }
             for k in ["used_percent", "usedPercent", "utilization", "usage_percent"] {
-                if let n = dict[k] as? NSNumber {
+                if let n = Self.number(dict[k]) {
                     return max(0, 100.0 - n.doubleValue)
                 }
             }
@@ -472,11 +477,11 @@ final class QuotaFetcher: Sendable {
                     break
                 }
             }
-            if winKind == nil, let mins = (dict["window_minutes"] as? NSNumber)?.intValue ?? (dict["windowMinutes"] as? NSNumber)?.intValue {
+            if winKind == nil, let mins = Self.number(dict["window_minutes"])?.intValue ?? Self.number(dict["windowMinutes"])?.intValue {
                 winKind = mins >= 1440 ? "weekly" : "five_hour"
             }
 
-            if let g = currentGroup, let w = winKind, let pct = parseFractionOrPercent(dict) {
+            if let g = currentGroup, let w = winKind, let pct = parseFractionOrPercent(dict), pct.isFinite {
                 let resetStr = (dict["reset_time"] as? String)
                     ?? (dict["resets_at"] as? String)
                     ?? (dict["resetsAt"] as? String)

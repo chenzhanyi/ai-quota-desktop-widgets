@@ -1,4 +1,5 @@
 import Foundation
+import CZstd
 
 /// Reads Harness session logs. The balance API and its daily ledger have no per-request token counts.
 final class DeepSeekHarnessScanner {
@@ -64,72 +65,66 @@ final class DeepSeekHarnessScanner {
     }
 
     private func readLog(_ url: URL) throws -> LocalScanResult {
-        let input: FileHandle
-        var decoder: Process?
-        let finished = DispatchSemaphore(value: 0)
-        if url.pathExtension == "zstd" {
-            let process = Process()
-            let pipe = Pipe()
-            let fm = FileManager.default
-            if let zstd = ["/opt/homebrew/bin/zstd", "/usr/local/bin/zstd"].first(where: fm.isExecutableFile(atPath:)) {
-                process.executableURL = URL(fileURLWithPath: zstd)
-                process.arguments = ["-dc", "--", url.path]
-            } else {
-                // Harness Desktop ships a Node runtime with Zstandard support.
-                let runtime = "DeepSeek Harness.app/Contents/Resources/runtime/primary-runtime/dependencies/node/bin/node"
-                let path = ProcessInfo.processInfo.environment["PATH", default: ""].split(separator: ":").map { "\($0)/node" }
-                let candidates = ["/Applications/\(runtime)", "\(NSHomeDirectory())/Applications/\(runtime)", "/opt/homebrew/bin/node", "/usr/local/bin/node"] + path
-                guard let node = candidates.first(where: fm.isExecutableFile(atPath:)) else { throw CocoaError(.fileReadUnsupportedScheme) }
-                process.executableURL = URL(fileURLWithPath: node)
-                process.arguments = ["-e", Self.decodeFrames, "--", url.path]
-            }
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-            process.terminationHandler = { _ in finished.signal() }
-            try process.run()
-            decoder = process
-            input = pipe.fileHandleForReading
-        } else {
-            input = try FileHandle(forReadingFrom: url)
-        }
+        let compressed = url.pathExtension == "zstd"
+        let maxInput = compressed ? 128 << 20 : 256 << 20
+        let maxOutput = 256 << 20
+        let deadline = DispatchTime.now() + 15
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? input.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= maxInput else {
+            throw CocoaError(.fileReadTooLarge)
+        }
+
+        // Use the bundled streaming decoder. The window, output, individual rows and time are bounded.
+        let stream = compressed ? ZSTD_createDStream() : nil
+        defer { if let stream { ZSTD_freeDStream(stream) } }
+        if compressed {
+            guard let stream, ZSTD_isError(ZSTD_DCtx_setParameter(stream, ZSTD_d_windowLogMax, 23)) == 0 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
 
         var session = HarnessSession()
-        var partialLine = Data()
-        while let chunk = try input.read(upToCount: 128 * 1024), !chunk.isEmpty {
-            var start = chunk.startIndex
-            while let newline = chunk[start...].firstIndex(of: 10) {
-                partialLine.append(chunk[start..<newline])
-                autoreleasepool { session.read(partialLine) }
-                partialLine.removeAll(keepingCapacity: true)
-                start = newline + 1
+        var lines = BoundedJSONLines()
+        func consume(_ data: Data) throws {
+            guard lines.consumed + Int64(data.count) <= maxOutput, DispatchTime.now() < deadline else {
+                throw CocoaError(.fileReadTooLarge)
             }
-            partialLine.append(chunk[start...])
+            lines.append(data) { line in autoreleasepool { session.read(line) } }
         }
-        if !partialLine.isEmpty { session.read(partialLine) }
-        if let decoder {
-            finished.wait()
-            guard decoder.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        var remaining = Int(info.st_size)
+        var frameComplete = !compressed
+        var output = [UInt8](repeating: 0, count: 128 << 10)
+        while remaining > 0 {
+            guard let chunk = try input.read(upToCount: min(remaining, 128 << 10)), !chunk.isEmpty else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            remaining -= chunk.count
+            guard let stream else { try consume(chunk); continue }
+            try chunk.withUnsafeBytes { raw in
+                var source = ZSTD_inBuffer(src: raw.baseAddress, size: raw.count, pos: 0)
+                while source.pos < source.size {
+                    let before = source.pos
+                    let count = try output.withUnsafeMutableBytes { buffer -> Int in
+                        var target = ZSTD_outBuffer(dst: buffer.baseAddress, size: buffer.count, pos: 0)
+                        let result = ZSTD_decompressStream(stream, &target, &source)
+                        guard ZSTD_isError(result) == 0, source.pos > before || target.pos > 0 else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                        frameComplete = result == 0
+                        return target.pos
+                    }
+                    try consume(Data(output.prefix(count)))
+                }
+            }
         }
+        guard frameComplete else { throw CocoaError(.fileReadCorruptFile) }
+        if let last = lines.finalLine { session.read(last) }
         return session.result()
     }
-
-    // Harness appends independent frames. Node's decoder stops after the first frame in its input.
-    private static let decodeFrames = """
-        const fs = require('node:fs');
-        const zlib = require('node:zlib');
-        function* frames() {
-            let input = fs.readFileSync(process.argv[1]);
-            while (input.length) {
-                const { buffer, engine } = zlib.zstdDecompressSync(input, { info: true });
-                if (!engine.bytesWritten) throw new Error('Incomplete Zstandard frame');
-                input = input.subarray(engine.bytesWritten);
-                yield buffer;
-            }
-        }
-        require('node:stream/promises').pipeline(frames(), process.stdout).catch(() => { process.exitCode = 1 });
-        """
 }
 
 private struct HarnessSession {

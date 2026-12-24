@@ -125,7 +125,7 @@ enum SubprocessRunner {
         }
         // Darwin encodes the termination signal in the low seven bits and exit status in the next byte.
         let exitCode = (status & 0x7f) == 0 ? (status >> 8) & 0xff : -1
-        func text(_ data: Data) -> String { String(data: data, encoding: .utf8) ?? "" }
+        func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
         return Output(stdout: text(buffers[0]),
                       stderr: timedOut ? L("執行逾時", "执行超时", "Timed out") : text(buffers[1]),
                       status: timedOut ? -1 : exitCode, timedOut: timedOut, drained: complete && !timedOut)

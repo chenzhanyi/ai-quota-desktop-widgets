@@ -40,6 +40,24 @@ enum DeepSeekHarnessScannerTests {
         let renamed = records + "\n" + #"{"type":"session/title","seq":7,"time":86503000,"data":{"title":"Updated title"}}"#
         try renamed.write(to: log, atomically: true, encoding: .utf8)
         precondition(scanner.scan().sessions.first?.title == "Updated title")
+        var lines = BoundedJSONLines(limit: 8)
+        var seen: [String] = []
+        for part in ["12345678", "9", "abc\nok\nlast"] {
+            lines.append(Data(part.utf8)) { seen.append(String(decoding: $0, as: UTF8.self)) }
+        }
+        precondition(seen == ["ok"] && lines.committed == 16 && lines.finalLine == Data("last".utf8))
+        func frame(_ text: String) -> Data {
+            let body = Data(text.utf8)
+            let n = body.count << 3 | 1
+            return Data([0x28,0xb5,0x2f,0xfd,0,0x58,UInt8(n & 255),UInt8(n >> 8 & 255),UInt8(n >> 16)]) + body
+        }
+        let compressed = directory.appendingPathComponent("session.v5.jsonl.zstd")
+        let frames = frame(records + "\n") + frame(#"{"type":"session/title","data":{"title":"Compressed"}}"#)
+        try frames.write(to: compressed)
+        precondition(scanner.scan().sessions.first?.title == "Compressed")
+        try frames.dropLast().write(to: compressed)
+        precondition(scanner.scan().sessions.first?.title == "Compressed")
+        precondition(DeepSeekHarnessScanner(home: home).scan().sessions.isEmpty)
         try fm.removeItem(at: directory)
         precondition(scanner.scan().sessions.isEmpty)
     }

@@ -1,7 +1,7 @@
 import Foundation
 
 // From the repository root:
-// CLANG_MODULE_CACHE_PATH=/tmp/aiquota-swift-module-cache swiftc -parse-as-library -module-cache-path /tmp/aiquota-swift-module-cache Sources/Models/*.swift Sources/Services/{GrokBotScanner,Formatters,Localization}.swift Tests/GrokBotScannerTests.swift -o /tmp/check-grokbot && /tmp/check-grokbot
+// Run via ./test.sh.
 @main
 enum GrokBotScannerTests {
     private static let base32Alphabet = Array("abcdefghijklmnopqrstuvwxyz234567".utf8)

@@ -12,7 +12,7 @@ mkdir -p "$out"
 git archive --format=zip --prefix="$name/" --output="$out/$name.zip" \
   --add-virtual-file="$name/SOURCE_REVISION:$revision" \
   --add-virtual-file="$name/README.md:$(git show "$revision:docs/macos-signing.md")" \
-  "$revision" build.sh test.sh scripts/local-signing.sh scripts/macos-release.sh \
+  "$revision" build.sh test.sh scripts/build-zstd.sh scripts/local-signing.sh scripts/macos-release.sh \
   Sources Resources ThirdParty Tests ':(exclude)Tests/Capsule/run-remote-e2e.mjs'
 (cd "$out" && /usr/bin/shasum -a 256 "$name.zip" > "SHA256SUMS-v$version.txt")
 echo "$out"

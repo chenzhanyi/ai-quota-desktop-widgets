@@ -311,6 +311,10 @@ enum CodeReviewRegressionTests {
         )
         precondition(!bigOut.timedOut && bigOut.status == 0 && bigOut.stdout.count > 0 && bigOut.stderr.count > 0)
 
+        let cut = SubprocessRunner.run(executable: "/usr/bin/printf", args: ["ok中"], maxBytes: 4)
+        precondition(cut.stdout == "ok�")
+        precondition(QuotaFetcher.parseAntigravityQuotaOutput(#"{"group":"Gemini","window":"weekly","remaining_percent":true}"#).isEmpty)
+        precondition(QuotaFetcher.parseAntigravityQuotaOutput(#"{"group":"Gemini","window":"weekly","remaining_percent":1}"#).first?.remainingPercent == 1)
         let launchFailure = SubprocessRunner.run(executable: "/bin/sh", args: [], cwd: tmp.appendingPathComponent("missing").path)
         precondition(launchFailure.status == -1 && !launchFailure.timedOut)
         let sentinel = tmp.appendingPathComponent("grandchild-escaped")
