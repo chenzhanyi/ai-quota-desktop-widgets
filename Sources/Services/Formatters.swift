@@ -64,7 +64,7 @@ enum Formatters {
     }
 
     static func tokens(_ value: Int64) -> String {
-        let absVal = Double(abs(value))
+        let absVal = abs(Double(value))
         let sign = value < 0 ? "-" : ""
         if absVal >= 1_000_000_000 {
             return String(format: "%@%.2fB", sign, absVal / 1_000_000_000.0)

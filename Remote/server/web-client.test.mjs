@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { encryptEnvelope } from './crypto-e2ee.mjs';
 
@@ -44,11 +48,15 @@ test('browser authenticates Mac messages before persisting the receive counter',
   assert.equal(storage.size, 0);
 });
 
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+test('browser shows the same fingerprint as native clients', async () => {
+  const el = { hidden: true };
+  const show = new Function('document', script.split('function updatePill')[0] + 'return showFingerprint;')({
+    getElementById: () => el,
+  });
+  await show({ pairId: 'pair', macPub: 'mac', privJwk: { x: 'phone' } });
+  assert.equal(el.hidden, false);
+  assert.match(el.textContent, /3CA2 7A42 403B 60E7 D316$/);
+});
 
 test('focused reply survives lock changes, incoming tasks and reorder', { skip: !process.env.CHROME_BIN }, t => {
   const dir = mkdtempSync(join(tmpdir(), 'aiquota-web-'));
@@ -71,13 +79,19 @@ test('focused reply survives lock changes, incoming tasks and reorder', { skip: 
     renderTasks();
     const blocked = ta.closest('article').querySelector('[data-act=submit]').disabled;
     state.macLocked = false;
-    state.tasks = [q, other];
+    // A repeated snapshot can serialize the same question in another key order.
+    const refreshed = {...q, providerTitle: 'Updated', questions: [{ mode: 'text', question: 'Reply' }]};
+    state.tasks = [refreshed, other];
     renderTasks();
-    state.tasks = [q];
+    state.tasks = [refreshed];
     renderTasks();
-    if (blocked && !document.querySelector('[data-act=submit]').disabled &&
+    const preserved = blocked && !document.querySelector('[data-act=submit]').disabled &&
         document.activeElement === ta && ta.selectionStart === 1 && ta.selectionEnd === 3 &&
-        ta.value === '注音測試') document.title = 'OK';
+        document.querySelector('.origin strong').textContent === 'Updated' && ta.value === '注音測試';
+    state.tasks = [{...q, questions: [{mode: 'text', question: 'Different question'}]}];
+    renderTasks();
+    if (preserved && document.querySelector('textarea').value === '' &&
+        document.querySelector('[data-act=submit]').disabled) document.title = 'OK';
   </script></body>`));
   const dom = execFileSync(process.env.CHROME_BIN, ['--headless', '--disable-gpu', '--no-first-run',
     '--user-data-dir=' + dir, '--dump-dom', pathToFileURL(path).href], { timeout: 20000, encoding: 'utf8', stdio: ['ignore','pipe','pipe'] });

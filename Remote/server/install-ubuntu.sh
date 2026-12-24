@@ -40,13 +40,12 @@ chmod 600 /etc/aiquota-relay.env
 
 echo "==> Installing files into $APP_DIR..."
 id -u "$SERVICE_USER" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER"
-mkdir -p "$APP_DIR/web" "$APP_DIR/data"
+install -d -o root -g root -m 0755 "$APP_DIR" "$APP_DIR/web"
+install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$APP_DIR/data"
 SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
-cp "$SRC_DIR/relay.mjs" "$SRC_DIR/crypto-e2ee.mjs" "$SRC_DIR/web-auth.mjs" "$APP_DIR/"
-cp "$SRC_DIR/web/index.html" "$SRC_DIR/web/login.html" "$APP_DIR/web/"
-chown -R root:root "$APP_DIR"
+install -o root -g root -m 0644 "$SRC_DIR/relay.mjs" "$SRC_DIR/crypto-e2ee.mjs" "$SRC_DIR/web-auth.mjs" "$APP_DIR/"
+install -o root -g root -m 0644 "$SRC_DIR/web/index.html" "$SRC_DIR/web/login.html" "$APP_DIR/web/"
 chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/data"
-chmod 700 "$APP_DIR/data"
 
 echo "==> Creating systemd unit aiquota-relay.service..."
 cat > /etc/systemd/system/aiquota-relay.service <<EOF

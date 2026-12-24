@@ -82,11 +82,14 @@ final class Listener {
                     throw Wire.Failure.unavailable
                 }
             }
-            let fd = try LocalSocket.create(socketPath,server:true)
-            path = socketPath
-            defer { if source == nil { close(fd) } }
+            // Publish only after setting the mode. A process-wide umask would affect other threads.
+            let staging = dir + "/." + UUID().uuidString.prefix(8)
+            let fd = try LocalSocket.create(staging,server:true)
+            defer { if source == nil { close(fd); unlink(staging) } }
             try LocalSocket.prepare(fd)
-            guard chmod(socketPath,0o600) == 0, listen(fd,64) == 0 else { throw Wire.Failure.unavailable }
+            guard chmod(staging,0o600) == 0, listen(fd,64) == 0,
+                  renamex_np(staging, socketPath, UInt32(RENAME_EXCL)) == 0 else { throw Wire.Failure.unavailable }
+            path = socketPath
             let stream = DispatchSource.makeReadSource(fileDescriptor:fd,queue:.main)
             stream.setEventHandler { [weak self] in
                 for _ in 0..<16 {

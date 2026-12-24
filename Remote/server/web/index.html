@@ -288,6 +288,9 @@ function replyBlocked(t) {
 }
 
 function updateForm(el, t, draft) {
+  const origin = el.querySelector('.origin strong');
+  const title = t.providerTitle || t.provider || '';
+  if (origin.textContent !== title) origin.textContent = title;
   const blocked = replyBlocked(t);
   const ready = draft.answers.length && draft.answers.every(a => a.selected.length || a.other.trim());
   const submit = el.querySelector('[data-act="submit"]');
@@ -334,7 +337,11 @@ function renderTasks() {
     const questions = t.questions || [];
     const blocked = replyBlocked(t);
     // A revised form can reuse its task ID. Never apply an earlier choice to a new option.
-    const schema = JSON.stringify([t.kind, questions]);
+    // Swift can encode identical objects with a different order of JSON keys.
+    const schema = JSON.stringify([t.provider, t.session, t.kind, questions.map(q => [
+      q.id, q.header, q.question, q.mode, !!q.allowOther,
+      (q.options || []).map(o => [o.label, o.description || '', !!o.recommended]),
+    ])]);
     if (state.drafts[t.id]?.schema !== schema) {
       state.drafts[t.id] = { schema, answers: questions.map(() => ({ selected: [], other: '' })) };
     }

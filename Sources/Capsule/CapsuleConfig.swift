@@ -49,8 +49,14 @@ enum IslandConfig {
             let path = real.appendingPathComponent(filename)
             var st = stat()
             if lstat(path.path, &st) == 0, st.st_mode & S_IFMT != S_IFREG { throw Wire.Failure.invalid }
-            try (data + Data([10])).write(to: path, options: .atomic)
-            chmod(path.path, 0o600)
+            let temp = real.appendingPathComponent(".export-" + UUID().uuidString)
+            let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw Wire.Failure.unavailable }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            defer { try? file.close(); unlink(temp.path) }
+            try file.write(contentsOf: data + Data([10]))
+            try file.close()
+            guard rename(temp.path, path.path) == 0 else { throw Wire.Failure.unavailable }
         }
         func json(_ filename: String, _ packet: Packet) throws {
             try save(filename, JSONSerialization.data(withJSONObject: packet, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]))

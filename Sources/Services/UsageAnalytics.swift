@@ -141,8 +141,8 @@ final class UsageAnalytics: Sendable {
                 key = formatter.string(from: day)
                 nextDay = calendar.date(byAdding: .day, value: 1, to: day) ?? .distantFuture
             }
-            withCache[key, default: 0] += event.tokens(includeCacheRead: true)
-            withoutCache[key, default: 0] += event.tokens(includeCacheRead: false)
+            withCache[key, default: 0].addTokens(event.tokens(includeCacheRead: true))
+            withoutCache[key, default: 0].addTokens(event.tokens(includeCacheRead: false))
         }
         heatWithCache = withCache
         heatWithoutCache = withoutCache

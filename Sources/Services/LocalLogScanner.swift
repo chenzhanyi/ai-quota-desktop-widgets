@@ -146,8 +146,8 @@ final class LocalLogScanner: @unchecked Sendable {
             if date == nil { usesFileDate = true }
             let event = TokenEventRecord(provider: .antigravity, sessionId: id,
                 model: model, timestamp: date ?? modified,
-                inputTokens: int64Value(row["input_tokens"]), cacheCreationTokens: 0,
-                cacheReadTokens: int64Value(row["cache_read_tokens"]), outputTokens: int64Value(row["output_tokens"]))
+                inputTokens: tokenCount(row["input_tokens"]), cacheCreationTokens: 0,
+                cacheReadTokens: tokenCount(row["cache_read_tokens"]), outputTokens: tokenCount(row["output_tokens"]))
             if event.tokens(includeCacheRead: true) > 0 { usage.append(event) }
         }
     }
@@ -215,8 +215,8 @@ final class LocalLogScanner: @unchecked Sendable {
             if date == nil { usesFileDate = true }
             let event = TokenEventRecord(provider: .claude, sessionId: sid, model: model,
                 timestamp: date ?? modified,
-                inputTokens: int64Value(usage["input_tokens"]), cacheCreationTokens: int64Value(usage["cache_creation_input_tokens"]),
-                cacheReadTokens: int64Value(usage["cache_read_input_tokens"]), outputTokens: int64Value(usage["output_tokens"]))
+                inputTokens: tokenCount(usage["input_tokens"]), cacheCreationTokens: tokenCount(usage["cache_creation_input_tokens"]),
+                cacheReadTokens: tokenCount(usage["cache_read_input_tokens"]), outputTokens: tokenCount(usage["output_tokens"]))
             guard event.tokens(includeCacheRead: true) > 0 else { return }
             if let key = row["requestId"] as? String ?? message["id"] as? String {
                 if let index = requestIndices[key] { events[index] = event; return }
@@ -445,11 +445,11 @@ final class LocalLogScanner: @unchecked Sendable {
             // 解析 token 增量
             if let info = p["info"] as? [String: Any],
                let tot = info["total_token_usage"] as? [String: Any] {
-                let cumIn = LocalLogScanner.int64Value(tot["input_tokens"])
-                let cumCR = LocalLogScanner.int64Value(tot["cached_input_tokens"])
-                let cumCW = LocalLogScanner.int64Value(tot["cache_write_input_tokens"])
-                let cumOut = LocalLogScanner.int64Value(tot["output_tokens"])
-                let cumTotal = LocalLogScanner.int64Value(tot["total_tokens"])
+                let cumIn = LocalLogScanner.tokenCount(tot["input_tokens"])
+                let cumCR = LocalLogScanner.tokenCount(tot["cached_input_tokens"])
+                let cumCW = LocalLogScanner.tokenCount(tot["cache_write_input_tokens"])
+                let cumOut = LocalLogScanner.tokenCount(tot["output_tokens"])
+                let cumTotal = LocalLogScanner.tokenCount(tot["total_tokens"])
 
                 // 略過完全重複的快照
                 if cumTotal == prevCumTotal && cumIn == prevCumIn && cumOut == prevCumOut && cumCR == prevCumCacheRead && cumCW == prevCumCacheWrite {
@@ -591,12 +591,17 @@ final class LocalLogScanner: @unchecked Sendable {
         return results
     }
 
-    private static func int64Value(_ any: Any?) -> Int64 {
-        if let n = any as? NSNumber { return n.int64Value }
-        if let i = any as? Int64 { return i }
-        if let i = any as? Int { return Int64(i) }
-        if let d = any as? Double { return Int64(d) }
-        return 0
+    static func int64Value(_ any: Any?) -> Int64 {
+        // Swift's numeric types also bridge to NSNumber. Check before any narrowing conversion.
+        guard let number = any as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return 0 }
+        if !CFNumberIsFloatType(number) { return Int64(exactly: number) ?? 0 }
+        let value = number.doubleValue
+        guard value.isFinite, value >= Double(Int64.min), value < Double(Int64.max) else { return 0 }
+        return Int64(value)
+    }
+
+    private static func tokenCount(_ any: Any?) -> Int64 {
+        max(0, int64Value(any))
     }
 
     static func trimTitle(_ raw: String) -> String {

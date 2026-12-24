@@ -236,7 +236,7 @@ private struct HarnessSession {
                                     primaryModel: first.model, startedAt: createdAt ?? first.timestamp, lastActivityAt: last.timestamp,
                                     messageCount: responses.count, inputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, outputTokens: 0)
         for event in events {
-            modelTotals[event.model, default: 0] += event.tokens(includeCacheRead: true)
+            modelTotals[event.model, default: 0].addTokens(event.tokens(includeCacheRead: true))
             session.addTokens(from: event)
         }
         session.primaryModel = modelTotals.max { $0.value < $1.value }?.key ?? first.model

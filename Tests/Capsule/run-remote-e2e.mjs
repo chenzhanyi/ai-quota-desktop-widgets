@@ -31,9 +31,10 @@ await new Promise((r) => relay.listen(0, '127.0.0.1', r));
 const { port } = relay.address();
 const relayURL = `http://127.0.0.1:${port}`;
 
-let phoneWS;
+let phoneWS, macProc;
 try {
-  const macProc = spawn(swiftBin, [relayURL], { stdio: ['pipe', 'pipe', 'pipe'] });
+  macProc = spawn(swiftBin, [relayURL], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const macExit = new Promise(resolve => macProc.once('close', resolve));
   macProc.stderr.on('data', (d) => process.stderr.write(d));
 
   const rl = readline.createInterface({ input: macProc.stdout });
@@ -67,8 +68,8 @@ try {
   const phoneKP = generateX25519Keypair();
   const claimRes = await new Promise((resolve, reject) => {
     const req = request(`${relayURL}/v1/pair/claim`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
     }, res => {
       const data = [];
       res.on('data', chunk => data.push(chunk));
@@ -159,11 +160,13 @@ try {
     if (ev.event === 'verified_all') verified = true;
   }
 
-  const exitCode = await new Promise((resolve) => macProc.on('close', resolve));
+  const exitCode = await macExit;
   assert.equal(exitCode, 0, 'Swift Mac Bridge exited cleanly after revoke');
   assert.ok(received.some(m => m.kind === 'submitError' && m.taskId === 'native-1' && m.error === 'fixture mismatch'));
   console.log('Cross-Language Swift(CryptoKit) <-> Node(Relay) <-> Phone E2EE PASSED');
 } finally {
+  // A failed assertion may leave the Mac fixture waiting for the fingerprint on stdin.
+  if (macProc?.exitCode === null && macProc.signalCode === null) macProc.kill();
   phoneWS?.close();
   relay.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });

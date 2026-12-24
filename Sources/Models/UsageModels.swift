@@ -26,6 +26,16 @@ struct QuotaWindow: Codable, Equatable, Identifiable {
     }
 }
 
+// Even valid individual counters can overflow when combining providers or sessions.
+extension Int64 {
+    func addingTokens(_ count: Int64) -> Int64 {
+        let (total, overflow) = addingReportingOverflow(count)
+        return overflow ? (count >= 0 ? .max : .min) : total
+    }
+
+    mutating func addTokens(_ count: Int64) { self = addingTokens(count) }
+}
+
 protocol TokenBuckets {
     var inputTokens: Int64 { get set }
     var cacheCreationTokens: Int64 { get set }
@@ -35,14 +45,14 @@ protocol TokenBuckets {
 
 extension TokenBuckets {
     func tokens(includeCacheRead: Bool) -> Int64 {
-        inputTokens + cacheCreationTokens + outputTokens + (includeCacheRead ? cacheReadTokens : 0)
+        inputTokens.addingTokens(cacheCreationTokens).addingTokens(outputTokens).addingTokens(includeCacheRead ? cacheReadTokens : 0)
     }
 
     mutating func addTokens(from other: some TokenBuckets) {
-        inputTokens += other.inputTokens
-        cacheCreationTokens += other.cacheCreationTokens
-        cacheReadTokens += other.cacheReadTokens
-        outputTokens += other.outputTokens
+        inputTokens.addTokens(other.inputTokens)
+        cacheCreationTokens.addTokens(other.cacheCreationTokens)
+        cacheReadTokens.addTokens(other.cacheReadTokens)
+        outputTokens.addTokens(other.outputTokens)
     }
 }
 
@@ -144,7 +154,7 @@ enum SessionRangeAggregator {
             record.startedAt = min(record.startedAt, event.timestamp)
             record.lastActivityAt = max(record.lastActivityAt, event.timestamp)
             record.messageCount += event.responseCount
-            models[event.model, default: 0] += event.tokens(includeCacheRead: true)
+            models[event.model, default: 0].addTokens(event.tokens(includeCacheRead: true))
         }
 
         mutating func merge(_ other: Totals) {
@@ -152,7 +162,7 @@ enum SessionRangeAggregator {
             record.messageCount += other.record.messageCount
             record.startedAt = min(record.startedAt, other.record.startedAt)
             record.lastActivityAt = max(record.lastActivityAt, other.record.lastActivityAt)
-            for (model, tokens) in other.models { models[model, default: 0] += tokens }
+            for (model, tokens) in other.models { models[model, default: 0].addTokens(tokens) }
         }
 
         func finish() -> SessionRecord {

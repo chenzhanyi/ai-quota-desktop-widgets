@@ -35,11 +35,9 @@ enum SubprocessRunner {
             try check(posix_spawn_file_actions_addopen(&fileActions, STDERR_FILENO, "/dev/null", O_WRONLY, 0))
         }
         if let cwd {
-            if #available(macOS 26, *) {
-                try check(posix_spawn_file_actions_addchdir(&fileActions, cwd))
-            } else {
-                try check(posix_spawn_file_actions_addchdir_np(&fileActions, cwd))
-            }
+            // The non-suffixed name is absent from SDKs before macOS 26.
+            // Use the variant available on every SDK supporting our macOS 14 target.
+            try check(posix_spawn_file_actions_addchdir_np(&fileActions, cwd))
         }
         let argv = ([path] + args).map { strdup($0) } + [nil]
         let envp = env.map { strdup("\($0.key)=\($0.value)") } + [nil]

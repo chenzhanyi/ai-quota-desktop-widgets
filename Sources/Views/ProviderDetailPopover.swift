@@ -691,7 +691,7 @@ struct ProviderDetailPopover: View {
                             id: existingId,
                             name: editName.trimmingCharacters(in: .whitespaces),
                             url: editURL.trimmingCharacters(in: .whitespacesAndNewlines),
-                            totalLimitGB: (limit ?? 0) > 0 ? limit : nil
+                            totalLimitGB: AppSettings.sanitizeOptionalPositive(limit)
                         )
                         state.upsertTrafficLink(cfg, select: true)
                         showTrafficEditor = false

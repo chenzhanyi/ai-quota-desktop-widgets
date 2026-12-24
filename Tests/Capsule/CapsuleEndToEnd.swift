@@ -274,7 +274,14 @@ private final class Child {
         let emptyStop = try hook("codex", stop.merging(["turn_id":"empty","last_assistant_message":" "]) { $1 })
         check(childStop.waitExit(5) == 0 && emptyStop.waitExit(5) == 0 && shown.count == before,
               "僅使用 Hook 時，Codex 子回合與無回覆的 Stop 不提示完成")
+        // The first scan records a baseline without replaying existing conversations.
+        // Wait for its delivery before creating a rollout meant to be a new event.
+        var baselineReady = false
+        service.historyAvailable = { baselineReady = true; return true }
         service.configure(enabled:true,unlocked:true,signals:false)
+        spin(5) { baselineReady }
+        check(baselineReady, "建立監聽基準後才寫入新會話")
+        service.historyAvailable = { true }
         let thread = UUID().uuidString.lowercased()
         let early = try hook("codex", stop.merging(["session_id":thread,"turn_id":"final"]) { $1 })
         check(early.waitExit(5) == 0 && shown.count == before,"監聽中 Codex Stop 正常結束，不提前提醒")

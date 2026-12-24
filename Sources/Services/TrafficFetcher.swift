@@ -1,5 +1,13 @@
 import Foundation
 
+// A redirect must never forward a form containing a card token to another endpoint.
+private final class TrafficPostDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 final class TrafficFetcher: Sendable {
     private let session: URLSession
 
@@ -47,9 +55,15 @@ final class TrafficFetcher: Sendable {
             return snap
         }
 
-        let scheme = url.scheme ?? "https"
-        let host = url.host ?? "flow-consumer-center.billionconnect.com"
-        guard let apiURL = URL(string: "\(scheme)://\(host)/api/buyer/usage/new/trip") else {
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil else {
+            snap.errorMessage = L("請使用 BillionConnect 的 HTTPS 查詢連結。", "请使用 BillionConnect 的 HTTPS 查询链接。", "Use an HTTPS BillionConnect usage link.")
+            return snap
+        }
+        var endpoint = URLComponents()
+        endpoint.scheme = "https"
+        endpoint.host = url.host
+        endpoint.path = "/api/buyer/usage/new/trip"
+        guard let apiURL = endpoint.url else {
             snap.errorMessage = L("無法建構查詢介面位址", "无法构建查询接口地址", "Could not construct query API URL")
             return snap
         }
@@ -75,7 +89,7 @@ final class TrafficFetcher: Sendable {
         req.httpBody = body
 
         do {
-            let (data, resp) = try await session.data(for: req)
+            let (data, resp) = try await session.data(for: req, delegate: TrafficPostDelegate())
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 snap.errorMessage = L("查詢介面回應異常", "查询接口响应异常", "Query API returned an error")
                 return snap

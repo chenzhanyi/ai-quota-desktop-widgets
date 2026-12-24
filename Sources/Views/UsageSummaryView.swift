@@ -181,7 +181,7 @@ struct UsageSummaryView: View {
     private func usageTabBody(report: UsageReport) -> some View {
         let range = effectiveRangeDates
         let provTotals = report.providerTotals(includeCacheRead: includeCache)
-        let grandTotal = provTotals.reduce(Int64(0)) { $0 + $1.1 }
+        let grandTotal = provTotals.reduce(Int64(0)) { $0.addingTokens($1.1) }
         let models = report.models(includeCacheRead: includeCache)
         let divisor = selectedHeatmapDay != nil ? 1 : max(1, timeRange.dayCount)
         let dailyAvg = grandTotal / Int64(divisor)
@@ -431,7 +431,7 @@ struct UsageSummaryView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         HUDPlanBadge(text: m.provider.shortName, color: m.provider.brandColor)
                             .frame(width: 84, alignment: .leading)
-                        Text(Formatters.tokens(m.inputTokens + m.cacheCreationTokens))
+                        Text(Formatters.tokens(m.inputTokens.addingTokens(m.cacheCreationTokens)))
                             .frame(width: 74, alignment: .trailing)
                         Text(Formatters.tokens(m.cacheReadTokens))
                             .foregroundColor(HUDTheme.textMuted)
@@ -829,7 +829,7 @@ private struct StackedUsageChartCard: View {
 
     private var maxTotal: Double {
         let m = series.map { item in
-            ProviderKind.aiProviders.reduce(Int64(0)) { $0 + (item.byProvider[$1] ?? 0) }
+            ProviderKind.aiProviders.reduce(Int64(0)) { $0.addingTokens(item.byProvider[$1] ?? 0) }
         }.max() ?? 0
         return max(Double(m), 1.0)
     }
@@ -855,7 +855,7 @@ private struct StackedUsageChartCard: View {
 
             HStack(alignment: .bottom, spacing: series.count > 35 ? 2 : 4) {
                 ForEach(Array(series.enumerated()), id: \.offset) { _, item in
-                    let total = ProviderKind.aiProviders.reduce(Int64(0)) { $0 + (item.byProvider[$1] ?? 0) }
+                    let total = ProviderKind.aiProviders.reduce(Int64(0)) { $0.addingTokens(item.byProvider[$1] ?? 0) }
                     VStack(spacing: 1) {
                         Spacer(minLength: 0)
                         if total == 0 {

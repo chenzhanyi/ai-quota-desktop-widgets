@@ -246,6 +246,8 @@ enum AuditRepairTests {
             let result = await fetch(host)
             precondition(result.updatedAt == nil && result.errorMessage != nil)
         }
+        let insecure = await fetcher.fetch(config: .init(name: "", url: "http://zero.billionconnect.com/usage?token=fixture"))
+        precondition(insecure.updatedAt == nil && insecure.errorMessage?.contains("HTTPS") == true)
         let zero = await fetch("zero.billionconnect.com")
         precondition(zero.updatedAt != nil && zero.totalUsedGB == 0)
     }
@@ -584,6 +586,15 @@ enum AuditRepairTests {
     }
 
     @MainActor private static func refreshes(in tmp: URL) async throws {
+        let offline = AppUpdater(usesReleaseUpdates: false) { _ in nil }
+        await offline.performUpdate(repoURL: AppUpdater.defaultRepoURL)
+        guard case .failed = offline.phase, !offline.progressLog.isEmpty else { preconditionFailure("Unverified remote update") }
+        let unavailable = DeepSeekService(ephemeral: true, readKey: { _, _ in throw QuotaKeychain.ReadError.needsPermission })
+        let absent = DeepSeekService(ephemeral: true, readKey: { _, _ in throw QuotaKeychain.ReadError.missing })
+        let absentKey = try absent.keyBeforeSaving(UUID())
+        precondition(absentKey == nil)
+        do { _ = try unavailable.keyBeforeSaving(UUID()); preconditionFailure("A read error must block replacement") }
+        catch QuotaKeychain.ReadError.needsPermission {}
         var lookup: CheckedContinuation<RemoteCommitInfo?, Never>?
         let updater = AppUpdater { _ in await withCheckedContinuation { lookup = $0 } }
         let update = Task { await updater.performUpdate(repoURL: "https://github.com/example/old", expectedSHA: "old") }

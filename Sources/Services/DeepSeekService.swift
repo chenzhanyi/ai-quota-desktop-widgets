@@ -82,6 +82,16 @@ final class DeepSeekService: Sendable {
         return String(data: data, encoding: .utf8)
     }
 
+    /// A missing item can be replaced. A temporarily unreadable one cannot be compared.
+    func keyBeforeSaving(_ id: UUID) throws -> String? {
+        do {
+            guard let key = try readKey(id, false) else { throw QuotaKeychain.ReadError.failure(errSecDecode) }
+            return key
+        } catch QuotaKeychain.ReadError.missing {
+            return nil
+        }
+    }
+
     static func deleteAPIKey(for accountId: UUID) -> OSStatus {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

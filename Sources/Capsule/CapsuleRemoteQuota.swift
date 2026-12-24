@@ -242,7 +242,7 @@ struct CapsuleRemoteQuota {
         let readable = sources.filter { !$0.rows.isEmpty }.map(\.id)
         let totals = usage.week.providerTotals(includeCacheRead: settings.includeCacheReads)
             .filter { readable.contains($0.0.rawValue) && $0.1 > 0 }
-        let sum = totals.reduce(Int64(0)) { $0 + $1.1 }
+        let sum = totals.reduce(Int64(0)) { $0.addingTokens($1.1) }
         guard sum > 0 else { return card }
         card.status = ""
         card.updatedAt = time(usage.createdAt)

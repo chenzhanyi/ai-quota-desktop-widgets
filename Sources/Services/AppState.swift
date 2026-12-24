@@ -1014,7 +1014,14 @@ final class AppState: ObservableObject {
         var masked = existingAccount?.maskedKey ?? "sk-••••"
         var keyActuallyChanged = false
         if let raw = rawAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            let previousKey = existingAccount != nil ? (try? DeepSeekService.readAPIKey(for: id)) : nil
+            let previousKey: String?
+            do {
+                previousKey = existingAccount != nil ? try deepSeekService.keyBeforeSaving(id) : nil
+            } catch {
+                return .failure(NSError(domain: "AIQuota.Keychain", code: Int(errSecInteractionNotAllowed), userInfo: [
+                    NSLocalizedDescriptionKey: L("無法核對原金鑰，已保留原設定與餘額基準。請先授權讀取鑰匙圈再重試。", "无法核对原密钥，已保留原设置与余额基准。请先授权读取钥匙串再重试。", "Could not verify the existing key. Settings and balance history are unchanged. Grant Keychain access and retry.")
+                ]))
+            }
             let status = DeepSeekService.saveAPIKeyWithStatus(raw, for: id)
             guard status == errSecSuccess else {
                 let err = NSError(

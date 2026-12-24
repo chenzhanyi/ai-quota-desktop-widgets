@@ -1861,7 +1861,7 @@ struct WidgetCardView: View {
         let inc = state.settings.includeCacheReads
         let cutoff = SummaryTimeRange.days7.cutoff(at: state.usage.createdAt, calendar: state.usage.calendar)
         let provTotals = state.usage.week.providerTotals(includeCacheRead: inc)
-        let grandTotal = provTotals.reduce(Int64(0)) { $0 + $1.1 }
+        let grandTotal = provTotals.reduce(Int64(0)) { $0.addingTokens($1.1) }
         let stacked = state.usage.stackedSeries(state.usage.week, since: cutoff, until: state.usage.createdAt, includeCacheRead: inc)
         let topModels = state.usage.week.models(includeCacheRead: inc)
         let sessCount = state.usage.week.sessionCount(for: nil)

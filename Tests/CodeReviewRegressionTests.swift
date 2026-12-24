@@ -311,6 +311,17 @@ enum CodeReviewRegressionTests {
         )
         precondition(!bigOut.timedOut && bigOut.status == 0 && bigOut.stdout.count > 0 && bigOut.stderr.count > 0)
 
+        for bad in [Double.nan, .infinity, -.infinity, 1e30, -1e30, Double(Int64.max)] {
+            precondition(LocalLogScanner.int64Value(bad) == 0)
+        }
+        precondition(LocalLogScanner.int64Value(Int64.max) == Int64.max)
+        precondition(LocalLogScanner.int64Value(UInt64.max) == 0)
+        precondition(Int64.max.addingTokens(1) == Int64.max)
+        precondition(LocalLogScanner.int64Value(33.99) == 33)
+        precondition(LocalLogScanner.int64Value(true) == 0)
+        precondition(Formatters.tokens(Int64.min).hasPrefix("-"))
+        _ = HUDMultiSegmentedBar(segments: [(.red, .infinity), (.green, 1), (.black, .nan)]).body
+        _ = HUDMultiSegmentedBar(segments: [(.red, .greatestFiniteMagnitude), (.blue, .greatestFiniteMagnitude)]).body
         let cut = SubprocessRunner.run(executable: "/usr/bin/printf", args: ["ok中"], maxBytes: 4)
         precondition(cut.stdout == "ok�")
         precondition(QuotaFetcher.parseAntigravityQuotaOutput(#"{"group":"Gemini","window":"weekly","remaining_percent":true}"#).isEmpty)

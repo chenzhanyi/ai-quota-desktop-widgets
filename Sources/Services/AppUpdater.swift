@@ -215,22 +215,26 @@ final class AppUpdater: ObservableObject {
             guard sequence == checkRequestSeq, lastCheckedRepoURL == cleanRepo else { return }
             lastCheckedAt = Date()
 
-            if var remote = remoteInfo, !remote.sha.isEmpty {
-                remote.repoURL = cleanRepo
-                let local = currentCommitSHA
-                if !local.isEmpty && local.lowercased() == remote.sha.lowercased() {
-                    phase = .upToDate(currentSHA: local)
-                    return
-                }
-                if let expectedSHA, !expectedSHA.isEmpty, remote.sha.lowercased() != expectedSHA.lowercased() {
-                    phase = .updateAvailable(currentSHA: local, remote: remote)
-                    appendLog(L(
-                        "遠端分支已前進至 Commit \(remote.shortSHA)（原確認為 \(String(expectedSHA.prefix(7)))），請再次點擊確認更新。",
-                        "远端分支已前进至 Commit \(remote.shortSHA)（原确认为 \(String(expectedSHA.prefix(7)))），请再次点击确认更新。",
-                        "Remote main advanced to \(remote.shortSHA) (previously \(String(expectedSHA.prefix(7)))). Click again to confirm."
-                    ))
-                    return
-                }
+            guard var remote = remoteInfo, !remote.sha.isEmpty else {
+                let message = L("無法確認遠端版本，已停止更新。請檢查網路或倉庫網址。", "无法确认远程版本，已停止更新。请检查网络或仓库地址。", "Could not verify the remote version. Check the network or repository URL.")
+                phase = .failed(message)
+                appendLog(message)
+                return
+            }
+            remote.repoURL = cleanRepo
+            let local = currentCommitSHA
+            if !local.isEmpty && local.lowercased() == remote.sha.lowercased() {
+                phase = .upToDate(currentSHA: local)
+                return
+            }
+            if let expectedSHA, !expectedSHA.isEmpty, remote.sha.lowercased() != expectedSHA.lowercased() {
+                phase = .updateAvailable(currentSHA: local, remote: remote)
+                appendLog(L(
+                    "遠端分支已前進至 Commit \(remote.shortSHA)（原確認為 \(String(expectedSHA.prefix(7)))），請再次點擊確認更新。",
+                    "远端分支已前进至 Commit \(remote.shortSHA)（原确认为 \(String(expectedSHA.prefix(7)))），请再次点击确认更新。",
+                    "Remote main advanced to \(remote.shortSHA) (previously \(String(expectedSHA.prefix(7)))). Click again to confirm."
+                ))
+                return
             }
         }
 

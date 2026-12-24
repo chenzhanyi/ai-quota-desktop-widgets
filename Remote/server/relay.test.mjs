@@ -116,6 +116,10 @@ async function run() {
       { kind: 'show', task: { id: 't1', provider: 'claude', kind: 'ask', questions: [{ id: 'q1', question: 'Deploy?' }] } },
       Math.floor(Date.now() / 1000) + 300
     );
+    // Invalid metadata must never reach the phone or enter the offline queue.
+    for (const fields of [{ seq: -1 }, { seq: 0 }, { seq: 2 ** 31 }, { id: 'x'.repeat(129) }]) {
+      macWS.send(JSON.stringify({ ...askEnv, ...fields }));
+    }
     macWS.send(JSON.stringify(askEnv));
 
     // 6. Phone connects -> receives buffered encrypted ask envelope & decrypts cleanly
@@ -124,6 +128,7 @@ async function run() {
     await waitWSOpen(phoneWS);
     const receivedEnv = await receivedEnvPromise;
     assert.equal(receivedEnv.from, 'mac');
+    assert.equal(receivedEnv.id, askEnv.id);
     const decryptedAsk = decryptEnvelope(phoneKey, created.pair_id, receivedEnv);
     assert.equal(decryptedAsk.task.id, 't1');
     assert.equal(decryptedAsk.task.questions[0].question, 'Deploy?');

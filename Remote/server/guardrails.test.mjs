@@ -72,3 +72,39 @@ test('fragment ordering, ping interleave, and large web base64 inputs', () => {
   const large = Buffer.alloc(300000, 255);
   assert.equal(encode(large), large.toString('base64url'));
 });
+
+test('browser credentials require an active login even when GET omits Origin', async t => {
+  const server = createRelayServer({ adminKey: 'fixture-only' });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const port = server.address().port;
+  const base = 'http://127.0.0.1:' + port;
+  const setup = { 'content-type': 'application/json', 'x-relay-secret': 'fixture-only' };
+  const password = JSON.stringify({ password: 'sample-password' });
+  assert.equal((await fetch(base + '/v1/web/password', { method: 'POST', headers: setup, body: password })).status, 200);
+  const login = await fetch(base + '/v1/web/login', { method: 'POST', headers: setup, body: password });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const created = await new Promise((resolve, reject) => {
+    request(base + '/v1/pair/create', { method: 'POST', headers: setup }, res => {
+      const parts = [];
+      res.on('data', d => parts.push(d));
+      res.on('end', () => resolve(JSON.parse(Buffer.concat(parts))));
+    }).on('error', reject).end(JSON.stringify({ mac_pub: Buffer.alloc(32, 1).toString('base64url') }));
+  });
+  assert.ok(created.mac_token);
+  const status = headers => new Promise((resolve, reject) => {
+    request(base + '/v1/pair/status', { headers: {
+      Host: 'relay.example', Authorization: 'Bearer ' + created.mac_token, 'sec-fetch-mode': 'cors', ...headers,
+    } }, res => {
+      res.resume();
+      resolve(res.statusCode);
+    }).on('error', reject).end();
+  });
+  assert.equal(await status({}), 401);
+  assert.equal(await status({ cookie }), 200);
+  assert.equal(await status({ cookie, Origin: 'http://relay.example' }), 401);
+  assert.equal(await status({ cookie, Origin: 'https://relay.example' }), 200);
+  assert.equal(await status({ cookie, Origin: 'https://elsewhere.example' }), 401);
+  assert.equal(await status({ cookie, Host: '127.0.0.1:' + port, Origin: base }), 200);
+});

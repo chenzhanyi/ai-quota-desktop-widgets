@@ -170,7 +170,7 @@ struct HUDDonutRingChart: View {
     var lineWidth: CGFloat = 10
 
     private var slices: [(color: Color, start: Double, end: Double)] {
-        let nonZero = segments.filter { $0.value > 0 }
+        let nonZero = segments.filter { $0.value.isFinite && $0.value > 0 }
         let total = nonZero.reduce(0.0) { $0 + $1.value }
         guard total > 0 else { return [] }
         let gapFraction = nonZero.count > 1 ? 0.012 : 0.0
@@ -315,7 +315,7 @@ struct HUDMultiSegmentedBar: View {
     private var cellColors: [Color] {
         let nonZero = segments.filter { $0.value > 0 }
         let sum = nonZero.reduce(0.0) { $0 + $1.value }
-        guard sum > 0 else {
+        guard sum.isFinite, sum > 0 else {
             return Array(repeating: HUDTheme.trackBackground, count: totalCells)
         }
         var counts = nonZero.map { max(1, Int(round(($0.value / sum) * Double(totalCells)))) }
@@ -526,7 +526,7 @@ struct HUDStackedMiniBarChart: View {
 
     private var maxTotal: Double {
         let m = series.map { item in
-            ProviderKind.aiProviders.reduce(Int64(0)) { $0 + (item.byProvider[$1] ?? 0) }
+            ProviderKind.aiProviders.reduce(Int64(0)) { $0.addingTokens(item.byProvider[$1] ?? 0) }
         }.max() ?? 0
         return max(Double(m), 1.0)
     }
@@ -536,7 +536,7 @@ struct HUDStackedMiniBarChart: View {
         VStack(spacing: 3) {
             HStack(alignment: .bottom, spacing: 4) {
                 ForEach(Array(series.enumerated()), id: \.offset) { _, item in
-                    let total = ProviderKind.aiProviders.reduce(Int64(0)) { $0 + (item.byProvider[$1] ?? 0) }
+                    let total = ProviderKind.aiProviders.reduce(Int64(0)) { $0.addingTokens(item.byProvider[$1] ?? 0) }
                     VStack(spacing: 1) {
                         Spacer(minLength: 0)
                         if total == 0 {
