@@ -13,7 +13,17 @@ fi
 
 echo "==> Checking Node.js 20+..."
 if ! command -v node >/dev/null 2>&1 || [[ "$(node -v | sed 's/v//' | cut -d. -f1)" -lt 20 ]]; then
-  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+  apt-get update
+  apt-get install -y ca-certificates curl gnupg openssl
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  curl -fsS --proto '=https' https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o "$tmp/node.asc"
+  # Pin the reviewed key. Recheck the upstream key before changing this checksum.
+  echo "b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d  $tmp/node.asc" | sha256sum -c -
+  gpg --batch --dearmor -o "$tmp/node.gpg" "$tmp/node.asc"
+  install -D -m 0644 "$tmp/node.gpg" /usr/share/keyrings/nodesource.gpg
+  echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+  apt-get update
   apt-get install -y nodejs
 fi
 
@@ -34,7 +44,8 @@ mkdir -p "$APP_DIR/web" "$APP_DIR/data"
 SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 cp "$SRC_DIR/relay.mjs" "$SRC_DIR/crypto-e2ee.mjs" "$SRC_DIR/web-auth.mjs" "$APP_DIR/"
 cp "$SRC_DIR/web/index.html" "$SRC_DIR/web/login.html" "$APP_DIR/web/"
-chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR"
+chown -R root:root "$APP_DIR"
+chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR/data"
 chmod 700 "$APP_DIR/data"
 
 echo "==> Creating systemd unit aiquota-relay.service..."

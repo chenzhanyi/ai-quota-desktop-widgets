@@ -47,6 +47,7 @@ export function deriveSharedKey(myPrivateRaw, peerPublicRaw, pairId) {
 
 export function encryptEnvelope(symmetricKey, pairId, senderRole, seq, payloadObj, expires = null) {
   const nonce = crypto.randomBytes(12);
+  if (!Number.isInteger(seq) || seq <= 0 || seq > 0x7fffffff) throw new Error('Invalid sequence');
   const aad = Buffer.from(`${pairId}|${senderRole}|${seq}`, 'utf8');
   const plaintext = Buffer.from(JSON.stringify(payloadObj), 'utf8');
   const cipher = crypto.createCipheriv('aes-256-gcm', symmetricKey, nonce);
@@ -71,7 +72,7 @@ export function decryptEnvelope(symmetricKey, pairId, envelope) {
   }
   const senderRole = envelope.from;
   const seq = envelope.seq;
-  if ((senderRole !== 'mac' && senderRole !== 'phone') || !Number.isInteger(seq) || seq < 0) {
+  if ((senderRole !== 'mac' && senderRole !== 'phone') || !Number.isInteger(seq) || seq <= 0 || seq > 0x7fffffff) {
     throw new Error('Invalid envelope metadata');
   }
   const nonce = b64uDecode(envelope.nonce);

@@ -9,6 +9,7 @@
  * - Optional short-lived offline buffer only holds encrypted envelopes up to their `expires` TTL (max 1800s).
  */
 
+import { isUtf8 } from 'node:buffer';
 import crypto from 'node:crypto';
 import { webAuth, clientAddress, rateLimit, validAdmin } from './web-auth.mjs';
 import fs from 'node:fs';
@@ -60,19 +61,20 @@ function sanitizeLabel(str, max = 64) {
 /**
  * Minimal RFC 6455 WebSocket wrapper over raw net.Socket (zero external dependencies).
  */
-class MinimalWebSocket {
+export class MinimalWebSocket {
   constructor(socket) {
     this.socket = socket;
     this.closed = false;
     this.buffer = Buffer.alloc(0);
     this.fragments = [];
+    this.fragmentSize = 0;
     this.fragmentOpcode = 0;
     this.onMessage = () => {};
     this.onClose = () => {};
     this.lastPong = Date.now();
 
     socket.on('data', (chunk) => this._onData(chunk));
-    socket.on('error', () => this.close(1006));
+    socket.on('error', () => socket.destroy());
     socket.on('close', () => {
       if (!this.closed) {
         this.closed = true;
@@ -89,7 +91,7 @@ class MinimalWebSocket {
     }
     this.buffer = Buffer.concat([this.buffer, chunk]);
 
-    while (this.buffer.length >= 2) {
+    while (!this.closed && this.buffer.length >= 2) {
       const b0 = this.buffer[0];
       const b1 = this.buffer[1];
       const fin = (b0 & 0x80) !== 0;
@@ -98,6 +100,8 @@ class MinimalWebSocket {
       let payloadLen = b1 & 0x7f;
       let offset = 2;
 
+      if ((b0 & 0x70) || (opcode >= 8 && (!fin || payloadLen > 125)) ||
+          ![0, 1, 2, 8, 9, 10].includes(opcode)) return this.close(1002);
       if (!masked) {
         // RFC 6455 section 5.1: client-to-server frames MUST be masked
         this.close(1002);
@@ -107,6 +111,7 @@ class MinimalWebSocket {
       if (payloadLen === 126) {
         if (this.buffer.length < 4) return;
         payloadLen = this.buffer.readUInt16BE(2);
+        if (payloadLen < 126) return this.close(1002);
         offset = 4;
       } else if (payloadLen === 127) {
         if (this.buffer.length < 10) return;
@@ -116,6 +121,7 @@ class MinimalWebSocket {
           this.close(1009);
           return;
         }
+        if (lo < 65536) return this.close(1002);
         payloadLen = lo;
         offset = 10;
       }
@@ -136,7 +142,13 @@ class MinimalWebSocket {
       this.buffer = this.buffer.subarray(frameSize);
 
       if (opcode === 0x8) {
-        // Close
+        if (payload.length === 1) return this.close(1002);
+        if (payload.length >= 2) {
+          const code = payload.readUInt16BE(0);
+          if (code < 1000 || code >= 5000 || [1004,1005,1006].includes(code) ||
+              (code >= 1015 && code < 3000)) return this.close(1002);
+          if (!isUtf8(payload.subarray(2))) return this.close(1007);
+        }
         this.close(1000);
         return;
       } else if (opcode === 0x9) {
@@ -145,28 +157,20 @@ class MinimalWebSocket {
       } else if (opcode === 0xA) {
         // Pong
         this.lastPong = Date.now();
-      } else if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
-        if (opcode !== 0x0) {
-          this.fragmentOpcode = opcode;
-          this.fragments = [payload];
-        } else {
-          this.fragments.push(payload);
-        }
-        const total = this.fragments.reduce((acc, b) => acc + b.length, 0);
-        if (total > MAX_WS_PAYLOAD) {
-          this.close(1009);
-          return;
-        }
-        if (fin) {
-          const full = Buffer.concat(this.fragments);
-          this.fragments = [];
-          if (this.fragmentOpcode === 0x1) {
-            this.onMessage(full.toString('utf8'));
-          }
-        }
       } else {
-        this.close(1003);
-        return;
+        if ((opcode === 0) !== Boolean(this.fragmentOpcode)) return this.close(1002);
+        if (opcode === 2) return this.close(1003);
+        this.fragmentOpcode = 1;
+        this.fragmentSize += payload.length;
+        if (this.fragmentSize > MAX_WS_PAYLOAD) return this.close(1009);
+        if (payload.length) this.fragments.push(payload);
+        if (fin) {
+          const full = Buffer.concat(this.fragments, this.fragmentSize);
+          this.fragments = [];
+          this.fragmentSize = this.fragmentOpcode = 0;
+          if (!isUtf8(full)) return this.close(1007);
+          this.onMessage(full.toString('utf8'));
+        }
       }
     }
   }
@@ -194,7 +198,7 @@ class MinimalWebSocket {
     try {
       this.socket.write(Buffer.concat([header, payloadBuf]));
     } catch {
-      this.close(1006);
+      this.socket.destroy();
     }
   }
 
@@ -215,9 +219,11 @@ class MinimalWebSocket {
       if (!this.socket.destroyed) {
         this.socket.write(Buffer.concat([Buffer.from([0x88, 0x02]), buf]));
         this.socket.end();
+        const timer = setTimeout(() => this.socket.destroy(), 1500).unref();
+        this.socket.once('close', () => clearTimeout(timer));
       }
     } catch {
-      // ignore
+      this.socket.destroy();
     }
     this.onClose();
   }
@@ -381,6 +387,13 @@ export function createRelayServer(options = {}) {
     catch { return null; }
   }
 
+  function sameOrigin(req) {
+    const { origin, host } = req.headers;
+    if (!host || !origin) return false;
+    return origin === 'https://' + host ||
+      (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host) && origin === 'http://' + host);
+  }
+
   const server = http.createServer(async (req, res) => {
     const pathname = requestPath(req);
     if (!pathname) return sendJSON(res, 400, { error: 'invalid_url' });
@@ -414,7 +427,8 @@ export function createRelayServer(options = {}) {
     }
 
     // Browser requests need both the website login and the regular pairing protocol.
-    if (pathname.startsWith('/v1/pair/') && req.headers['sec-fetch-mode'] && req.headers.origin && !web.session(req)) {
+    if (pathname.startsWith('/v1/pair/') && (req.headers['sec-fetch-mode'] || req.headers.origin) &&
+        (!web.session(req) || (req.headers.origin && !sameOrigin(req)) || req.headers['sec-fetch-site'] === 'cross-site')) {
       return sendJSON(res, 401, { error: 'web_login_required' });
     }
 
@@ -560,7 +574,7 @@ export function createRelayServer(options = {}) {
   });
 
   // WebSocket Upgrade for /v1/ws
-  server.on('upgrade', (req, socket) => {
+  server.on('upgrade', (req, socket, head) => {
     const pathname = requestPath(req);
     if (!pathname) return socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
     if (pathname !== '/v1/ws') {
@@ -571,11 +585,10 @@ export function createRelayServer(options = {}) {
     // Browsers cannot set Authorization in the WebSocket API. Never put a token in a URL.
     const protocols = (req.headers['sec-websocket-protocol'] || '').split(/,\s*/);
     const browser = protocols[0] === 'aiquota-v1';
-    const sameHost = ['https://', 'http://'].some(prefix => req.headers.origin === prefix + req.headers.host);
-    const login = browser && sameHost && web.session(req);
+    const login = browser && sameOrigin(req) && web.session(req);
     const browserToken = browser && protocols[1]?.startsWith('bearer.') ? protocols[1].slice(7) : '';
     const auth = authenticateHeader(req, browserToken);
-    if (!auth || (browser && (!browserToken || !login || auth.role !== 'phone'))) {
+    if (!auth || (!browser && req.headers.origin) || (browser && (!browserToken || !login || auth.role !== 'phone'))) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
       socket.destroy();
       return;
@@ -622,7 +635,9 @@ export function createRelayServer(options = {}) {
       if (msg.type !== 'envelope') return;
 
       // Enforce sender role and minimal envelope schema; never inspect ciphertext
-      if (typeof msg.nonce !== 'string' || typeof msg.ct !== 'string' || !Number.isInteger(msg.seq)) {
+      if (typeof msg.nonce !== 'string' || typeof msg.ct !== 'string' || !Number.isSafeInteger(msg.seq) ||
+          msg.seq <= 0 || msg.seq > 0x7fffffff ||
+          (msg.id !== undefined && (typeof msg.id !== 'string' || msg.id.length > 128))) {
         return;
       }
       const forward = {
@@ -671,6 +686,7 @@ export function createRelayServer(options = {}) {
       const next = pendingQ.shift();
       ws.sendJSON(next.env);
     }
+    if (head?.length) ws._onData(head);
   });
 
   // Periodic heartbeat & expired pairing code cleanup

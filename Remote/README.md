@@ -65,6 +65,11 @@
 if [ ! -e .env ]; then
   (umask 077 && printf 'AIQUOTA_RELAY_SECRET=%s\n' "$(openssl rand -hex 32)" > .env)
 fi
+# Linux 主機上，容器以 node（UID/GID 1000）執行。升級時先備份原有 data。
+sudo install -d -m 700 -o 1000 -g 1000 ./data
+for file in ./data/relay-state.json ./data/web-auth.json; do
+  if sudo test -f "$file"; then sudo chown 1000:1000 "$file"; fi
+done
 docker compose up -d --build
 curl -fsS https://relay.example.com/healthz
 ```
@@ -79,7 +84,7 @@ curl -fsS https://relay.example.com/healthz
 
 先備份 `data/`、環境檔和反向代理設定。配對保存在 `data/relay-state.json`，網頁密碼的鹽值和雜湊保存在 `data/web-auth.json`。請勿把這些檔案、密鑰或配對連結放入公開倉庫。
 
-- **Docker Compose** 在原有部署目錄更新程式、Dockerfile、Compose 設定及 `web/`，保留 `data/`、`.env` 和自己的 `Caddyfile`。若舊版未設密鑰，先在環境檔補上長隨機值，再執行 `docker compose up -d --build`。直接換目錄會改變掛載的資料路徑。
+- **Docker Compose** 先按上面的步驟確認 data 目錄與現有 JSON 檔的擁有者，在原有部署目錄更新程式、Dockerfile、Compose 設定及 `web/`，保留 `data/`、`.env` 和自己的 `Caddyfile`。若舊版未設密鑰，先在環境檔補上長隨機值，再執行 `docker compose up -d --build`。直接換目錄會改變掛載的資料路徑。
 - **systemd** 若原本使用內附安裝程式，保留 `/etc/aiquota-relay.env` 和 `/opt/aiquota-relay/data/`，從新解壓的目錄重新執行安裝程式。它會重寫服務單元，若有自訂連接埠或啟動參數，請先核對。
 - 確認 `/healthz` 回傳的 `version` 是 `1.8.4`，更新 Mac 和手機端，再重新載入網頁。新版已移除在網址傳遞裝置權杖的連線方式。服務重啟會短暫斷線，瀏覽器需重新登入。原配對仍有效時無須產生新碼。
 

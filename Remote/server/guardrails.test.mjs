@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { once, EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { clientAddress, rateLimit } from './web-auth.mjs';
-import { createRelayServer } from './relay.mjs';
+import { createRelayServer, MinimalWebSocket } from './relay.mjs';
 
 test('rate limits use trusted proxies only, evict oldest and isolate endpoints', () => {
   const address = clientAddress('172.29.224.2,192.0.2.0/24');
@@ -45,8 +45,30 @@ test('HTTP and upgrade validation, admin key, expiry and claim limits', async t 
   assert.equal(await status('//[', {}, ''), 400);
   assert.equal(await status('//[', { Connection: 'upgrade', Upgrade: 'websocket' }, ''), 400);
   assert.equal(await status('/v1/pair/create'), 403);
+  assert.equal(await status('/v1/pair/create', { 'sec-fetch-mode': 'cors', 'x-relay-secret': 'test' }), 401);
   assert.equal(await status('/v1/pair/create', { 'x-relay-secret': 'test' }, 'null'), 400);
   for (let i = 0; i < 10; i++) assert.equal(await status('/v1/pair/claim'), 400);
   assert.equal(await status('/v1/pair/claim'), 429);
   assert.equal(await status('/healthz', {}, ''), 200);
+});
+
+test('fragment ordering, ping interleave, and large web base64 inputs', () => {
+  function simulate(...frames) {
+    const socket = new EventEmitter();
+    const output = [];
+    socket.write = frame => output.push(frame.readUInt16BE(2) || 'pong');
+    socket.end = () => {};
+    const ws = new MinimalWebSocket(socket);
+    ws.onMessage = text => output.push(text);
+    for (const op of frames) socket.emit('data', Buffer.from([op, 130, 0, 0, 0, 0, 0, 0]));
+    socket.emit('close');
+    return output;
+  }
+  assert.deepEqual(simulate(0x01, 0x81), [1002]);
+  assert.deepEqual(simulate(0x80), [1002]);
+  assert.deepEqual(simulate(0x01, 0x89, 0x80, 0x80), ['pong', '\0\0\0\0', 1002]);
+  const source = readFileSync(new URL('./web/index.html', import.meta.url), 'utf8');
+  const encode = Function(source.slice(source.indexOf('function b64uEnc'), source.indexOf('const b64uDec')) + 'return b64uEnc')();
+  const large = Buffer.alloc(300000, 255);
+  assert.equal(encode(large), large.toString('base64url'));
 });

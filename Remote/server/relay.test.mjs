@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { request } from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,17 @@ import {
   encryptEnvelope,
   decryptEnvelope,
 } from './crypto-e2ee.mjs';
+
+// Native clients send Authorization without browser Fetch Metadata headers.
+function nativeRequest(url, { method, headers, body } = {}) {
+  return new Promise((resolve, reject) => {
+    request(url, { method, headers }, res => {
+      const parts = [];
+      res.on('data', part => parts.push(part));
+      res.on('end', () => resolve({ status: res.statusCode, json: () => JSON.parse(Buffer.concat(parts)) }));
+    }).on('error', reject).end(body);
+  });
+}
 
 function waitWSOpen(ws) {
   return new Promise((resolve, reject) => {
@@ -45,14 +57,14 @@ async function run() {
 
   try {
     // 1. Health check
-    const health = await (await fetch(`${base}/healthz`)).json();
+    const health = await (await nativeRequest(`${base}/healthz`)).json();
     assert.equal(health.ok, true);
 
     // 2. Mac creates single-use pair code
     const macKP = generateX25519Keypair();
     const phoneKP = generateX25519Keypair();
 
-    const createRes = await fetch(`${base}/v1/pair/create`, {
+    const createRes = await nativeRequest(`${base}/v1/pair/create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-relay-secret': 'test-secret' },
       body: JSON.stringify({ mac_pub: b64uEncode(macKP.publicKeyRaw), mac_name: 'Studio Mac' }),
@@ -62,7 +74,7 @@ async function run() {
     assert.ok(created.pair_code && created.mac_token && created.pair_id);
 
     // 3. Phone claims pair code (single-use)
-    const claimRes = await fetch(`${base}/v1/pair/claim`, {
+    const claimRes = await nativeRequest(`${base}/v1/pair/claim`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -77,7 +89,7 @@ async function run() {
     assert.equal(claimed.mac_pub, b64uEncode(macKP.publicKeyRaw));
 
     // Reusing pair code must fail
-    const reuseRes = await fetch(`${base}/v1/pair/claim`, {
+    const reuseRes = await nativeRequest(`${base}/v1/pair/claim`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -133,12 +145,12 @@ async function run() {
     assert.equal(decryptedReply.taskId, 't1');
 
     // 8. Revoke pairing -> both tokens invalidated immediately
-    const revokeRes = await fetch(`${base}/v1/pair/revoke`, {
+    const revokeRes = await nativeRequest(`${base}/v1/pair/revoke`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${created.mac_token}` },
     });
     assert.equal(revokeRes.status, 200);
-    const statusAfter = await fetch(`${base}/v1/pair/status`, {
+    const statusAfter = await nativeRequest(`${base}/v1/pair/status`, {
       headers: { Authorization: `Bearer ${claimed.phone_token}` },
     });
     assert.equal(statusAfter.status, 401);
