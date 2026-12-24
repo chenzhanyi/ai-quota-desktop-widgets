@@ -132,6 +132,20 @@ enum CodeReviewRegressionTests {
         let pinned = AppUpdater.makeSafeSwapScript(currentPID:999_999,stagedPath:"/demo/from",targetPath:"/demo/to",
             errorLogPath:"/demo/log",requiredIdentity:example)
         precondition(pinned.contains("'-R="+example+"'") && pinned.contains("--verify --deep --strict"))
+        precondition(pinned.contains("mktemp -d") && !pinned.contains(".staging.999999"))
+        precondition(pinned.range(of: "EXITED=0")!.lowerBound < pinned.range(of: "--verify")!.lowerBound)
+        precondition(AppUpdater.toolEnvironment["PATH"]!.hasPrefix("/usr/bin:/bin:/usr/sbin:/sbin:"))
+        precondition(AppUpdater.normalizeRepoURL("HTTPS://GITHUB.COM/owner/repo/") == "https://github.com/owner/repo.git")
+        for invalid in ["http://github.com/a/b", "file:///tmp/x", "ext::tool", "https://evil-github.com/a/b",
+                        "https://github.com.invalid/a/b", "https://test@github.com/a/b", "https://github.com/a/b?x",
+                        "https://github.com/a/../b", "https://github.com/a/b%2f..", "https://github.com:443/a/b"] {
+            precondition(AppUpdater.normalizeRepoURL(invalid).isEmpty)
+            let unsafe = AppUpdater(usesReleaseUpdates: false) { _ in preconditionFailure("Unexpected lookup") }
+            await unsafe.checkForUpdates(repoURL: invalid)
+            guard case .failed = unsafe.phase else { preconditionFailure("Invalid URL accepted") }
+            await unsafe.performUpdate(repoURL: invalid, force: true)
+            guard case .failed = unsafe.phase else { preconditionFailure("Forced invalid URL accepted") }
+        }
         precondition(!pinned.contains("quarantine") && !pinned.contains("xattr"))
         let distribution = AppUpdater(usesReleaseUpdates: true) { _ in
             preconditionFailure("Release builds must never fetch a source update")

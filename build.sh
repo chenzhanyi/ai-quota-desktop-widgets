@@ -45,7 +45,12 @@ fi
 
 RELEASE_WORK=""
 ZSTD_OBJ=""
+INSTALL_DIR=""
 cleanup_build() {
+  if [[ -n "$INSTALL_DIR" ]]; then
+    rm -rf "$INSTALL_DIR/staged.app"
+    rmdir "$INSTALL_DIR" 2>/dev/null || true
+  fi
   if [[ -n "$ZSTD_OBJ" ]]; then rm -rf "$ZSTD_OBJ"; fi
   if [[ -n "$RELEASE_WORK" ]]; then rm -rf "$RELEASE_WORK"; fi
 }
@@ -330,10 +335,10 @@ echo "✅ 本機編譯完成（未經 Apple 公證，僅供自用）：$APP_BUND
 
 if [[ "$INSTALL" -eq 1 ]]; then
   TARGET="/Applications/${APP_NAME}.app"
-  STAGING="/Applications/.${APP_NAME}.staging.$$.app"
-  BACKUP="/Applications/.${APP_NAME}.backup.$$.app"
+  INSTALL_DIR="$(mktemp -d /Applications/.aiquota.XXXXXXXX)"
+  STAGING="$INSTALL_DIR/staged.app"
+  BACKUP="$INSTALL_DIR/previous.app"
   echo "==> 安全暫存並安裝至 $TARGET ..."
-  rm -rf "$STAGING" "$BACKUP"
   if ! cp -R "$APP_BUNDLE" "$STAGING"; then
     rm -rf "$STAGING"
     echo "❌ 複製新版至暫存目錄失敗，已保留現有版本：$TARGET" >&2
@@ -376,7 +381,7 @@ SWIFT_QUIT
   if [[ -d "$TARGET" ]]; then
     mv "$TARGET" "$BACKUP"
   fi
-  if ! mv "$STAGING" "$TARGET"; then
+  if ! verify_bundle "$STAGING" || ! mv "$STAGING" "$TARGET"; then
     echo "❌ 替換失敗，正在回復舊版..." >&2
     rm -rf "$STAGING"
     [[ -d "$BACKUP" ]] && mv "$BACKUP" "$TARGET"

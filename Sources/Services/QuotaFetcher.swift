@@ -359,8 +359,8 @@ final class QuotaFetcher: Sendable {
     private static func runProcess(executable: String, args: [String], timeoutSec: Double) -> (stdout: String?, stderr: String?, status: Int32) {
         var env = ProcessInfo.processInfo.environment
         let home = NSHomeDirectory()
-        let extraPath = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-        env["PATH"] = extraPath + ":" + (env["PATH"] ?? "")
+        let extra = (env["PATH"] ?? "").split(separator: ":").filter { $0.hasPrefix("/") }.map(String.init)
+        env["PATH"] = (["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin"] + extra).joined(separator: ":")
 
         let res = SubprocessRunner.run(
             executable: executable,

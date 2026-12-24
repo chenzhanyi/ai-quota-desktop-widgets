@@ -123,6 +123,7 @@ final class AppUpdater: ObservableObject {
         checkRequestSeq &+= 1
         let mySeq = checkRequestSeq
         lastCheckedRepoURL = cleanRepo
+        guard validateRepository(cleanRepo) else { return }
         phase = .checking
 
         if usesReleaseUpdates {
@@ -197,6 +198,7 @@ final class AppUpdater: ObservableObject {
         let cleanRepo = Self.normalizeRepoURL(repoURL)
         lastCheckedRepoURL = cleanRepo
         progressLog = []
+        guard validateRepository(cleanRepo) else { return }
 
         // 開發驗收版不得替換 /Applications 內使用中的正式版。
         if AppVariant.isDevelopment {
@@ -283,12 +285,18 @@ final class AppUpdater: ObservableObject {
         }.value
 
         let localFullSHA = currentCommitSHA
+        let fetchedSHA: String
         switch pullResult {
         case .failure(let error):
             phase = .failed(error.localizedDescription)
             appendLog("❌ \(error.localizedDescription)")
             return
         case .success(let newFullSHA):
+            guard newFullSHA.range(of: #"^[0-9a-fA-F]{40}$"#, options: .regularExpression) != nil else {
+                phase = .failed(L("無法確認版本。", "无法确认版本。", "Cannot verify the fetched commit."))
+                return
+            }
+            fetchedSHA = newFullSHA
             // 二次保險：拉取後若發現遠端 HEAD 與本機完全相同且非強制重編，直接中止編譯並顯示已是最新
             if !force, !localFullSHA.isEmpty, localFullSHA.lowercased() == newFullSHA.lowercased() {
                 progressLog = []
@@ -313,6 +321,10 @@ final class AppUpdater: ObservableObject {
         let signing = AppSigning.running
         guard signing != .invalid else {
             phase = .failed(L("無法核對目前程式簽章，已停止更新。","无法核对当前程序签名，已停止更新。","Could not verify the current signing identity. Update stopped."))
+            return
+        }
+        guard confirmBuild(cleanRepo, sha: fetchedSHA, signing: signing) else {
+            phase = .idle
             return
         }
         let requiredIdentity = signing.requirement
@@ -383,6 +395,7 @@ final class AppUpdater: ObservableObject {
         let launcher = Process()
         launcher.executableURL = URL(fileURLWithPath: "/bin/bash")
         launcher.arguments = ["-c", swapScript]
+        launcher.environment = Self.toolEnvironment
         do {
             try launcher.run()
             try? await Task.sleep(nanoseconds: 350_000_000)
@@ -405,26 +418,27 @@ final class AppUpdater: ObservableObject {
             "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
         }
         let targetDir = (targetPath as NSString).deletingLastPathComponent
-        let targetBase = (targetPath as NSString).lastPathComponent
-        let tempStaging = (targetDir as NSString).appendingPathComponent(".\(targetBase).staging.\(currentPID)")
-        let backupPath = (targetDir as NSString).appendingPathComponent(".\(targetBase).backup.\(currentPID)")
+        let template = (targetDir as NSString).appendingPathComponent(".aiquota.XXXXXXXX")
         let requirement = requiredIdentity.map { q("-R="+$0) + " " } ?? ""
         let verifyLine = verifyCodesign
-            ? "if ! /usr/bin/codesign --verify --deep --strict \(requirement)\"$STAGING\" >/dev/null 2>&1; then log_err \"New bundle signature check failed\"; rm -rf \"$STAGING\"; /usr/bin/open \"$TARGET\" >/dev/null 2>&1 || true; exit 1; fi"
+            ? "/usr/bin/codesign --verify --deep --strict \(requirement)\"$STAGING\" >/dev/null 2>&1"
             : ":"
 
         return """
         (
           TARGET=\(q(targetPath))
           SRC=\(q(stagedPath))
-          STAGING=\(q(tempStaging))
-          BACKUP=\(q(backupPath))
           ERRLOG=\(q(errorLogPath))
           log_err() {
             mkdir -p "$(dirname "$ERRLOG")" 2>/dev/null || true
             printf "%s\n" "$1" > "$ERRLOG"
           }
-          rm -rf "$STAGING" "$BACKUP" "$ERRLOG" 2>/dev/null || true
+          umask 077
+          rm -f "$ERRLOG" 2>/dev/null || true
+          WORK=$(/usr/bin/mktemp -d \(q(template))) || { log_err "Could not create private staging directory"; /usr/bin/open "$TARGET"; exit 1; }
+          STAGING="$WORK/staged.app"
+          BACKUP="$WORK/previous.app"
+          trap 'rm -rf "$STAGING"; rmdir "$WORK" 2>/dev/null || true' EXIT
           if ! /bin/cp -R "$SRC" "$STAGING" 2>/dev/null; then
             log_err "Copy new app to staging failed; previous version preserved."
             rm -rf "$STAGING" 2>/dev/null || true
@@ -437,7 +451,6 @@ final class AppUpdater: ObservableObject {
             /usr/bin/open "$TARGET" >/dev/null 2>&1 || true
             exit 1
           fi
-          \(verifyLine)
           EXITED=0
           for i in $(seq 1 55); do
             if ! kill -0 \(currentPID) 2>/dev/null; then
@@ -461,6 +474,12 @@ final class AppUpdater: ObservableObject {
               launch_replacement >/dev/null 2>&1 || true
               exit 1
             fi
+          fi
+          if ! \(verifyLine); then
+            log_err "New bundle signature check failed"
+            [ -e "$BACKUP" ] && /bin/mv "$BACKUP" "$TARGET"
+            launch_replacement >/dev/null 2>&1 || true
+            exit 1
           fi
           if ! /bin/mv "$STAGING" "$TARGET" 2>/dev/null; then
             log_err "Atomic swap failed; restored previous version."
@@ -490,22 +509,46 @@ final class AppUpdater: ObservableObject {
     static func normalizeRepoURL(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return defaultRepoURL }
-        return trimmed
+        guard let pair = parseGitHubOwnerRepo(trimmed) else { return "" }
+        return "https://github.com/\(pair.owner)/\(pair.repo).git"
     }
 
-    /// 從 https://github.com/owner/repo(.git) 解析出 (owner, repo)
-    private static func parseGitHubOwnerRepo(_ repoURL: String) -> (owner: String, repo: String)? {
-        var clean = repoURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.hasSuffix(".git") {
-            clean = String(clean.dropLast(4))
+    private static func parseGitHubOwnerRepo(_ raw: String) -> (owner: String, repo: String)? {
+        guard let url = URLComponents(string: raw, encodingInvalidCharacters: false),
+              url.scheme?.lowercased() == "https", url.host?.lowercased() == "github.com",
+              url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil,
+              raw.lowercased().hasPrefix("https://github.com/") else { return nil }
+        var path = String(url.percentEncodedPath.dropFirst())
+        if path.hasSuffix("/") { path.removeLast() }
+        if path.hasSuffix(".git") { path.removeLast(4) }
+        let parts = path.components(separatedBy: "/")
+        guard parts.count == 2,
+              parts[0].range(of: #"^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$"#, options: .regularExpression) != nil,
+              parts[1].range(of: #"^[a-zA-Z0-9_.-]{1,100}$"#, options: .regularExpression) != nil,
+              ![".", ".."].contains(parts[1]) else { return nil }
+        return (parts[0], parts[1])
+    }
+
+    private func validateRepository(_ repo: String) -> Bool {
+        guard !repo.isEmpty else {
+            phase = .failed(L("請使用 https://github.com/擁有者/倉庫。", "请使用 https://github.com/所有者/仓库。", "Use https://github.com/owner/repository."))
+            return false
         }
-        guard let url = URL(string: clean),
-              url.host?.lowercased().contains("github.com") == true else {
-            return nil
-        }
-        let comps = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
-        guard comps.count >= 2 else { return nil }
-        return (comps[0], comps[1])
+        return true
+    }
+
+    private func confirmBuild(_ repo: String, sha: String, signing: AppSigning) -> Bool {
+        guard signing == .adHoc || repo.lowercased() != Self.defaultRepoURL.lowercased() else { return true }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L("確認執行原始碼並替換程式", "确认执行源代码并替换应用", "Confirm building and replacing the app")
+        let warning = signing == .adHoc
+            ? L("目前是臨時簽章，無法核對新版開發者身分。", "当前是临时签名，无法核对新版开发者身份。", "The current ad hoc signature cannot verify developer continuity.")
+            : L("這是自訂原始碼倉庫。", "这是自定义源代码仓库。", "This is a custom source repository.")
+        alert.informativeText = warning + "\n" + L("將執行以下版本的 build.sh，請先確認來源可信。", "将执行以下版本的 build.sh，请先确认来源可信。", "This will run build.sh from the following commit. Verify that you trust the source.") + "\n\(repo)\n\(sha)"
+        alert.addButton(withTitle: L("取消", "取消", "Cancel"))
+        alert.addButton(withTitle: L("信任並更新", "信任并更新", "Trust and update"))
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private static func fetchGitHubCommitAPI(repoURL: String) async -> RemoteCommitInfo? {
@@ -556,18 +599,30 @@ final class AppUpdater: ObservableObject {
         }.value
     }
 
+    nonisolated static var toolEnvironment: [String: String] {
+        var env = ProcessInfo.processInfo.environment.filter {
+            !$0.key.hasPrefix("GIT_") && !["BASH_ENV", "ENV", "CDPATH"].contains($0.key)
+        }
+        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.local/bin"
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+        env["GIT_ALLOW_PROTOCOL"] = "https"
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        return env
+    }
+
     nonisolated private static func runShell(
         _ executable: String,
         args: [String],
         cwd: String? = nil,
         timeout: Double
     ) -> (stdout: String, stderr: String, status: Int32) {
-        var env = ProcessInfo.processInfo.environment
-        let home = NSHomeDirectory()
-        env["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        let env = toolEnvironment
+        let gitOptions = ["-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never",
+                          "-c", "http.followRedirects=false", "-c", "core.hooksPath=/dev/null"]
         let res = SubprocessRunner.run(
             executable: executable,
-            args: args,
+            args: executable == "/usr/bin/git" ? gitOptions + args : args,
             cwd: cwd,
             environment: env,
             timeout: timeout,
