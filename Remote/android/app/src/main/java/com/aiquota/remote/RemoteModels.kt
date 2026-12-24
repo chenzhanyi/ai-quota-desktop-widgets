@@ -170,6 +170,7 @@ data class RemoteUiState(
     val tasks: List<RemoteTask> = emptyList(),
     val statusNote: String = "",
     val authError: String? = null,
+    val vaultError: Boolean = false,
     // ---- remote chat ----
     val commandsEnabled: Boolean = false,
     val sendableProviders: Set<String> = emptySet(),
@@ -243,21 +244,51 @@ internal object QuotaCache {
     }.getOrNull()
 }
 
-class PairStore(context: Context) {
+class PairStore(private val context: Context) {
+    private val vault = "aiquota_remote_vault"
+    private fun storageError() {
+        RemoteStateBus.update {
+            RemoteUiState(lastRelayUrl = it.lastRelayUrl, authError = "無法讀取安全儲存區。請解鎖手機後重試，若仍失敗請重設配對並在 Mac 撤銷原配對。", vaultError = true)
+        }
+    }
+
+    // Transient Keystore failures must not destroy the user's only copy of the keys.
+    fun resetVault() {
+        val reset = runCatching {
+            val keys = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            // This app uses the default master key only for this vault.
+            keys.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+            check(context.deleteSharedPreferences(vault))
+        }
+        if (reset.isFailure) {
+            storageError()
+            return
+        }
+        ProviderIcons.clear()
+        RemoteStateBus.update { RemoteUiState(lastRelayUrl = it.lastRelayUrl, authError = "請在 Mac 撤銷原配對並產生新碼。") }
+    }
+
     private val prefs by lazy {
         val master = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
             .build()
         EncryptedSharedPreferences.create(
             context,
-            "aiquota_remote_vault",
+            vault,
             master,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
         )
     }
 
-    fun load(): PairedProfile? {
+    fun load(): PairedProfile? = try {
+        readProfile()
+    } catch (_: Exception) {
+        storageError()
+        null
+    }
+
+    private fun readProfile(): PairedProfile? {
         val relay = prefs.getString("relayUrl", null) ?: return null
         val pairId = prefs.getString("pairId", null) ?: return null
         val token = prefs.getString("phoneToken", null) ?: return null
@@ -267,20 +298,27 @@ class PairStore(context: Context) {
         return PairedProfile(relay, pairId, token, priv, macPub, macName)
     }
 
-    fun save(p: PairedProfile) {
+    fun save(p: PairedProfile) = try {
+        writeProfile(p)
+    } catch (_: Exception) {
+        storageError()
+        throw PairError("安全儲存區寫入失敗，請解鎖或重設配對後重試。")
+    }
+
+    private fun writeProfile(p: PairedProfile) {
         val edit = prefs.edit()
         if (prefs.getString("pairId", null) != p.pairId) {
             ProviderIcons.clear()
             edit.putInt("reservedThrough", 0).putInt("lastReceived", 0).remove("quota").remove("icons")
         }
-        edit
+        check(edit
             .putString("relayUrl", p.relayUrl)
             .putString("pairId", p.pairId)
             .putString("phoneToken", p.phoneToken)
             .putString("phonePriv", p.phonePrivateKeyB64u)
             .putString("macPub", p.macPublicKeyB64u)
             .putString("macName", p.macName)
-            .apply()
+            .commit())
     }
 
     internal fun restoreIcons() {
@@ -291,30 +329,32 @@ class PairStore(context: Context) {
         ProviderIcons.replace(icons.orEmpty())
     }
 
-    internal fun saveIcons(pairId: String, icons: Map<String, String>): Boolean {
-        if (prefs.getString("pairId", null) != pairId) return false
-        val accepted = ProviderIcons.replace(icons) ?: return false
+    internal fun saveIcons(pairId: String, icons: Map<String, String>): Boolean = runCatching {
+        if (prefs.getString("pairId", null) != pairId) return@runCatching false
+        val accepted = ProviderIcons.replace(icons) ?: return@runCatching false
         prefs.edit().putString("icons", accepted.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) }).apply()
-        return true
-    }
+        true
+    }.getOrDefault(false)
 
     internal fun quota(): RemoteQuotaSnapshot? {
-        if (load() == null) return null
-        val raw = prefs.getString("quota", null) ?: return null
-        return runCatching { Json.decodeFromString(RemoteQuotaSnapshot.serializer(), raw) }.getOrNull()
+        return runCatching {
+            if (readProfile() == null) return null
+            val raw = prefs.getString("quota", null) ?: return null
+            Json.decodeFromString(RemoteQuotaSnapshot.serializer(), raw)
+        }.getOrNull()
     }
 
-    internal fun saveQuota(pairId: String, snapshot: RemoteQuotaSnapshot?) {
-        if (prefs.getString("pairId", null) != pairId) return
+    internal fun saveQuota(pairId: String, snapshot: RemoteQuotaSnapshot?) = runCatching {
+        if (prefs.getString("pairId", null) != pairId) return@runCatching
         prefs.edit().putString("quota", snapshot?.let {
             Json.encodeToString(RemoteQuotaSnapshot.serializer(), it)
         }).apply()
     }
 
-    internal fun sequences(pairId: String): EnvelopeSequence {
+    internal fun sequences(pairId: String): EnvelopeSequence? = try {
         // Older installs did not save counters. Jump beyond old low sequence values once,
         // without changing the wire format or resetting the peer's replay filter.
-        return EnvelopeSequence(
+        EnvelopeSequence(
             reservedThrough = prefs.getInt("reservedThrough", 1 shl 28),
             lastReceived = prefs.getInt("lastReceived", 0),
             reserve = { end ->
@@ -327,10 +367,13 @@ class PairStore(context: Context) {
                 }
             },
         )
+    } catch (_: Exception) {
+        storageError()
+        null
     }
 
-    fun clear() {
+    fun clear(): Boolean {
         ProviderIcons.clear()
-        prefs.edit().clear().apply()
+        return runCatching { prefs.edit().clear().commit() }.getOrDefault(false)
     }
 }

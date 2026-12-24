@@ -44,8 +44,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        PairStore(this).load()?.let { saved ->
-            RemoteStateBus.update { it.copy(profile = saved, lastRelayUrl = saved.relayUrl) }
+        val savedProfile = PairStore(this).load()
+        if (savedProfile == null && RemoteStateBus.state.value.vaultError) RelayForegroundService.stop(this)
+        savedProfile?.let { saved ->
+            RemoteStateBus.update { it.copy(profile = saved, lastRelayUrl = saved.relayUrl, vaultError = false, authError = null) }
             if (!RemoteStateBus.state.value.socketConnected) RelayForegroundService.start(this)
         }
         if (savedInstanceState == null) incoming = intent
@@ -81,13 +83,28 @@ private fun PairingScreen(state: RemoteUiState, incoming: Intent?, consume: () -
     var phone by rememberSaveable { mutableStateOf("${Build.BRAND} ${Build.MODEL}".trim()) }
     var scanned by remember { mutableStateOf<PairInvite?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf(state.authError) }
+    var error by remember(state.authError) { mutableStateOf(state.authError) }
+    var confirming by remember { mutableStateOf<PairInvite?>(null) }
+    if (state.vaultError) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("無法使用安全儲存區") },
+            text = { Text(state.authError.orEmpty() + " 重設會移除本機配對與快取。") },
+            confirmButton = { TextButton(onClick = {
+                PairStore(context).resetVault()
+            }) { Text("重設本機配對") } },
+            dismissButton = { TextButton(onClick = {
+                (context as? ComponentActivity)?.recreate()
+            }) { Text("重試") } },
+        )
+    }
     fun readLink(link: String) {
         val invite = Pairing.invite(link)
         if (invite == null) {
             error = "無法辨識配對連結，請掃描 Mac 上的配對 QR Code。"
             return
         }
+        confirming = null
         server = invite.relay
         code = invite.code
         scanned = invite
@@ -135,14 +152,33 @@ private fun PairingScreen(state: RemoteUiState, incoming: Intent?, consume: () -
             when {
                 relay == null -> error = "請輸入完整的中繼伺服器網址。"
                 normalized == null -> error = "請核對 Mac 上的 8 碼配對碼。"
-                !busy -> scope.launch {
+                !busy -> confirming = scanned ?: PairInvite(relay, normalized)
+            }
+        },
+    )
+    confirming?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirming = null },
+            title = { Text("確認中繼伺服器") },
+            text = {
+                Column {
+                    Text("請與 Mac 上的中繼網域核對。若來源不明，請取消配對。")
+                    Text(okhttp3.HttpUrl.Companion.run { target.relay.toHttpUrl().host }, fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(target.relay)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text("取消") } },
+            confirmButton = { TextButton(onClick = {
+                confirming = null
+                scope.launch {
                     busy = true
                     error = null
                     try {
-                        val profile = Pairing.claim(scanned ?: PairInvite(relay, normalized), phone)
+                        val profile = Pairing.claim(target, phone)
                         PairStore(context).save(profile)
                         QuotaWidget.refresh(context)
-                        RemoteStateBus.update { RemoteUiState(profile = profile, lastRelayUrl = relay) }
+                        RemoteStateBus.update { RemoteUiState(profile = profile, lastRelayUrl = target.relay) }
                         RelayForegroundService.start(context)
                     } catch (e: CancellationException) {
                         throw e
@@ -154,9 +190,9 @@ private fun PairingScreen(state: RemoteUiState, incoming: Intent?, consume: () -
                         }
                     } finally { busy = false }
                 }
-            }
-        },
-    )
+            }) { Text("確認配對") } },
+        )
+    }
 }
 
 @Composable

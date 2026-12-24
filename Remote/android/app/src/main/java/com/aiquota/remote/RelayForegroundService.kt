@@ -52,6 +52,7 @@ class RelayForegroundService : Service() {
     private lateinit var overlay: FloatingCapsuleOverlay
 
     private val client = OkHttpClient.Builder()
+        .followRedirects(false)
         .pingInterval(25, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
@@ -96,13 +97,18 @@ class RelayForegroundService : Service() {
             return START_NOT_STICKY
         }
         if (profile != loaded || ws == null) startRelay(loaded)
+        if (shuttingDown) return START_NOT_STICKY
         return START_STICKY
     }
 
     private fun startRelay(loaded: PairedProfile) {
-        shuttingDown = false
+        if (shuttingDown) return
         if (profile?.pairId != loaded.pairId) {
-            sequences = store.sequences(loaded.pairId)
+            sequences = store.sequences(loaded.pairId) ?: run {
+                shuttingDown = true
+                stopSelf()
+                return
+            }
             alertedTaskIds.clear()
         }
         profile = loaded
@@ -112,7 +118,10 @@ class RelayForegroundService : Service() {
                 Base64Url.decode(loaded.macPublicKeyB64u),
                 loaded.pairId,
             )
-        }.getOrNull()
+        }.getOrElse {
+            clearLocalPairAndStop("無法建立加密連線，請在 Mac 撤銷舊配對後重新配對。")
+            return
+        }
 
         val quota = store.quota()
         RemoteStateBus.update { it.copy(profile = loaded, lastRelayUrl = loaded.relayUrl, quota = quota) }
@@ -137,7 +146,9 @@ class RelayForegroundService : Service() {
         cancelScheduledReconnect()
         val old = ws
         ws = null
-        old?.close(1000, "stopped")
+        old?.cancel()
+        client.connectionPool.evictAll()
+        client.dispatcher.executorService.shutdown()
         overlay.close()
         RemoteStateBus.testCapsule = null
         notifier.clearLiveTask()
@@ -297,7 +308,12 @@ class RelayForegroundService : Service() {
                 val (from, seq, innerJson) = runCatching {
                     RemoteCrypto.decryptEnvelope(key, p.pairId, text)
                 }.getOrNull() ?: return
-                if (from != "mac" || sequences?.accept(seq) != true) return
+                if (from != "mac") return
+                val accepted = runCatching { sequences?.accept(seq) }.getOrElse {
+                    clearLocalPairAndStop("無法儲存連線狀態，請在 Mac 撤銷舊配對後重新配對。")
+                    return
+                }
+                if (accepted != true) return
                 val payload = runCatching { json.decodeFromString<MacInboundPayload>(innerJson) }.getOrNull() ?: return
                 applyMacPayload(payload)
             }
@@ -456,15 +472,25 @@ class RelayForegroundService : Service() {
                 .header("Authorization", "Bearer ${p.phoneToken}")
                 .post(ByteArray(0).toRequestBody())
                 .build()
-            client.newCall(req).enqueue(object : okhttp3.Callback {
-                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {}
-                override fun onResponse(call: okhttp3.Call, response: Response) { response.close() }
+            // Let the in-flight revocation finish even after the service stops.
+            val call = client.newCall(req)
+            call.timeout().timeout(15, TimeUnit.SECONDS)
+            call.enqueue(object : okhttp3.Callback {
+                private fun finish(success: Boolean) {
+                    client.connectionPool.evictAll()
+                    if (!success) mainHandler.post {
+                        Toast.makeText(applicationContext, "未確認遠端撤銷，請在 Mac 解除配對。", Toast.LENGTH_LONG).show()
+                    }
+                }
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = finish(false)
+                override fun onResponse(call: okhttp3.Call, response: Response) = finish(response.use { it.isSuccessful })
             })
         }
         clearLocalPairAndStop()
     }
 
     private fun clearLocalPairAndStop(errorMessage: String? = null) {
+        shuttingDown = true
         val prevUrl = profile?.relayUrl ?: RemoteStateBus.state.value.lastRelayUrl
         cancelScheduledReconnect()
         val old = ws
@@ -472,7 +498,7 @@ class RelayForegroundService : Service() {
         old?.close(1000, "cleared")
         alertedTaskIds.clear()
         TaskDrafts.retain(emptySet())
-        store.clear()
+        val cleared = store.clear()
         QuotaWidget.refresh(this)
         profile = null
         symmetricKey = null
@@ -480,7 +506,8 @@ class RelayForegroundService : Service() {
         RemoteStateBus.update {
             RemoteUiState(
                 lastRelayUrl = prevUrl,
-                authError = errorMessage,
+                authError = if (cleared) errorMessage else "無法清除安全儲存區。請重設配對並在 Mac 解除配對。",
+                vaultError = !cleared,
             )
         }
         stopSelf()

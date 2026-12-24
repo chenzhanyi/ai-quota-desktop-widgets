@@ -74,6 +74,7 @@ object RemoteCrypto {
         payloadJson: String,
         expires: Long? = null,
     ): String {
+        require(seq > 0)
         val nonce = ByteArray(12).also { rng.nextBytes(it) }
         val aad = "$pairId|$senderRole|$seq".toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -98,7 +99,7 @@ object RemoteCrypto {
         envelopeJson: String,
     ): Triple<String, Int, String> {
         val env = json.decodeFromString<WireEnvelope>(envelopeJson)
-        require(env.type == "envelope" && (env.from == "mac" || env.from == "phone") && env.seq >= 0) {
+        require(env.type == "envelope" && (env.from == "mac" || env.from == "phone") && env.seq > 0) {
             "Invalid envelope metadata"
         }
         val nonce = Base64Url.decode(env.nonce)

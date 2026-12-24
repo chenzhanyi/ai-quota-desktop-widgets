@@ -17,6 +17,9 @@ class RemoteCryptoTest {
         assertArrayEquals(macKey, phoneKey)
 
         val payload = """{"kind":"submit","taskId":"t1","answers":[{"id":"q1","selected":[1],"other":"vivo"}]}"""
+        assertThrows(IllegalArgumentException::class.java) {
+            RemoteCrypto.encryptEnvelope(phoneKey, pairId, "phone", 0, payload)
+        }
         val env = RemoteCrypto.encryptEnvelope(phoneKey, pairId, "phone", 7, payload)
         val (from, seq, decrypted) = RemoteCrypto.decryptEnvelope(macKey, pairId, env)
         assertEquals("phone", from)

@@ -171,6 +171,7 @@ function b64uEnc(u8) {
 const b64uDec = (s) => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
 
 const STORE_KEY = 'aiquota_remote_pair_v1';
+const receivedKey = pairId => STORE_KEY + ':received:' + pairId;
 const sentKey = (pairId) => STORE_KEY + ':sent:' + pairId;
 let state = { pair: null, aesKey: null, ws: null, macOnline: false, macLocked: false, allowLockedReplies: false, allowLockedNativeForms: false, tasks: [], drafts: Object.create(null) };
 let pendingSend = Promise.resolve();
@@ -187,7 +188,11 @@ function nextSequence(pairId) {
 }
 
 function clearPair() {
-  if (state.pair) localStorage.removeItem(sentKey(state.pair.pairId));
+  if (state.pair) {
+    localStorage.removeItem(sentKey(state.pair.pairId));
+    localStorage.removeItem(receivedKey(state.pair.pairId));
+    state.pair = state.aesKey = null;
+  }
   localStorage.removeItem(STORE_KEY);
 }
 
@@ -222,6 +227,28 @@ async function decryptPayload(env) {
   return JSON.parse(new TextDecoder().decode(pt));
 }
 
+async function receiveEnvelope(msg, ws) {
+  const pair = state.pair;
+  if (!pair || msg.from !== 'mac' || !Number.isSafeInteger(msg.seq) ||
+      msg.seq <= 0 || msg.seq > 0x7fffffff) return;
+  const key = receivedKey(pair.pairId);
+  function fresh() {
+    const last = Number(localStorage.getItem(key) ?? '0');
+    return state.ws === ws && state.pair === pair &&
+      JSON.parse(localStorage.getItem(STORE_KEY))?.pairId === pair.pairId &&
+      Number.isSafeInteger(last) && last >= 0 && msg.seq > last;
+  }
+  async function receive() {
+    if (!fresh()) return;
+    const payload = await decryptPayload(msg);
+    // Only authenticated messages can advance the counter. Recheck after async work.
+    if (!fresh()) return;
+    localStorage.setItem(key, String(msg.seq));
+    return payload;
+  }
+  return navigator.locks ? navigator.locks.request(key, receive) : receive();
+}
+
 function updatePill() {
   const dot = document.getElementById('dot');
   const sub = document.getElementById('pillSub');
@@ -245,10 +272,39 @@ function providerMark(provider) {
   return `<span class="mark ${key}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[key]}"/></svg></span>`;
 }
 
+function replyBlocked(t) {
+  const allowed = t.isNativeForm ? t.kind === 'ask' && state.allowLockedNativeForms : state.allowLockedReplies;
+  return state.macLocked && (!t.canReplyWhileLocked || !allowed);
+}
+
+function updateForm(el, t, draft) {
+  const blocked = replyBlocked(t);
+  const ready = draft.answers.length && draft.answers.every(a => a.selected.length || a.other.trim());
+  const submit = el.querySelector('[data-act="submit"]');
+  submit.disabled = !ready || blocked || !!draft.sending;
+  submit.textContent = draft.sending ? '等待 Mac 確認' : blocked ? 'Mac 已鎖定' : '送出回答';
+  const notice = el.querySelector('.lock-banner');
+  notice.textContent = draft.error || (blocked ? '可先選答案，解鎖 Mac 後再送出。' : '');
+  notice.hidden = !notice.textContent;
+  el.querySelector('[data-act="dismiss"]').disabled = !!draft.sending;
+  for (const opt of el.querySelectorAll('[data-qi]')) {
+    const selected = draft.answers[opt.dataset.qi].selected.includes(Number(opt.dataset.oi));
+    opt.classList.toggle('sel', selected);
+    opt.setAttribute('aria-pressed', selected);
+    opt.disabled = !!draft.sending;
+  }
+  for (const ta of el.querySelectorAll('textarea')) {
+    ta.disabled = !!draft.sending;
+    if (ta !== document.activeElement) ta.value = draft.answers[ta.dataset.textQi].other;
+  }
+}
+
 function renderTasks() {
   const box = document.getElementById('tasksBox');
-  box.replaceChildren();
-  if (!state.pair) return;
+  if (!state.pair) { box.replaceChildren(); return; }
+  const ids = new Set(state.tasks.map(t => t.id));
+  for (const id of Object.keys(state.drafts)) if (!ids.has(id)) delete state.drafts[id];
+  const ordered = [];
   if (!state.tasks.length) {
     box.innerHTML = `<div class="card empty">
       <svg width="52" height="52" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
@@ -263,19 +319,24 @@ function renderTasks() {
     if (t === pending[0] || t === done[0]) {
       const title = document.createElement('h2');
       title.textContent = t.kind === 'done' ? '已完成' : `待處理 · ${pending.length}`;
-      box.appendChild(title);
+      ordered.push(title);
     }
-    const el = document.createElement('article');
-    el.className = 'card';
     const questions = t.questions || [];
-    const allowed = t.isNativeForm ? t.kind === 'ask' && state.allowLockedNativeForms : state.allowLockedReplies;
-    const blocked = state.macLocked && (!t.canReplyWhileLocked || !allowed);
+    const blocked = replyBlocked(t);
     // A revised form can reuse its task ID. Never apply an earlier choice to a new option.
-    const schema = JSON.stringify(questions);
+    const schema = JSON.stringify([t.kind, questions]);
     if (state.drafts[t.id]?.schema !== schema) {
       state.drafts[t.id] = { schema, answers: questions.map(() => ({ selected: [], other: '' })) };
     }
     const draft = state.drafts[t.id];
+    draft.task = t;
+    if (t.kind === 'ask' && draft.el) {
+      updateForm(draft.el, t, draft);
+      ordered.push(draft.el);
+      continue;
+    }
+    const el = document.createElement('article');
+    el.className = 'card';
     const d = draft.answers;
     const label = t.kind === 'done' ? '已完成' : t.kind === 'ask' ? '等待回覆' : t.kind === 'approval' ? '權限請求' : '待確認';
     const close = `<button class="ghost close" aria-label="移除提醒" data-act="dismiss">
@@ -306,12 +367,10 @@ function renderTasks() {
           qsHtml += `<textarea rows="2" placeholder="${prompt}" aria-label="${prompt}" data-text-qi="${qi}" ${draft.sending ? 'disabled' : ''}>${esc(cur.other)}</textarea>`;
         }
       });
-      const ready = questions.length && questions.every((q, i) => d[i].selected.length || d[i].other.trim());
-      if (draft.error) qsHtml += `<p class="lock-banner">${esc(draft.error)}</p>`;
-      else if (blocked) qsHtml += '<p class="lock-banner">可先選答案，解鎖 Mac 後再送出。</p>';
-      qsHtml += `<div class="row-btns"><button class="ghost" data-act="dismiss" ${draft.sending ? 'disabled' : ''}>移除提醒</button>
-        <button data-act="submit" ${(!ready || blocked || draft.sending) ? 'disabled' : ''}>${draft.sending ? '等待 Mac 確認' : blocked ? 'Mac 已鎖定' : '送出回答'}</button></div>`;
+      qsHtml += '<p class="lock-banner" hidden></p><div class="row-btns"><button class="ghost" data-act="dismiss">移除提醒</button><button data-act="submit"></button></div>';
       el.innerHTML = head + qsHtml;
+      draft.el = el;
+      updateForm(el, t, draft);
     } else {
       const preview = questions.map(q => `<div class="q-title">${esc(q.question)}</div>` +
         (q.options || []).map(o => `<div>• ${esc(o.label)}</div>`).join('')).join('');
@@ -325,14 +384,18 @@ function renderTasks() {
         const q = t.questions[qi], cur = d[qi];
         if (q.mode === 'multiple') {
           cur.selected = cur.selected.includes(oi) ? cur.selected.filter(x => x !== oi) : [...cur.selected, oi];
-        } else { cur.selected = [oi]; cur.other = ''; }
+        } else {
+          cur.selected = [oi]; cur.other = '';
+          const text = el.querySelector('textarea[data-text-qi="' + qi + '"]');
+          if (text) text.value = '';
+        }
         renderTasks(); return;
       }
       const btn = ev.target.closest('[data-act]');
       if (!btn) return;
       const act = btn.dataset.act;
       if (act === 'submit') {
-        if (blocked) return;
+        if (replyBlocked(draft.task)) return;
         delete draft.error;
         document.getElementById('formNotice').textContent = '';
         const answers = t.questions.map((q, qi) => ({ id: q.id, selected: d[qi].selected, other: d[qi].other.trim() }));
@@ -345,7 +408,7 @@ function renderTasks() {
           renderTasks();
         };
         if (await sendRemote({ kind: 'submit', taskId: t.id, answers })) {
-          setTimeout(() => fail('未收到確認，請先在 Mac 核對結果。'), t.isNativeForm ? 55000 : 20000);
+          setTimeout(() => fail('未收到確認，請先在 Mac 核對結果。'), draft.task.isNativeForm ? 55000 : 20000);
         } else fail('未送出，請確認 Mac 的連線。');
       } else if (act === 'decline') {
         await sendRemote({ kind: 'decline', taskId: t.id });
@@ -359,15 +422,20 @@ function renderTasks() {
       ta.addEventListener('input', () => {
         const qi = Number(ta.dataset.textQi);
         d[qi].other = ta.value;
-        const submitBtn = el.querySelector('[data-act="submit"]');
-        if (submitBtn) {
-          let ok = 0;
-          t.questions.forEach((_, idx) => { if (d[idx].selected.length > 0 || d[idx].other.trim()) ok++; });
-          submitBtn.disabled = ok < t.questions.length || blocked || !!draft.sending;
-        }
+        updateForm(el, draft.task, draft);
       });
     });
-    box.appendChild(el);
+    ordered.push(el);
+  }
+  // Keep the active form attached during reordering, including IME composition.
+  const keep = new Set(ordered);
+  for (const child of [...box.children]) if (!keep.has(child)) child.remove();
+  const focused = ordered.find(el => el.contains(document.activeElement));
+  let previous = null;
+  for (const el of ordered) {
+    const next = previous ? previous.nextElementSibling : box.firstElementChild;
+    if (el !== focused && el !== next) box.insertBefore(el, next);
+    previous = el;
   }
 }
 
@@ -398,17 +466,24 @@ function sendRemote(payload) {
 
 function connectWS() {
   if (!state.pair) return;
+  const pair = state.pair;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const ws = new WebSocket(`${proto}//${location.host}/v1/ws`, ['aiquota-v1', `bearer.${state.pair.phoneToken}`]);
   state.ws = ws;
   ws.onopen = async () => { await sendRemote({ kind: 'sync' }); };
-  ws.onmessage = async (ev) => {
+  let incoming = Promise.resolve();
+  ws.onmessage = ev => {
+    incoming = incoming.then(() => handleMessage(ev)).catch(() => {});
+  };
+  async function handleMessage(ev) {
+    if (ws !== state.ws || !state.pair) return;
     const msg = JSON.parse(ev.data);
     if (msg.type === 'presence') { state.macOnline = !!msg.peerOnline; updatePill(); return; }
     if (msg.type === 'revoked') { clearPair(); location.reload(); return; }
     if (msg.type === 'envelope') {
       try {
-        const inner = await decryptPayload(msg);
+        const inner = await receiveEnvelope(msg, ws);
+        if (!inner || state.ws !== ws || state.pair !== pair) return;
         if (inner.kind === 'hello' || inner.kind === 'lockState') {
           state.macLocked = !!inner.macLocked;
           state.allowLockedReplies = !!inner.allowLockedReplies;
@@ -472,6 +547,7 @@ async function claimPair() {
     state.aesKey = await deriveAesKey(privJwk, data.mac_pub, data.pair_id);
     state.pair = { pairId: data.pair_id, phoneToken: data.phone_token, macPub: data.mac_pub, macName: data.mac_name, privJwk };
     if (invite.has('code')) history.replaceState(null, '', location.pathname);
+    localStorage.setItem(receivedKey(data.pair_id), '0');
     localStorage.setItem(sentKey(data.pair_id), '0');
     localStorage.setItem(STORE_KEY, JSON.stringify(state.pair));
     document.getElementById('pairBox').style.display = 'none';
