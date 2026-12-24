@@ -87,6 +87,8 @@ final class CapsuleSettingsModel: ObservableObject {
     @Published var remoteAdminURL = ""
     @Published var remoteStatus: RemoteStatus = .disabled
     @Published var remotePeerName = ""
+    @Published var remoteFingerprint: String?
+    var confirmRemotePhone: (String) -> Void = { _ in }
     @Published var remotePairCode: String? = nil
     @Published var remotePairURL: String? = nil
     @Published var remotePairExpiresAt: Date? = nil

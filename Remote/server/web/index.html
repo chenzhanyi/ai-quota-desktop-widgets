@@ -155,6 +155,7 @@
     </form>
     <div id="tasksHeader" hidden>
       <div class="bar"><h1>提醒</h1><button id="unpairBtn" class="ghost">解除配對</button></div>
+      <p id="fingerprint" class="lock-banner" hidden></p>
       <p id="formNotice" class="error" role="alert"></p>
     </div>
     <div id="tasksBox"></div>
@@ -194,6 +195,15 @@ function clearPair() {
     state.pair = state.aesKey = null;
   }
   localStorage.removeItem(STORE_KEY);
+}
+
+async function showFingerprint(pair) {
+  const text = ['AIQuota-verify-v1', pair.pairId, pair.macPub, pair.privJwk.x].join('|');
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  const hex = Array.from(hash.slice(0, 10), n => n.toString(16).padStart(2, '0')).join('').toUpperCase();
+  const el = document.getElementById('fingerprint');
+  el.textContent = '請在 Mac 逐組核對指紋，完全一致才確認配對。 ' + hex.match(/.{4}/g).join(' ');
+  el.hidden = false;
 }
 
 async function deriveAesKey(privJwk, macPubB64u, pairId) {
@@ -490,6 +500,7 @@ function connectWS() {
           state.allowLockedNativeForms = inner.allowLockedNativeForms === true;
         }
         if (inner.kind === 'hello') {
+          document.getElementById('fingerprint').hidden = true;
           state.tasks = inner.pending || [];
         } else if (inner.kind === 'show' && inner.task) {
           state.tasks = [inner.task, ...state.tasks.filter(x => x.id !== inner.task.id)];
@@ -546,6 +557,7 @@ async function claimPair() {
     }
     state.aesKey = await deriveAesKey(privJwk, data.mac_pub, data.pair_id);
     state.pair = { pairId: data.pair_id, phoneToken: data.phone_token, macPub: data.mac_pub, macName: data.mac_name, privJwk };
+    await showFingerprint(state.pair);
     if (invite.has('code')) history.replaceState(null, '', location.pathname);
     localStorage.setItem(receivedKey(data.pair_id), '0');
     localStorage.setItem(sentKey(data.pair_id), '0');
@@ -587,6 +599,7 @@ document.getElementById('unpairBtn').onclick = async () => {
       const pair = JSON.parse(saved);
       if (invite.get('code') && invite.get('pair') !== pair.pairId) return;
       state.pair = pair;
+      await showFingerprint(pair);
       state.aesKey = await deriveAesKey(state.pair.privJwk, state.pair.macPub, state.pair.pairId);
       document.getElementById('pairBox').style.display = 'none';
       document.getElementById('unpairBtn').style.display = 'inline-block';

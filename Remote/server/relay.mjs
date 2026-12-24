@@ -366,6 +366,7 @@ export function createRelayServer(options = {}) {
     if (s.mac) {
       s.mac.sendJSON({
         type: 'presence',
+        pair_id: pairId,
         peerOnline: Boolean(s.phone),
         phonePaired: Boolean(p.phonePub),
         phoneName: p.phoneName || '',
@@ -375,6 +376,7 @@ export function createRelayServer(options = {}) {
     if (s.phone) {
       s.phone.sendJSON({
         type: 'presence',
+        pair_id: pairId,
         peerOnline: Boolean(s.mac),
         macName: p.macName || 'Mac',
       });

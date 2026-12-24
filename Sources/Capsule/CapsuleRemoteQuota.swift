@@ -251,7 +251,7 @@ struct CapsuleRemoteQuota {
         for (provider, count) in totals {
             let share = min(100, max(0, Double(count) / Double(sum) * 100))
             card.rows.append(Row(label: provider.displayName, value: Formatters.tokens(count), percent: share, detail: "佔 " + Formatters.percent(share)))
-            for (i, amount) in tokenTrend(provider).enumerated() { card.trend[i] += amount }
+            for (i, amount) in tokenTrend(provider).prefix(card.trend.count).enumerated() { card.trend[i] += amount }
         }
         card.footnote = settings.includeCacheReads ? "包含快取讀取" : "不含快取讀取"
         return card

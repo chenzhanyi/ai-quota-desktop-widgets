@@ -231,7 +231,17 @@ struct CapsuleSettingsTab: View {
                     .padding(.top, 2)
                 }
 
-                if let code = model.remotePairCode, let pairURL = model.remotePairURL {
+                if let fingerprint = model.remoteFingerprint {
+                    Divider().background(HUDTheme.subtleDivider)
+                    caption(L("請與手機上的指紋逐組核對。沒有顯示或不一致時請取消。", "请与手机上的指纹逐组核对。没有显示或不一致时请取消。", "Compare every group with your phone. Cancel if missing or different."))
+                    Text(fingerprint).font(.system(size: 16, weight: .bold, design: .monospaced))
+                    HStack {
+                        Button(L("取消配對", "取消配对", "Cancel pairing")) { model.revokeRemotePairing() }
+                        Button(L("指紋一致，確認配對", "指纹一致，确认配对", "Fingerprints match. Pair")) {
+                            model.confirmRemotePhone(fingerprint)
+                        }
+                    }.disabled(model.remoteBusy)
+                } else if let code = model.remotePairCode, let pairURL = model.remotePairURL {
                     Divider().background(HUDTheme.subtleDivider)
                     HStack(alignment: .top, spacing: 14) {
                         if let qrImg = Self.makeQRImage(pairURL) {

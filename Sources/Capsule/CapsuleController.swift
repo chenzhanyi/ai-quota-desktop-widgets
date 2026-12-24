@@ -252,7 +252,14 @@ final class CapsuleController: NSObject {
             self.model.remoteBusy = true
             self.model.remoteError = nil
             self.remoteBridge.startPairing(relayURL: url, relaySecret: secret) { [weak self] _ in
-                self?.model.remoteBusy = false
+                guard let self else { return }
+                self.model.remoteBusy = self.remoteBridge.isRequestingPair
+            }
+        }
+        m.confirmRemotePhone = { [weak self] fingerprint in
+            guard let self else { return }
+            if !self.remoteBridge.confirmPhone(fingerprint: fingerprint) {
+                self.model.remoteError = L("無法確認配對，請產生新碼。", "无法确认配对，请生成新码。", "Pairing could not be verified. Generate a new code.")
             }
         }
         m.revokeRemotePairing = { [weak self] in self?.remoteBridge.revokePairing() }
@@ -930,6 +937,8 @@ final class CapsuleController: NSObject {
         m.remoteEnabled = cfg.enabled
         m.remoteRelayURL = cfg.relayURL
         m.remotePeerName = cfg.phoneName
+        m.remoteBusy = remoteBridge.isRequestingPair
+        m.remoteFingerprint = remoteBridge.pendingFingerprint
         m.remotePairCode = pairCode?.pairCode
         m.remotePairURL = pairCode?.universalURL
         m.remotePairExpiresAt = pairCode?.expiresAt

@@ -6,6 +6,10 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class RemoteCryptoTest {
+    @Test fun fingerprintMatchesMacAndWeb() {
+        assertEquals("3CA2 7A42 403B 60E7 D316", RemoteCrypto.fingerprint("pair", "mac", "phone"))
+    }
+
     @Test
     fun x25519HkdfAesGcmRoundTripAndTamperRejection() {
         val mac = RemoteCrypto.generateKeypair()

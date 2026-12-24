@@ -217,7 +217,17 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
     private var pairingRequest: UUID?
     private var lastMacLocked: Bool?
     private var symmetricKey: SymmetricKey?
-    private var currentPairCode: CapsuleRemotePairCode?
+    private var currentPairCode: CapsuleRemotePairCode? {
+        didSet { candidate = nil }
+    }
+    private struct Candidate {
+        let publicKey: String
+        let name: String
+        let fingerprint: String
+    }
+    private var candidate: Candidate?
+    var pendingFingerprint: String? { candidate?.fingerprint }
+    var isRequestingPair: Bool { pairingRequest != nil }
     private var currentState: ConnectionState = .disabled
     private var lastError: String?
     private var isShuttingDown = false
@@ -256,6 +266,8 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         }
     }
 
+    deinit { session?.invalidateAndCancel() }
+
     var currentConfig: CapsuleRemoteConfig { config }
     var state: ConnectionState { currentState }
     var activePairCode: CapsuleRemotePairCode? { currentPairCode }
@@ -285,6 +297,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
     func stop() {
         pairingRequest = nil
         isShuttingDown = true
+        currentPairCode = nil
         disconnectWebSocket()
         setState(config.enabled ? .pairedOffline : .disabled)
     }
@@ -392,10 +405,10 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
                       (200...299).contains(http.statusCode),
                       let data,
                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let pairId = json["pair_id"] as? String, !pairId.isEmpty,
+                      let pairId = json["pair_id"] as? String, UUID(uuidString: pairId) != nil,
                       let pairCode = json["pair_code"] as? String, !pairCode.isEmpty,
                       let macToken = json["mac_token"] as? String, !macToken.isEmpty,
-                      let expUnix = json["expires_at"] as? Double else {
+                      let expUnix = json["expires_at"] as? Double, expUnix.isFinite else {
                     let msg = self.extractServerError(data: data, response: response)
                     let err = NSError(domain: "CapsuleRemote", code: 2, userInfo: [NSLocalizedDescriptionKey: msg])
                     self.lastError = msg
@@ -439,9 +452,16 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
                     pairCode: pairCode,
                     relayURL: cleanURL,
                     macPublicKey: kp.publicKeyBase64URL,
-                    expiresAt: Date(timeIntervalSince1970: expUnix)
+                    expiresAt: min(Date(timeIntervalSince1970: expUnix), Date().addingTimeInterval(120))
                 )
                 self.currentPairCode = codeObj
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, codeObj.expiresAt.timeIntervalSinceNow)) { [weak self] in
+                    guard let self, self.currentPairCode == codeObj, self.config.hasPendingPair,
+                          !self.isRequestingPair else { return }
+                    self.revokePairing()
+                    self.lastError = L("配對已逾時，請產生新碼。", "配对已超时，请生成新码。", "Pairing expired. Generate a new code.")
+                    self.notifyState()
+                }
                 self.isShuttingDown = false
                 self.setState(.waitingForPair)
                 self.connectWebSocket()
@@ -613,7 +633,7 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
                     @unknown default:
                         break
                     }
-                    self.receiveNext(on: task)
+                    if self.wsTask === task { self.receiveNext(on: task) }
                 case .failure(let error):
                     self.wsTask = nil
                     self.pingTimer?.cancel()
@@ -653,6 +673,37 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
+    // A relay can announce a key, but only the local user can pin it.
+    private func offerPhone(_ json: [String: Any], key: String, name: String) {
+        guard config.hasPendingPair, config.enabled, !isShuttingDown,
+              let code = currentPairCode, code.expiresAt > Date(), code.pairId == config.pairId,
+              json["pair_id"] as? String == config.pairId,
+              let phone = json[key] as? String, let raw = Base64URL.decode(phone), raw.count == 32,
+              Base64URL.encode(raw) == phone, candidate == nil else { return }
+        candidate = Candidate(publicKey: phone, name: String(((json[name] as? String) ?? "Phone").prefix(64)),
+                              fingerprint: CapsuleRemoteCrypto.fingerprint(pairID: code.pairId, mac: code.macPublicKey, phone: phone))
+        setState(.waitingForPair)
+    }
+
+    @discardableResult
+    func confirmPhone(fingerprint: String) -> Bool {
+        guard let phone = candidate, phone.fingerprint == fingerprint, !isRequestingPair,
+              config.enabled, !isShuttingDown, config.hasPendingPair,
+              let code = currentPairCode, code.pairId == config.pairId, code.expiresAt > Date(),
+              let priv = loadPrivateKey(), let pub = Base64URL.decode(phone.publicKey),
+              let key = try? CapsuleRemoteCrypto.deriveSharedKey(myPrivateRaw: priv, peerPublicRaw: pub, pairId: code.pairId) else {
+            return false
+        }
+        symmetricKey = key
+        config.phonePublicKey = phone.publicKey
+        config.phoneName = phone.name
+        currentPairCode = nil
+        lastError = nil
+        saveConfig()
+        connectWebSocket()
+        return true
+    }
+
     private func handleSocketText(_ text: String) {
         guard let data = text.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -662,25 +713,13 @@ final class CapsuleRemoteBridge: NSObject, @unchecked Sendable {
         case "pong":
             return
         case "paired":
-            if config.hasPendingPair, json["pair_id"] as? String == config.pairId,
-               let phonePub = json["phone_pub"] as? String, Base64URL.decode(phonePub)?.count == 32 {
-                config.phonePublicKey = phonePub
-                config.phoneName = (json["phone_name"] as? String) ?? "Android"
-                currentPairCode = nil
-                lastError = nil
-                saveConfig()
-                rebuildSymmetricKey()
-                setState(.pairedOffline)
-            }
+            offerPhone(json, key: "phone_pub", name: "phone_name")
         case "presence":
-            if config.hasPendingPair, let phonePub = json["phonePub"] as? String,
-               Base64URL.decode(phonePub)?.count == 32 {
-                config.phonePublicKey = phonePub
-                config.phoneName = (json["phoneName"] as? String) ?? "Android"
-                currentPairCode = nil
-                saveConfig()
-                rebuildSymmetricKey()
+            if config.hasPendingPair {
+                offerPhone(json, key: "phonePub", name: "phoneName")
+                return
             }
+            if let id = json["pair_id"] as? String, id != config.pairId { return }
             let peerOnline = (json["peerOnline"] as? Bool) ?? false
             lastError = nil
             if config.isPaired && symmetricKey == nil {

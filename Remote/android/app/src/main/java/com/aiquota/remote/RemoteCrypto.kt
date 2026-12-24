@@ -49,6 +49,12 @@ object RemoteCrypto {
     private val rng = SecureRandom()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+    fun fingerprint(pairId: String, mac: String, phone: String): String {
+        val text = "AIQuota-verify-v1|$pairId|$mac|$phone"
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        return hash.take(10).joinToString("") { "%02X".format(it) }.chunked(4).joinToString(" ")
+    }
+
     fun generateKeypair(): X25519Keypair {
         val priv = X25519PrivateKeyParameters(rng)
         val pub = priv.generatePublicKey()

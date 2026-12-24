@@ -94,6 +94,9 @@ fun SettingsScreen(state: RemoteUiState, onReconnect: () -> Unit) {
                 }
                 HorizontalDivider(color = Ink.Stroke)
                 Setting(Icons.Outlined.Dns, "中繼伺服器", profile.relayUrl.substringAfter("://"))
+                remember(profile) { profile.fingerprint() }?.let {
+                    Setting(Icons.Outlined.Lock, "配對指紋", it)
+                }
                 Setting(Icons.Outlined.Lock, "鎖定時回覆", when {
                     !state.macOnline -> "等待 Mac 上線"
                     state.allowLockedNativeForms && state.allowLockedReplies -> "原生問卷、MCP、Hook"

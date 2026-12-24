@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { request } from 'node:http';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,14 +26,14 @@ if (!swiftBin) {
 }
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiquota-xlang-'));
-const relay = createRelayServer({ dataFile: path.join(tmpDir, 'relay.json') });
+const relay = createRelayServer({ adminKey: 'test-only', dataFile: path.join(tmpDir, 'relay.json') });
 await new Promise((r) => relay.listen(0, '127.0.0.1', r));
 const { port } = relay.address();
 const relayURL = `http://127.0.0.1:${port}`;
 
 let phoneWS;
 try {
-  const macProc = spawn(swiftBin, [relayURL], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const macProc = spawn(swiftBin, [relayURL], { stdio: ['pipe', 'pipe', 'pipe'] });
   macProc.stderr.on('data', (d) => process.stderr.write(d));
 
   const rl = readline.createInterface({ input: macProc.stdout });
@@ -63,20 +65,30 @@ try {
 
   // 2. Phone claims pairing code with Node X25519 keypair
   const phoneKP = generateX25519Keypair();
-  const claimRes = await fetch(`${relayURL}/v1/pair/claim`, {
+  const claimRes = await new Promise((resolve, reject) => {
+    const req = request(`${relayURL}/v1/pair/claim`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+    }, res => {
+      const data = [];
+      res.on('data', chunk => data.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, json: () => JSON.parse(Buffer.concat(data)) }));
+    }).on('error', reject);
+    req.end(JSON.stringify({
       pair_code: ready.pairCode,
       phone_pub: b64uEncode(phoneKP.publicKeyRaw),
       phone_name: 'OPPO ColorOS 17',
-    }),
+    }));
   });
   assert.equal(claimRes.status, 200);
   const claimed = await claimRes.json();
   assert.equal(claimed.pair_id, ready.pairId);
   assert.equal(claimed.mac_pub, ready.macPub);
 
+  const transcript = ['AIQuota-verify-v1', ready.pairId, ready.macPub, b64uEncode(phoneKP.publicKeyRaw)].join('|');
+  const fingerprint = createHash('sha256').update(transcript).digest('hex').slice(0, 20).toUpperCase().match(/.{4}/g).join(' ');
+  assert.deepEqual(await nextEvent(), { event: 'verify', fingerprint });
+  macProc.stdin.end(fingerprint + '\n');
   const phoneKey = deriveSharedKey(phoneKP.privateKeyRaw, b64uDecode(claimed.mac_pub), claimed.pair_id);
 
   // 3. Phone opens WebSocket and receives Swift-encrypted ask + approval events

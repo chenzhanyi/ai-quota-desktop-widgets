@@ -64,6 +64,12 @@ echo "  -> 遠程對話目錄、分頁讀取與安全指令檢查"
 compile capsule-remote-chat -framework CryptoKit -framework Security $C/Capsule{Model,RemoteCrypto,RemoteBridge,RemoteSessions,HarnessChat}.swift Tests/Capsule/RemoteChatChecks.swift "$ZSTD_LIB"
 "$OUT_DIR/capsule-remote-chat"
 
+if command -v node >/dev/null && node -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)'; then
+  echo "  -> 跨端配對指紋、訊息加密與撤銷"
+  compile capsule-remote-e2e -framework CryptoKit -framework Security $C/Capsule{Model,RemoteCrypto,RemoteBridge}.swift Tests/Capsule/CapsuleRemoteE2E.swift
+  node Tests/Capsule/run-remote-e2e.mjs "$OUT_DIR/capsule-remote-e2e"
+fi
+
 echo "  -> 手機額度、授權與隱私"
 compile capsule-remote-quota Sources/Services/UsageAnalytics.swift $C/Capsule{Model,RemoteCrypto,RemoteQuota}.swift Tests/Capsule/RemoteQuotaChecks.swift
 "$OUT_DIR/capsule-remote-quota"

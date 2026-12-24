@@ -155,7 +155,12 @@ data class PairedProfile(
     val phonePrivateKeyB64u: String,
     val macPublicKeyB64u: String,
     val macName: String,
-)
+) {
+    fun fingerprint(): String? = runCatching {
+        val phoneKey = org.bouncycastle.crypto.params.X25519PrivateKeyParameters(Base64Url.decode(phonePrivateKeyB64u), 0)
+        RemoteCrypto.fingerprint(pairId, macPublicKeyB64u, Base64Url.encode(phoneKey.generatePublicKey().encoded))
+    }.getOrNull()
+}
 
 data class RemoteUiState(
     val profile: PairedProfile? = null,
@@ -171,6 +176,7 @@ data class RemoteUiState(
     val statusNote: String = "",
     val authError: String? = null,
     val vaultError: Boolean = false,
+    val verifying: Boolean = false,
     // ---- remote chat ----
     val commandsEnabled: Boolean = false,
     val sendableProviders: Set<String> = emptySet(),

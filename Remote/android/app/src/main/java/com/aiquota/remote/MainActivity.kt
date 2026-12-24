@@ -59,7 +59,21 @@ class MainActivity : ComponentActivity() {
                 key(pair?.pairId) {
                     if (pair == null) PairingScreen(state, incoming) { incoming = null }
                     else {
-                        RequestNotifications()
+                        if (state.verifying) {
+                            AlertDialog(
+                                onDismissRequest = {},
+                                title = { Text("請在 Mac 核對配對指紋") },
+                                text = {
+                                    Column {
+                                        Text(pair.fingerprint().orEmpty(), fontWeight = FontWeight.Bold)
+                                        Text("請逐組核對。完全相同才在 Mac 確認，否則請解除配對。")
+                                    }
+                                },
+                                confirmButton = { TextButton(onClick = {
+                                    RemoteStateBus.update { it.copy(verifying = false) }
+                                }) { Text("關閉") } },
+                            )
+                        } else RequestNotifications()
                         RemoteHome(state, initial = initialTab, incoming = incoming, consume = { incoming = null })
                     }
                 }
@@ -178,7 +192,7 @@ private fun PairingScreen(state: RemoteUiState, incoming: Intent?, consume: () -
                         val profile = Pairing.claim(target, phone)
                         PairStore(context).save(profile)
                         QuotaWidget.refresh(context)
-                        RemoteStateBus.update { RemoteUiState(profile = profile, lastRelayUrl = target.relay) }
+                        RemoteStateBus.update { RemoteUiState(profile = profile, lastRelayUrl = target.relay, verifying = true) }
                         RelayForegroundService.start(context)
                     } catch (e: CancellationException) {
                         throw e

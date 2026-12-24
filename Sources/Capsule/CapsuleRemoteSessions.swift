@@ -736,12 +736,13 @@ final class RemoteSessionCatalog: @unchecked Sendable {
         guard mtime(dbPath) != nil else { return map }
         var db: OpaquePointer?
         // agy removes its WAL after checkpointing. A read-only sandbox cannot create another one.
-        let location = fm.fileExists(atPath: dbPath + "-wal") ? dbPath : URL(fileURLWithPath: dbPath).absoluteString + "?immutable=1"
+        let location = URL(fileURLWithPath: dbPath).absoluteString + (fm.fileExists(atPath: dbPath + "-wal") ? "" : "?immutable=1")
         guard sqlite3_open_v2(location, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_URI | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK, let db else {
             if let db { sqlite3_close(db) }
             return map
         }
         defer { sqlite3_close(db) }
+        guard sqlite3_exec(db, "PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;", nil, nil, nil) == SQLITE_OK else { return map }
         let sql = "SELECT conversation_id, title, workspace_uris, parent_conversation_id FROM conversation_summaries"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return map }

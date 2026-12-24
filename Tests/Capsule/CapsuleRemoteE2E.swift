@@ -93,6 +93,12 @@ enum CapsuleRemoteE2E {
         )
 
         bridge.onStateChanged = { st, cfg, _, _ in
+            if let fingerprint = bridge.pendingFingerprint {
+                precondition(!cfg.isPaired && !bridge.confirmPhone(fingerprint: "wrong"))
+                FileHandle.standardOutput.write(Data("{\"event\":\"verify\",\"fingerprint\":\"\(fingerprint)\"}\n".utf8))
+                guard let expected = readLine(), bridge.confirmPhone(fingerprint: expected) else { exit(1) }
+                return
+            }
             if st == .connected && !sentAsk {
                 sentAsk = true
                 var native = IslandEvent(id: "native-1", provider: .codex, kind: .notice, source: "唯讀",
@@ -152,7 +158,7 @@ enum CapsuleRemoteE2E {
             }
         }
 
-        bridge.startPairing(relayURL: relayURL, macName: "Test Mac") { res in
+        bridge.startPairing(relayURL: relayURL, relaySecret: "test-only", macName: "Test Mac") { res in
             switch res {
             case .success(let pair):
                 let line = "{\"event\":\"pair_ready\",\"pairCode\":\"\(pair.pairCode)\",\"pairId\":\"\(pair.pairId)\",\"macPub\":\"\(pair.macPublicKey)\"}\n"

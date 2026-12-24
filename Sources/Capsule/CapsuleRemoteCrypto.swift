@@ -47,6 +47,13 @@ struct CapsuleRemoteKeypair: Sendable {
 }
 
 enum CapsuleRemoteCrypto {
+    static func fingerprint(pairID: String, mac: String, phone: String) -> String {
+        let text = "AIQuota-verify-v1|\(pairID)|\(mac)|\(phone)"
+        return SHA256.hash(data: Data(text.utf8)).prefix(10)
+            .enumerated().map { ($0.offset > 0 && $0.offset % 2 == 0 ? " " : "") + String(format: "%02X", $0.element) }
+            .joined()
+    }
+
     /// Byte-for-byte compatible with Remote/server/crypto-e2ee.mjs and Android Kotlin client.
     static func deriveSharedKey(myPrivateRaw: Data, peerPublicRaw: Data, pairId: String) throws -> SymmetricKey {
         guard myPrivateRaw.count == 32, peerPublicRaw.count == 32 else {
@@ -73,6 +80,7 @@ enum CapsuleRemoteCrypto {
         payload: Data,
         expires: Int? = nil
     ) throws -> Data {
+        guard (1...Int(Int32.max)).contains(seq) else { throw CapsuleRemoteCryptoError.invalidEnvelope }
         let nonce = AES.GCM.Nonce()
         let aad = Data("\(pairId)|\(senderRole)|\(seq)".utf8)
         let sealed = try AES.GCM.seal(payload, using: key, nonce: nonce, authenticating: aad)
@@ -97,7 +105,7 @@ enum CapsuleRemoteCrypto {
         let env = try JSONDecoder().decode(RemoteWireEnvelope.self, from: envelopeData)
         guard env.type == "envelope",
               (env.from == "mac" || env.from == "phone"),
-              env.seq >= 0,
+              (1...Int(Int32.max)).contains(env.seq),
               let nonceData = Base64URL.decode(env.nonce), nonceData.count == 12,
               let combined = Base64URL.decode(env.ct), combined.count >= 16 else {
             throw CapsuleRemoteCryptoError.invalidEnvelope
